@@ -305,6 +305,8 @@ class _UserPageState extends State<UserPage>
               ],
             ),
           ),
+          // 为底部的 TabBar 预留高度，避免简介信息与标签栏重叠。
+          const SizedBox(height: kTextTabBarHeight),
         ],
       ),
     );
