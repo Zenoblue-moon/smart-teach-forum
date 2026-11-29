@@ -188,9 +188,7 @@ class _UserPageState extends State<UserPage>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(
-            height: 150,
-            width: double.infinity,
+          Expanded(
             child: Stack(
               fit: StackFit.expand,
               children: [
