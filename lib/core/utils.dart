@@ -76,8 +76,9 @@ String resolveAssetUrl(String? url) {
 String resolveHtmlAssets(String html) {
   return html
       .replaceAllMapped(
-        RegExp(r'src="(/[^"]+)"', caseSensitive: false),
-        (m) => 'src="${AppConfig.baseUrl}${m.group(1)}"',
+        RegExp(r'(data-lazy-src|data-src|src)="(/[^"]+)"',
+            caseSensitive: false),
+        (m) => '${m.group(1)}="${AppConfig.baseUrl}${m.group(2)}"',
       )
       .replaceAllMapped(
         RegExp(r'href="(/[^"]+)"', caseSensitive: false),
@@ -86,9 +87,14 @@ String resolveHtmlAssets(String html) {
 }
 
 /// 提取正文中的图片地址列表（用于全屏预览）。
+///
+/// 兼容 FoF Upload + FancyBox 的懒加载图片（地址在 data-lazy-src / data-src）。
 List<String> extractImageUrls(String html) {
   final urls = <String>[];
-  final re = RegExp(r'<img[^>]+src="([^"]+)"', caseSensitive: false);
+  final re = RegExp(
+    r'<img[^>]+(?:data-lazy-src|data-src|src)="([^"]+)"',
+    caseSensitive: false,
+  );
   for (final m in re.allMatches(html)) {
     urls.add(resolveAssetUrl(m.group(1)));
   }

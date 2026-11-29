@@ -63,7 +63,13 @@ class HtmlContent extends StatelessWidget {
         // 图片：整行渲染（多图纵向排列，不再被挤到屏幕外），
         // 点击只打开应用内预览，绝不跳转浏览器。
         'img': (RenderContext context, Widget parsedChild) {
-          final src = context.tree.attributes['src'] ?? '';
+          final attrs = context.tree.attributes;
+          // FoF Upload + FancyBox 会输出懒加载图片：真实地址在
+          // data-lazy-src / data-src 里，src 为空。这里按优先级回退，
+          // 否则图片会被渲染成空白。
+          var src = attrs['src'] ?? '';
+          if (src.isEmpty) src = attrs['data-lazy-src'] ?? '';
+          if (src.isEmpty) src = attrs['data-src'] ?? '';
           final url = resolveAssetUrl(src);
           if (url.isEmpty) return null;
 
