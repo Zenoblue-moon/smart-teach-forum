@@ -56,10 +56,8 @@ class _UserPageState extends State<UserPage>
     }
   }
 
-  String get _rssFeed =>
-      '${AppConfig.baseUrl}/rss/u/${_user.username}/posts';
-  String get _atomFeed =>
-      '${AppConfig.baseUrl}/atom/u/${_user.username}/posts';
+  String get _rssFeed => '${AppConfig.baseUrl}/rss/u/${_user.username}/posts';
+  String get _atomFeed => '${AppConfig.baseUrl}/atom/u/${_user.username}/posts';
 
   void _showFeedSheet() {
     showModalBottomSheet<void>(
@@ -76,7 +74,8 @@ class _UserPageState extends State<UserPage>
             ListTile(
               leading: const Icon(Icons.rss_feed),
               title: const Text('RSS'),
-              subtitle: Text(_rssFeed, maxLines: 2, overflow: TextOverflow.ellipsis),
+              subtitle:
+                  Text(_rssFeed, maxLines: 2, overflow: TextOverflow.ellipsis),
               trailing: IconButton(
                 icon: const Icon(Icons.copy),
                 onPressed: () => _copy(ctx, _rssFeed),
@@ -85,7 +84,8 @@ class _UserPageState extends State<UserPage>
             ListTile(
               leading: const Icon(Icons.rss_feed),
               title: const Text('Atom'),
-              subtitle: Text(_atomFeed, maxLines: 2, overflow: TextOverflow.ellipsis),
+              subtitle:
+                  Text(_atomFeed, maxLines: 2, overflow: TextOverflow.ellipsis),
               trailing: IconButton(
                 icon: const Icon(Icons.copy),
                 onPressed: () => _copy(ctx, _atomFeed),
@@ -110,65 +110,91 @@ class _UserPageState extends State<UserPage>
   Widget build(BuildContext context) {
     final u = _user;
     final username = u.username.isNotEmpty ? u.username : u.slug;
+    final title = u.displayName.isNotEmpty
+        ? u.displayName
+        : (username.isEmpty ? '用户' : username);
+    final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(u.displayName.isNotEmpty ? u.displayName : (username.isEmpty ? '用户' : username)),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.rss_feed),
-            tooltip: 'Feed 订阅链接',
-            onPressed: _showFeedSheet,
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          _buildHeader(),
-          const Divider(height: 1),
-          TabBar(
-            controller: _tab,
-            isScrollable: true,
-            tabs: const [
-              Tab(text: '回复'),
-              Tab(text: '主题'),
-              Tab(text: '徽章'),
-              Tab(text: '投票'),
-              Tab(text: '被提及'),
-            ],
-          ),
-          Expanded(
-            child: TabBarView(
-              controller: _tab,
-              children: [
-                PostList(author: username, commentsOnly: true),
-                DiscussionList(author: username, sort: '-createdAt'),
-                _BadgesTab(userId: u.id),
-                PostList(votedUserId: u.id),
-                PostList(mentionedUserId: u.id),
+      body: NestedScrollView(
+        headerSliverBuilder: (context, innerBoxIsScrolled) {
+          return [
+            SliverAppBar(
+              pinned: true,
+              expandedHeight: 440,
+              elevation: innerBoxIsScrolled ? 4 : 0,
+              backgroundColor: scheme.primary,
+              foregroundColor: Colors.white,
+              title: AnimatedOpacity(
+                opacity: innerBoxIsScrolled ? 1 : 0,
+                duration: const Duration(milliseconds: 200),
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 18, fontWeight: FontWeight.bold),
+                ),
+              ),
+              actions: [
+                IconButton(
+                  icon: const Icon(Icons.rss_feed),
+                  tooltip: 'Feed 订阅链接',
+                  onPressed: _showFeedSheet,
+                ),
               ],
+              flexibleSpace: FlexibleSpaceBar(
+                collapseMode: CollapseMode.parallax,
+                background: _buildHeaderBackground(u),
+              ),
+              bottom: TabBar(
+                controller: _tab,
+                isScrollable: true,
+                labelColor: Colors.white,
+                unselectedLabelColor: Colors.white70,
+                indicatorColor: Colors.white,
+                tabs: const [
+                  Tab(text: '回复'),
+                  Tab(text: '主题'),
+                  Tab(text: '徽章'),
+                  Tab(text: '投票'),
+                  Tab(text: '被提及'),
+                ],
+              ),
             ),
-          ),
-        ],
+          ];
+        },
+        body: TabBarView(
+          controller: _tab,
+          children: [
+            PostList(author: username, commentsOnly: true),
+            DiscussionList(author: username, sort: '-createdAt'),
+            _BadgesTab(userId: u.id),
+            PostList(votedUserId: u.id),
+            PostList(mentionedUserId: u.id),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildHeader() {
-    final u = _user;
+  /// 可折叠的头部背景：封面 + 简介信息（上滑时整体收起，给栏目让出空间）。
+  Widget _buildHeaderBackground(ForumUser u) {
     final scheme = Theme.of(context).colorScheme;
     final cover = resolveAssetUrl(u.cover);
 
-    return Column(
-      children: [
-        Container(
-          height: 150,
-          width: double.infinity,
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Positioned.fill(
-                child: cover.isNotEmpty
+    return ColoredBox(
+      color: scheme.surface,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            height: 150,
+            width: double.infinity,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                cover.isNotEmpty
                     ? CachedNetworkImage(
                         imageUrl: cover,
                         fit: BoxFit.cover,
@@ -176,105 +202,113 @@ class _UserPageState extends State<UserPage>
                         errorWidget: (_, __, ___) => _coverPlaceholder(scheme),
                       )
                     : _coverPlaceholder(scheme),
-              ),
-              Positioned.fill(
-                child: DecoratedBox(
+                DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
                       colors: [
+                        Colors.black.withOpacity(0.40),
                         Colors.transparent,
-                        Colors.black.withOpacity(0.35),
+                        Colors.black.withOpacity(0.50),
                       ],
                     ),
                   ),
                 ),
-              ),
-              Positioned(
-                left: 16,
-                bottom: -34,
-                child: UserAvatar(user: u, radius: 34),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 44, 16, 14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          u.displayName.isNotEmpty ? u.displayName : (u.username.isNotEmpty ? u.username : '用户'),
-                          style: const TextStyle(
-                              fontSize: 20, fontWeight: FontWeight.bold),
-                        ),
-                        if (u.username.isNotEmpty &&
-                            u.username != u.displayName) ...[
-                          const SizedBox(height: 2),
-                          Text('@${u.username}',
-                              style: const TextStyle(
-                                  fontSize: 13, color: Colors.grey)),
-                        ],
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              if (u.statusText != null && u.statusText!.isNotEmpty) ...[
-                const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    if (u.statusEmoji != null && u.statusEmoji!.isNotEmpty) ...[
-                      Text(u.statusEmoji!),
-                      const SizedBox(width: 4),
-                    ],
+                    UserAvatar(user: u, radius: 26),
+                    const SizedBox(width: 12),
                     Expanded(
-                      child: Text(
-                        u.statusText!,
-                        style: TextStyle(
-                            fontSize: 13, color: scheme.onSurfaceVariant),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            u.displayName.isNotEmpty
+                                ? u.displayName
+                                : (u.username.isNotEmpty ? u.username : '用户'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 19, fontWeight: FontWeight.bold),
+                          ),
+                          if (u.username.isNotEmpty &&
+                              u.username != u.displayName) ...[
+                            const SizedBox(height: 2),
+                            Text('@${u.username}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    fontSize: 13, color: Colors.grey)),
+                          ],
+                        ],
                       ),
                     ),
                   ],
                 ),
-              ],
-              if (u.bio != null && u.bio!.isNotEmpty) ...[
+                if (u.statusText != null && u.statusText!.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      if (u.statusEmoji != null &&
+                          u.statusEmoji!.isNotEmpty) ...[
+                        Text(u.statusEmoji!),
+                        const SizedBox(width: 4),
+                      ],
+                      Expanded(
+                        child: Text(
+                          u.statusText!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 13, color: scheme.onSurfaceVariant),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                if (u.bio != null && u.bio!.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(u.bio!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13, height: 1.4)),
+                ],
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    _stat(u.discussionCount, '主题'),
+                    _stat(u.commentCount, '回复'),
+                    _stat(u.points ?? 0, '积分'),
+                    _stat(u.money, '金钱'),
+                  ],
+                ),
                 const SizedBox(height: 8),
-                Text(u.bio!,
-                    style: const TextStyle(fontSize: 13, height: 1.5)),
+                Row(
+                  children: [
+                    _meta('关注 ${u.followingCount}'),
+                    const SizedBox(width: 16),
+                    _meta('粉丝 ${u.followerCount}'),
+                    const SizedBox(width: 16),
+                    if (u.joinTime != null)
+                      Expanded(
+                          child: _meta('加入于 ${formatDateTime(u.joinTime)}')),
+                  ],
+                ),
               ],
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  _stat(u.discussionCount, '主题'),
-                  _stat(u.commentCount, '回复'),
-                  _stat(u.points ?? 0, '积分'),
-                  _stat(u.money, '金钱'),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  _meta('关注 ${u.followingCount}'),
-                  const SizedBox(width: 16),
-                  _meta('粉丝 ${u.followerCount}'),
-                  const SizedBox(width: 16),
-                  if (u.joinTime != null)
-                    Expanded(child: _meta('加入于 ${formatDateTime(u.joinTime)}')),
-                ],
-              ),
-            ],
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -399,7 +433,9 @@ class _BadgeTile extends StatelessWidget {
               : scheme.primary.withOpacity(0.06),
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
-            color: bgColor != null ? Color(bgColor).withOpacity(0.5) : Colors.black12,
+            color: bgColor != null
+                ? Color(bgColor).withOpacity(0.5)
+                : Colors.black12,
           ),
         ),
         child: Row(
@@ -425,9 +461,8 @@ class _BadgeTile extends StatelessWidget {
                     )
                   : Icon(
                       Icons.military_tech,
-                      color: iconColor != null
-                          ? Color(iconColor)
-                          : scheme.primary,
+                      color:
+                          iconColor != null ? Color(iconColor) : scheme.primary,
                       size: 24,
                     ),
             ),

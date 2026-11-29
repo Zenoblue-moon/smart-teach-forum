@@ -59,8 +59,9 @@ class ForumService {
   // 讨论
   // ---------------------------------------------------------------------
 
-  static const Map<String, String> _includeDiscussion =
-      {'include': 'user,lastPostedUser,tags,firstPost'};
+  static const Map<String, String> _includeDiscussion = {
+    'include': 'user,lastPostedUser,tags,firstPost'
+  };
 
   /// 讨论列表。
   ///
@@ -92,7 +93,8 @@ class ForumService {
     final items = doc.dataList
         .map((e) => Discussion.fromJson(e as Map<String, dynamic>, doc))
         .toList();
-    return PageResult(items, nextOffset: items.length >= limit ? offset + limit : null);
+    return PageResult(items,
+        nextOffset: items.length >= limit ? offset + limit : null);
   }
 
   /// 单个讨论详情（含首帖与标签）。
@@ -120,7 +122,8 @@ class ForumService {
     final items = doc.dataList
         .map((e) => Post.fromJson(e as Map<String, dynamic>, doc))
         .toList();
-    return PageResult(items, nextOffset: items.length >= limit ? offset + limit : null);
+    return PageResult(items,
+        nextOffset: items.length >= limit ? offset + limit : null);
   }
 
   // ---------------------------------------------------------------------
@@ -181,8 +184,10 @@ class ForumService {
         'type': 'users',
         'id': userId,
         'attributes': {
-          'clarkwinkelmannStatusEmoji': (emoji == null || emoji.isEmpty) ? null : emoji,
-          'clarkwinkelmannStatusText': (text == null || text.isEmpty) ? null : text,
+          'clarkwinkelmannStatusEmoji':
+              (emoji == null || emoji.isEmpty) ? null : emoji,
+          'clarkwinkelmannStatusText':
+              (text == null || text.isEmpty) ? null : text,
         },
       },
     });
@@ -242,7 +247,8 @@ class ForumService {
     if (res.statusCode >= 400) {
       String msg = '上传失败（HTTP ${res.statusCode}）';
       try {
-        final json = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+        final json =
+            jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
         final errs = json['errors'];
         if (errs is List && errs.isNotEmpty && errs.first is Map) {
           final detail = (errs.first as Map)['detail']?.toString();
@@ -253,7 +259,8 @@ class ForumService {
     }
 
     try {
-      final json = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+      final json =
+          jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
       final doc = ApiDocument(json);
       doc.indexIncluded();
       if (doc.data != null) return ForumUser.fromJson(doc.data!);
@@ -325,7 +332,8 @@ class ForumService {
   /// 单个帖子（用于渲染楼层引用时获取被引用内容）。
   Future<Post?> getPost(String id) async {
     try {
-      final doc = await _api.get('/posts/$id', query: {'include': 'user,discussion'});
+      final doc =
+          await _api.get('/posts/$id', query: {'include': 'user,discussion'});
       if (doc.data == null) return null;
       return Post.fromJson(doc.data!, doc);
     } catch (_) {
@@ -336,8 +344,8 @@ class ForumService {
   /// 用户的徽章列表（含徽章定义与佩戴信息）。
   Future<List<UserBadge>> getUserBadges(String userId) async {
     try {
-      final doc =
-          await _api.get('/users/$userId', query: {'include': 'userBadges.badge'});
+      final doc = await _api
+          .get('/users/$userId', query: {'include': 'userBadges.badge'});
       final rels = doc.data?['relationships'];
       final userBadgesRel = rels is Map ? rels['userBadges'] : null;
       final ids = <String>[];
@@ -448,12 +456,13 @@ class ForumService {
     final items = doc.dataList
         .map((e) => NotificationItem.fromJson(e as Map<String, dynamic>, doc))
         .toList();
-    return PageResult(items, nextOffset: items.length >= limit ? offset + limit : null);
+    return PageResult(items,
+        nextOffset: items.length >= limit ? offset + limit : null);
   }
 
-  /// 标记全部通知已读。
+  /// 标记全部通知已读（Flarum 端点为 `POST /notifications/read`）。
   Future<void> markAllNotificationsRead() async {
-    await _api.post('/notifications');
+    await _api.post('/notifications/read');
   }
 
   // ---------------------------------------------------------------------
@@ -533,7 +542,8 @@ class ForumService {
     if (res.statusCode >= 400) {
       String msg = '图片上传失败（HTTP ${res.statusCode}）';
       try {
-        final json = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+        final json =
+            jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
         final errs = json['errors'];
         if (errs is List && errs.isNotEmpty && errs.first is Map) {
           final first = errs.first as Map;
@@ -563,7 +573,8 @@ class ForumService {
     // 兼容旧版单对象 {"data":{"attributes":{"url":"..."}}} 与 {"link":"..."}。
     String? url;
     try {
-      final json = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+      final json =
+          jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
       final data = json['data'];
       if (data is List && data.isNotEmpty) {
         final first = data.first;

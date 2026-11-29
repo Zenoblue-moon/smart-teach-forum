@@ -35,7 +35,6 @@ class PostList extends StatefulWidget {
 class _PostListState extends State<PostList>
     with AutomaticKeepAliveClientMixin {
   final List<Post> _items = [];
-  final ScrollController _scroll = ScrollController();
   bool _loading = true;
   bool _loadingMore = false;
   bool _hasMore = true;
@@ -47,14 +46,7 @@ class _PostListState extends State<PostList>
   @override
   void initState() {
     super.initState();
-    _scroll.addListener(_onScroll);
     _refresh();
-  }
-
-  @override
-  void dispose() {
-    _scroll.dispose();
-    super.dispose();
   }
 
   @override
@@ -68,10 +60,11 @@ class _PostListState extends State<PostList>
     }
   }
 
-  void _onScroll() {
-    if (_scroll.position.pixels >= _scroll.position.maxScrollExtent - 300) {
-      _loadMore();
-    }
+  bool _onScrollNotification(ScrollNotification n) {
+    // 贴近底部时自动加载下一页（不依赖显式 ScrollController，
+    // 以便在 NestedScrollView 中与折叠头部协同滚动）。
+    if (n.metrics.extentAfter < 300) _loadMore();
+    return false;
   }
 
   Future<void> _refresh() async {
@@ -167,27 +160,29 @@ class _PostListState extends State<PostList>
 
     return RefreshIndicator(
       onRefresh: _refresh,
-      child: ListView.separated(
-        controller: _scroll,
-        physics: const AlwaysScrollableScrollPhysics(),
-        itemCount: _items.length + (_hasMore ? 1 : 0),
-        separatorBuilder: (_, __) => const Divider(height: 1),
-        itemBuilder: (context, i) {
-          if (i >= _items.length) {
-            return const Padding(
-              padding: EdgeInsets.all(16),
-              child: Center(
-                child: SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+      child: NotificationListener<ScrollNotification>(
+        onNotification: _onScrollNotification,
+        child: ListView.separated(
+          physics: const AlwaysScrollableScrollPhysics(),
+          itemCount: _items.length + (_hasMore ? 1 : 0),
+          separatorBuilder: (_, __) => const Divider(height: 1),
+          itemBuilder: (context, i) {
+            if (i >= _items.length) {
+              return const Padding(
+                padding: EdgeInsets.all(16),
+                child: Center(
+                  child: SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
                 ),
-              ),
-            );
-          }
-          final post = _items[i];
-          return _PostTile(post: post, onTap: () => _open(post));
-        },
+              );
+            }
+            final post = _items[i];
+            return _PostTile(post: post, onTap: () => _open(post));
+          },
+        ),
       ),
     );
   }
@@ -253,8 +248,7 @@ class _PostTile extends StatelessWidget {
               const SizedBox(height: 8),
               Row(
                 children: [
-                  Icon(Icons.forum_outlined,
-                      size: 14, color: scheme.primary),
+                  Icon(Icons.forum_outlined, size: 14, color: scheme.primary),
                   const SizedBox(width: 4),
                   Expanded(
                     child: Text(
@@ -291,7 +285,8 @@ class _ErrorView extends StatelessWidget {
           const SizedBox(height: 12),
           const Text('加载失败，请检查网络'),
           const SizedBox(height: 4),
-          Text(message, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+          Text(message,
+              style: const TextStyle(fontSize: 12, color: Colors.grey)),
           const SizedBox(height: 16),
           ElevatedButton.icon(
             onPressed: onRetry,

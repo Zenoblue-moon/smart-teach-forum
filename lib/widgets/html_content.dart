@@ -1,3 +1,4 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_html/flutter_html.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -35,12 +36,6 @@ class HtmlContent extends StatelessWidget {
       onLinkTap: (url, ctx, attributes, element) {
         _handleLink(url);
       },
-      onImageTap: (src, ctx, attributes, element) {
-        final urls = extractImageUrls(html);
-        var idx = urls.indexOf(resolveAssetUrl(src));
-        if (idx < 0) idx = 0;
-        onImageTap?.call(urls, idx);
-      },
       customRender: {
         // 楼层引用：回复图标 + 昵称，点击跳转到对应楼层。
         'a': (RenderContext context, Widget parsedChild) {
@@ -62,6 +57,32 @@ class HtmlContent extends StatelessWidget {
                 final num = int.tryParse(m.group(2) ?? '') ?? 0;
                 if (dId.isNotEmpty) onFloorLink?.call(dId, num);
               },
+            ),
+          );
+        },
+        // 图片：整行渲染（多图纵向排列，不再被挤到屏幕外），
+        // 点击只打开应用内预览，绝不跳转浏览器。
+        'img': (RenderContext context, Widget parsedChild) {
+          final src = context.tree.attributes['src'] ?? '';
+          final url = resolveAssetUrl(src);
+          if (url.isEmpty) return null;
+
+          final lower = url.toLowerCase();
+          // 数据 URI / SVG / asset 交给 flutter_html 默认渲染，避免误处理。
+          if (lower.startsWith('data:') ||
+              lower.endsWith('.svg') ||
+              url.startsWith('asset:')) {
+            return null;
+          }
+
+          final urls = extractImageUrls(html);
+          var idx = urls.indexOf(url);
+          if (idx < 0) idx = 0;
+          return WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: _HtmlImage(
+              url: url,
+              onTap: () => onImageTap?.call(urls, idx),
             ),
           );
         },
@@ -94,6 +115,20 @@ class HtmlContent extends StatelessWidget {
           margin: const EdgeInsets.symmetric(vertical: 8),
         ),
         'img': Style(margin: const EdgeInsets.symmetric(vertical: 6)),
+        'table': Style(
+          border: Border.all(color: scheme.outline),
+          margin: const EdgeInsets.symmetric(vertical: 8),
+        ),
+        'td': Style(
+          border: Border.all(color: scheme.outline),
+          padding: const EdgeInsets.all(6),
+        ),
+        'th': Style(
+          border: Border.all(color: scheme.outline),
+          padding: const EdgeInsets.all(6),
+          backgroundColor: scheme.primary.withOpacity(0.08),
+          fontWeight: FontWeight.bold,
+        ),
         'ul': Style(margin: const EdgeInsets.only(left: 18, top: 4, bottom: 8)),
         'ol': Style(margin: const EdgeInsets.only(left: 18, top: 4, bottom: 8)),
         'h1': Style(fontSize: const FontSize(22), fontWeight: FontWeight.bold),
@@ -134,6 +169,60 @@ class HtmlContent extends StatelessWidget {
         await launchUrl(uri, mode: LaunchMode.externalApplication);
       } catch (_) {}
     }
+  }
+}
+
+/// 帖子内的图片：占满整行显示，点击触发回调（应用内预览）。
+class _HtmlImage extends StatelessWidget {
+  const _HtmlImage({Key? key, required this.url, required this.onTap})
+      : super(key: key);
+
+  final String url;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final w =
+                  constraints.maxWidth.isFinite && constraints.maxWidth > 0
+                      ? constraints.maxWidth
+                      : MediaQuery.of(context).size.width;
+              return CachedNetworkImage(
+                imageUrl: url,
+                width: w,
+                fit: BoxFit.fitWidth,
+                placeholder: (_, __) => Container(
+                  height: 160,
+                  color: scheme.onSurface.withOpacity(0.06),
+                  alignment: Alignment.center,
+                  child: const SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
+                errorWidget: (_, __, ___) => Container(
+                  height: 120,
+                  color: scheme.onSurface.withOpacity(0.06),
+                  alignment: Alignment.center,
+                  child: Icon(Icons.broken_image_outlined,
+                      color: scheme.onSurfaceVariant),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
   }
 }
 

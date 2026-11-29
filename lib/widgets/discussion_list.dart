@@ -30,7 +30,6 @@ class DiscussionList extends StatefulWidget {
 class _DiscussionListState extends State<DiscussionList>
     with AutomaticKeepAliveClientMixin {
   final List<Discussion> _items = [];
-  final ScrollController _scroll = ScrollController();
   bool _loading = true;
   bool _loadingMore = false;
   bool _hasMore = true;
@@ -42,14 +41,7 @@ class _DiscussionListState extends State<DiscussionList>
   @override
   void initState() {
     super.initState();
-    _scroll.addListener(_onScroll);
     _refresh();
-  }
-
-  @override
-  void dispose() {
-    _scroll.dispose();
-    super.dispose();
   }
 
   @override
@@ -63,10 +55,11 @@ class _DiscussionListState extends State<DiscussionList>
     }
   }
 
-  void _onScroll() {
-    if (_scroll.position.pixels >= _scroll.position.maxScrollExtent - 300) {
-      _loadMore();
-    }
+  bool _onScrollNotification(ScrollNotification n) {
+    // 贴近底部时自动加载下一页（不依赖显式 ScrollController，
+    // 以便在 NestedScrollView 中与折叠头部协同滚动）。
+    if (n.metrics.extentAfter < 300) _loadMore();
+    return false;
   }
 
   Future<void> _refresh() async {
@@ -137,39 +130,44 @@ class _DiscussionListState extends State<DiscussionList>
 
     return RefreshIndicator(
       onRefresh: _refresh,
-      child: ListView.separated(
-        controller: _scroll,
-        physics: const AlwaysScrollableScrollPhysics(),
-        itemCount: _items.length + (_hasMore ? 1 : 0),
-        separatorBuilder: (_, __) => const Divider(height: 1, indent: 16, endIndent: 16),
-        itemBuilder: (context, i) {
-          if (i >= _items.length) {
-            return const Padding(
-              padding: EdgeInsets.all(16),
-              child: Center(
-                child: SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+      child: NotificationListener<ScrollNotification>(
+        onNotification: _onScrollNotification,
+        child: ListView.separated(
+          physics: const AlwaysScrollableScrollPhysics(),
+          itemCount: _items.length + (_hasMore ? 1 : 0),
+          separatorBuilder: (_, __) =>
+              const Divider(height: 1, indent: 16, endIndent: 16),
+          itemBuilder: (context, i) {
+            if (i >= _items.length) {
+              return const Padding(
+                padding: EdgeInsets.all(16),
+                child: Center(
+                  child: SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
+              );
+            }
+            final d = _items[i];
+            return DiscussionCard(
+              discussion: d,
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) =>
+                      DiscussionPage(discussionId: d.id, initialTitle: d.title),
                 ),
               ),
+              onAuthorTap: d.author == null
+                  ? null
+                  : () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                            builder: (_) => UserPage(user: d.author!)),
+                      ),
             );
-          }
-          final d = _items[i];
-          return DiscussionCard(
-            discussion: d,
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => DiscussionPage(discussionId: d.id, initialTitle: d.title),
-              ),
-            ),
-            onAuthorTap: d.author == null
-                ? null
-                : () => Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => UserPage(user: d.author!)),
-                    ),
-          );
-        },
+          },
+        ),
       ),
     );
   }
@@ -187,11 +185,13 @@ class _ErrorView extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.cloud_off, size: 48, color: Theme.of(context).colorScheme.outline),
+          Icon(Icons.cloud_off,
+              size: 48, color: Theme.of(context).colorScheme.outline),
           const SizedBox(height: 12),
           const Text('加载失败，请检查网络'),
           const SizedBox(height: 4),
-          Text(message, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+          Text(message,
+              style: const TextStyle(fontSize: 12, color: Colors.grey)),
           const SizedBox(height: 16),
           ElevatedButton.icon(
             onPressed: onRetry,

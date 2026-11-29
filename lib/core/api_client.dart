@@ -96,6 +96,14 @@ class ApiClient {
 
   /// 解析响应为 [ApiDocument]。
   ApiDocument _parse(http.Response res) {
+    // 204 No Content 等「成功但无响应体」的请求直接视为成功，
+    // 例如标记全部通知已读（POST /notifications/read）。
+    if (res.bodyBytes.isEmpty &&
+        res.statusCode >= 200 &&
+        res.statusCode < 300) {
+      return ApiDocument({'data': <dynamic>[]});
+    }
+
     Map<String, dynamic> json;
     try {
       json = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
@@ -137,37 +145,73 @@ class ApiClient {
     String path, {
     Map<String, dynamic>? body,
     Map<String, String>? query,
-  }) async {
-    final res = await _client
+  }) {
+    return _writeWithCsrfRetry(() => _client
         .post(
           _uri(path, query),
           headers: _headers,
           body: body == null ? null : jsonEncode(body),
         )
-        .timeout(const Duration(seconds: 30));
-    return _parse(res);
+        .timeout(const Duration(seconds: 30)));
   }
 
-  Future<ApiDocument> delete(String path) async {
-    final res = await _client
+  Future<ApiDocument> delete(String path) {
+    return _writeWithCsrfRetry(() => _client
         .delete(_uri(path, null), headers: _headers)
-        .timeout(const Duration(seconds: 20));
-    return _parse(res);
+        .timeout(const Duration(seconds: 20)));
   }
 
   Future<ApiDocument> patch(
     String path, {
     Map<String, dynamic>? body,
     Map<String, String>? query,
-  }) async {
-    final res = await _client
+  }) {
+    return _writeWithCsrfRetry(() => _client
         .patch(
           _uri(path, query),
           headers: _headers,
           body: body == null ? null : jsonEncode(body),
         )
-        .timeout(const Duration(seconds: 30));
+        .timeout(const Duration(seconds: 30)));
+  }
+
+  /// 写操作统一入口：会话 CSRF Token 过期（`csrf_token_mismatch`）时，
+  /// 重新从 `/api` 拉取一次 Token 并自动重试一次，避免登录后稍作停留
+  /// 点赞/评论报错。
+  Future<ApiDocument> _writeWithCsrfRetry(
+    Future<http.Response> Function() perform,
+  ) async {
+    var res = await perform();
+    if (_isCsrfMismatch(res) && await _refreshCsrfToken()) {
+      res = await perform();
+    }
     return _parse(res);
+  }
+
+  bool _isCsrfMismatch(http.Response res) {
+    if (res.statusCode < 400) return false;
+    try {
+      final json =
+          jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+      final errs = json['errors'];
+      if (errs is List && errs.isNotEmpty && errs.first is Map) {
+        final code = (errs.first as Map)['code']?.toString();
+        return code == 'csrf_token_mismatch';
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  /// 用当前会话 Cookie 重新获取 CSRF Token。
+  Future<bool> _refreshCsrfToken() async {
+    final cookie = _sessionCookie;
+    if (cookie == null || cookie.isEmpty) return false;
+    final token = await fetchCsrfToken(cookie);
+    if (token != null && token.isNotEmpty) {
+      _csrfToken = token;
+      return true;
+    }
+    return false;
   }
 
   /// 账号密码登录（Flarum /api/token）。
@@ -219,15 +263,13 @@ class ApiClient {
   /// 返回 null 表示获取失败。
   Future<String?> fetchCsrfToken(String cookie) async {
     try {
-      final res = await _client
-          .get(
-            Uri.parse(AppConfig.apiUrl),
-            headers: {
-              'Accept': 'application/json',
-              'Cookie': cookie,
-            },
-          )
-          .timeout(const Duration(seconds: 20));
+      final res = await _client.get(
+        Uri.parse(AppConfig.apiUrl),
+        headers: {
+          'Accept': 'application/json',
+          'Cookie': cookie,
+        },
+      ).timeout(const Duration(seconds: 20));
       return res.headers['x-csrf-token'];
     } catch (_) {
       return null;
@@ -242,18 +284,17 @@ class ApiClient {
   /// 返回 null 表示会话无效或请求失败。
   Future<Map<String, String>?> fetchSessionInfo(String cookie) async {
     try {
-      final res = await _client
-          .get(
-            Uri.parse(AppConfig.apiUrl),
-            headers: {
-              'Accept': 'application/json',
-              'Cookie': cookie,
-            },
-          )
-          .timeout(const Duration(seconds: 20));
+      final res = await _client.get(
+        Uri.parse(AppConfig.apiUrl),
+        headers: {
+          'Accept': 'application/json',
+          'Cookie': cookie,
+        },
+      ).timeout(const Duration(seconds: 20));
 
       final csrf = res.headers['x-csrf-token'] ?? '';
-      final json = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+      final json =
+          jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
       final data = json['data'] as Map<String, dynamic>?;
       final actor = data?['relationships']?['actor']?['data'];
       final userId = (actor is Map) ? actor['id']?.toString() : null;
