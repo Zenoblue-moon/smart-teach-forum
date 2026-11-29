@@ -1,6 +1,7 @@
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 
 import 'core/services/app_state.dart';
@@ -19,6 +20,13 @@ class SmartTeachApp extends StatelessWidget {
         return MaterialApp(
           title: '智教联盟论坛',
           debugShowCheckedModeBanner: false,
+          locale: const Locale('zh', 'CN'),
+          supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
+          localizationsDelegates: const [
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
           themeMode: settings.themeMode,
           theme: _buildTheme(Brightness.light, settings, lightDynamic),
           darkTheme: _buildTheme(Brightness.dark, settings, darkDynamic),
@@ -96,7 +104,8 @@ class SmartTeachApp extends StatelessWidget {
         color: isDark ? Colors.white12 : Colors.black12,
         thickness: 0.6,
       ),
-      snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
+      snackBarTheme:
+          const SnackBarThemeData(behavior: SnackBarBehavior.floating),
       textTheme: Typography.material2021(platform: TargetPlatform.android)
           .black
           .apply(bodyColor: scheme.onSurface, displayColor: scheme.onSurface),

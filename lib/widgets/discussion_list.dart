@@ -16,12 +16,16 @@ class DiscussionList extends StatefulWidget {
     this.tagSlug,
     this.query,
     this.author,
+    this.overlapHandle,
   }) : super(key: key);
 
   final String sort;
   final String? tagSlug;
   final String? query;
   final String? author;
+
+  /// 位于 NestedScrollView 中时传入，用于注入折叠头部的重叠量。
+  final SliverOverlapAbsorberHandle? overlapHandle;
 
   @override
   State<DiscussionList> createState() => _DiscussionListState();
@@ -132,43 +136,75 @@ class _DiscussionListState extends State<DiscussionList>
       onRefresh: _refresh,
       child: NotificationListener<ScrollNotification>(
         onNotification: _onScrollNotification,
-        child: ListView.separated(
-          physics: const AlwaysScrollableScrollPhysics(),
-          itemCount: _items.length + (_hasMore ? 1 : 0),
-          separatorBuilder: (_, __) =>
-              const Divider(height: 1, indent: 16, endIndent: 16),
-          itemBuilder: (context, i) {
-            if (i >= _items.length) {
-              return const Padding(
-                padding: EdgeInsets.all(16),
-                child: Center(
-                  child: SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                ),
-              );
-            }
-            final d = _items[i];
-            return DiscussionCard(
-              discussion: d,
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) =>
-                      DiscussionPage(discussionId: d.id, initialTitle: d.title),
-                ),
-              ),
-              onAuthorTap: d.author == null
-                  ? null
-                  : () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                            builder: (_) => UserPage(user: d.author!)),
-                      ),
-            );
-          },
-        ),
+        child: _buildList(),
       ),
+    );
+  }
+
+  Widget _buildList() {
+    final handle = widget.overlapHandle;
+    final itemCount = _items.length + (_hasMore ? 1 : 0);
+
+    Widget buildItem(BuildContext context, int i) {
+      if (i >= _items.length) {
+        return const Padding(
+          padding: EdgeInsets.all(16),
+          child: Center(
+            child: SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          ),
+        );
+      }
+      final d = _items[i];
+      return DiscussionCard(
+        discussion: d,
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) =>
+                DiscussionPage(discussionId: d.id, initialTitle: d.title),
+          ),
+        ),
+        onAuthorTap: d.author == null
+            ? null
+            : () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => UserPage(user: d.author!)),
+                ),
+      );
+    }
+
+    if (handle == null) {
+      return ListView.separated(
+        physics: const AlwaysScrollableScrollPhysics(),
+        itemCount: itemCount,
+        separatorBuilder: (_, __) =>
+            const Divider(height: 1, indent: 16, endIndent: 16),
+        itemBuilder: buildItem,
+      );
+    }
+
+    return CustomScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      slivers: [
+        SliverOverlapInjector(handle: handle),
+        SliverList(
+          delegate: SliverChildBuilderDelegate(
+            (context, i) {
+              final item = buildItem(context, i);
+              if (i >= itemCount - 1) return item;
+              return Column(
+                children: [
+                  item,
+                  const Divider(height: 1, indent: 16, endIndent: 16),
+                ],
+              );
+            },
+            childCount: itemCount,
+          ),
+        ),
+      ],
     );
   }
 }

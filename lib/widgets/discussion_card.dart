@@ -29,7 +29,7 @@ class DiscussionCard extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -73,12 +73,16 @@ class DiscussionCard extends StatelessWidget {
                         discussion.author?.displayName ?? '未知用户',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+                        style: TextStyle(
+                            fontSize: 13, color: scheme.onSurfaceVariant),
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        timeAgo(discussion.lastPostedAt ?? discussion.createdAt),
-                        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant.withOpacity(0.7)),
+                        timeAgo(
+                            discussion.lastPostedAt ?? discussion.createdAt),
+                        style: TextStyle(
+                            fontSize: 12,
+                            color: scheme.onSurfaceVariant.withOpacity(0.7)),
                       ),
                     ],
                   ),
@@ -89,7 +93,8 @@ class DiscussionCard extends StatelessWidget {
                   value: discussion.commentCount,
                 ),
                 const SizedBox(width: 12),
-                _Metric(icon: Icons.visibility_outlined, value: discussion.views),
+                _Metric(
+                    icon: Icons.visibility_outlined, value: discussion.views),
               ],
             ),
           ],
@@ -134,7 +139,8 @@ class _Badge extends StatelessWidget {
       ),
       child: Text(
         text,
-        style: TextStyle(fontSize: 11, color: color, fontWeight: FontWeight.w600),
+        style:
+            TextStyle(fontSize: 11, color: color, fontWeight: FontWeight.w600),
       ),
     );
   }
@@ -155,7 +161,8 @@ class _Metric extends StatelessWidget {
         const SizedBox(width: 3),
         Text(
           value > 999 ? '${(value / 1000).toStringAsFixed(1)}k' : '$value',
-          style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant.withOpacity(0.7)),
+          style: TextStyle(
+              fontSize: 12, color: scheme.onSurfaceVariant.withOpacity(0.7)),
         ),
       ],
     );

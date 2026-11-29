@@ -55,7 +55,8 @@ class _ProfilePageState extends State<ProfilePage> {
     final auth = context.read<AuthState>();
     if (!auth.isLoggedIn) return;
     Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => UserPage(user: _selfUser(auth), initialTab: tab)),
+      MaterialPageRoute(
+          builder: (_) => UserPage(user: _selfUser(auth), initialTab: tab)),
     );
   }
 
@@ -191,7 +192,8 @@ class _ProfilePageState extends State<ProfilePage> {
             title: Text('账号', style: TextStyle(fontWeight: FontWeight.bold)),
           ),
           _menuTile(Icons.edit_outlined, '编辑资料', () => _openEditProfile(me)),
-          _menuTile(Icons.lock_outline, '账号与安全', () => _openAccountSecurity(me)),
+          _menuTile(
+              Icons.lock_outline, '账号与安全', () => _openAccountSecurity(me)),
         ],
       ),
     );
@@ -239,8 +241,8 @@ class _ProfilePageState extends State<ProfilePage> {
               const SizedBox(height: 16),
               ElevatedButton.icon(
                 onPressed: () => Navigator.of(context)
-                    .push(MaterialPageRoute(
-                        builder: (_) => const WebLoginPage()))
+                    .push(
+                        MaterialPageRoute(builder: (_) => const WebLoginPage()))
                     .then((_) => _loadMe()),
                 icon: const Icon(Icons.login),
                 label: const Text('登录'),
@@ -299,6 +301,7 @@ class _ProfilePageState extends State<ProfilePage> {
           SwitchListTile(
             secondary: const Icon(Icons.gesture),
             title: const Text('预测式返回'),
+            subtitle: const Text('Android 13+ 系统返回手势返回上一页', maxLines: 2),
             value: settings.predictiveBack,
             onChanged: (v) {
               settings.setPredictiveBack(v);
@@ -373,9 +376,8 @@ class _ProfilePageState extends State<ProfilePage> {
             color: selected ? scheme.primary : Colors.transparent,
             width: 2,
           ),
-          color: selected
-              ? scheme.primary.withOpacity(0.08)
-              : Colors.transparent,
+          color:
+              selected ? scheme.primary.withOpacity(0.08) : Colors.transparent,
         ),
         child: Column(
           children: [

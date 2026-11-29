@@ -14,6 +14,7 @@ class PostList extends StatefulWidget {
     this.mentionedUserId,
     this.votedUserId,
     this.commentsOnly = false,
+    this.overlapHandle,
   }) : super(key: key);
 
   /// 按作者用户名筛选。
@@ -27,6 +28,10 @@ class PostList extends StatefulWidget {
 
   /// 仅楼层回复（排除首帖）。
   final bool commentsOnly;
+
+  /// 位于 NestedScrollView 中时传入，用于注入折叠头部的重叠量，
+  /// 避免列表内容被 SliverAppBar/TabBar 遮挡。
+  final SliverOverlapAbsorberHandle? overlapHandle;
 
   @override
   State<PostList> createState() => _PostListState();
@@ -162,28 +167,58 @@ class _PostListState extends State<PostList>
       onRefresh: _refresh,
       child: NotificationListener<ScrollNotification>(
         onNotification: _onScrollNotification,
-        child: ListView.separated(
-          physics: const AlwaysScrollableScrollPhysics(),
-          itemCount: _items.length + (_hasMore ? 1 : 0),
-          separatorBuilder: (_, __) => const Divider(height: 1),
-          itemBuilder: (context, i) {
-            if (i >= _items.length) {
-              return const Padding(
-                padding: EdgeInsets.all(16),
-                child: Center(
-                  child: SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                ),
-              );
-            }
-            final post = _items[i];
-            return _PostTile(post: post, onTap: () => _open(post));
-          },
-        ),
+        child: _buildList(),
       ),
+    );
+  }
+
+  Widget _buildList() {
+    final handle = widget.overlapHandle;
+    final itemCount = _items.length + (_hasMore ? 1 : 0);
+
+    Widget buildItem(BuildContext context, int i) {
+      if (i >= _items.length) {
+        return const Padding(
+          padding: EdgeInsets.all(16),
+          child: Center(
+            child: SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          ),
+        );
+      }
+      final post = _items[i];
+      return _PostTile(post: post, onTap: () => _open(post));
+    }
+
+    if (handle == null) {
+      return ListView.separated(
+        physics: const AlwaysScrollableScrollPhysics(),
+        itemCount: itemCount,
+        separatorBuilder: (_, __) => const Divider(height: 1),
+        itemBuilder: buildItem,
+      );
+    }
+
+    return CustomScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      slivers: [
+        SliverOverlapInjector(handle: handle),
+        SliverList(
+          delegate: SliverChildBuilderDelegate(
+            (context, i) {
+              final item = buildItem(context, i);
+              if (i >= itemCount - 1) return item;
+              return Column(
+                children: [item, const Divider(height: 1)],
+              );
+            },
+            childCount: itemCount,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -203,7 +238,7 @@ class _PostTile extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

@@ -68,13 +68,15 @@ class AuthState extends ChangeNotifier {
     ApiClient.instance.setSession(cookie, csrfToken);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(AppConfig.kSessionCookie, cookie);
-    if (csrfToken != null) await prefs.setString(AppConfig.kCsrfToken, csrfToken);
+    if (csrfToken != null)
+      await prefs.setString(AppConfig.kCsrfToken, csrfToken);
     if (userId != null) await prefs.setString(AppConfig.kUserId, userId);
     if (username != null) await prefs.setString(AppConfig.kUsername, username);
     if (displayName != null) {
       await prefs.setString(AppConfig.kDisplayName, displayName);
     }
-    if (avatarUrl != null) await prefs.setString(AppConfig.kAvatarUrl, avatarUrl);
+    if (avatarUrl != null)
+      await prefs.setString(AppConfig.kAvatarUrl, avatarUrl);
     notifyListeners();
   }
 
@@ -106,7 +108,7 @@ class SettingsState extends ChangeNotifier {
   ThemeMode _themeMode = ThemeMode.system;
   int _themePresetIndex = 0;
   bool _dynamicColor = false;
-  bool _predictiveBack = false;
+  bool _predictiveBack = true;
   PageTransitionType _pageTransition = PageTransitionType.fadeUpwards;
   bool _haptics = true;
   List<String> _recentSearches = [];
@@ -135,7 +137,7 @@ class SettingsState extends ChangeNotifier {
     }
     _themePresetIndex = prefs.getInt(AppConfig.kThemePreset) ?? 0;
     _dynamicColor = prefs.getBool(AppConfig.kDynamicColor) ?? false;
-    _predictiveBack = prefs.getBool(AppConfig.kPredictiveBack) ?? false;
+    _predictiveBack = prefs.getBool(AppConfig.kPredictiveBack) ?? true;
     final pt = prefs.getString(AppConfig.kPageTransition);
     _pageTransition = PageTransitionType.values.firstWhere(
       (e) => e.name == pt,

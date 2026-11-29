@@ -119,47 +119,50 @@ class _UserPageState extends State<UserPage>
       body: NestedScrollView(
         headerSliverBuilder: (context, innerBoxIsScrolled) {
           return [
-            SliverAppBar(
-              pinned: true,
-              expandedHeight: 440,
-              elevation: innerBoxIsScrolled ? 4 : 0,
-              backgroundColor: scheme.primary,
-              foregroundColor: Colors.white,
-              title: AnimatedOpacity(
-                opacity: innerBoxIsScrolled ? 1 : 0,
-                duration: const Duration(milliseconds: 200),
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      fontSize: 18, fontWeight: FontWeight.bold),
+            SliverOverlapAbsorber(
+              handle: NestedScrollView.sliverOverlapAbsorberHandleFor(context),
+              sliver: SliverAppBar(
+                pinned: true,
+                expandedHeight: 440,
+                elevation: innerBoxIsScrolled ? 4 : 0,
+                backgroundColor: scheme.primary,
+                foregroundColor: Colors.white,
+                title: AnimatedOpacity(
+                  opacity: innerBoxIsScrolled ? 1 : 0,
+                  duration: const Duration(milliseconds: 200),
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
                 ),
-              ),
-              actions: [
-                IconButton(
-                  icon: const Icon(Icons.rss_feed),
-                  tooltip: 'Feed 订阅链接',
-                  onPressed: _showFeedSheet,
-                ),
-              ],
-              flexibleSpace: FlexibleSpaceBar(
-                collapseMode: CollapseMode.parallax,
-                background: _buildHeaderBackground(u),
-              ),
-              bottom: TabBar(
-                controller: _tab,
-                isScrollable: true,
-                labelColor: Colors.white,
-                unselectedLabelColor: Colors.white70,
-                indicatorColor: Colors.white,
-                tabs: const [
-                  Tab(text: '回复'),
-                  Tab(text: '主题'),
-                  Tab(text: '徽章'),
-                  Tab(text: '投票'),
-                  Tab(text: '被提及'),
+                actions: [
+                  IconButton(
+                    icon: const Icon(Icons.rss_feed),
+                    tooltip: 'Feed 订阅链接',
+                    onPressed: _showFeedSheet,
+                  ),
                 ],
+                flexibleSpace: FlexibleSpaceBar(
+                  collapseMode: CollapseMode.parallax,
+                  background: _buildHeaderBackground(u),
+                ),
+                bottom: TabBar(
+                  controller: _tab,
+                  isScrollable: true,
+                  labelColor: Colors.white,
+                  unselectedLabelColor: Colors.white70,
+                  indicatorColor: Colors.white,
+                  tabs: const [
+                    Tab(text: '回复'),
+                    Tab(text: '主题'),
+                    Tab(text: '徽章'),
+                    Tab(text: '投票'),
+                    Tab(text: '被提及'),
+                  ],
+                ),
               ),
             ),
           ];
@@ -167,11 +170,43 @@ class _UserPageState extends State<UserPage>
         body: TabBarView(
           controller: _tab,
           children: [
-            PostList(author: username, commentsOnly: true),
-            DiscussionList(author: username, sort: '-createdAt'),
-            _BadgesTab(userId: u.id),
-            PostList(votedUserId: u.id),
-            PostList(mentionedUserId: u.id),
+            Builder(
+              builder: (context) => PostList(
+                author: username,
+                commentsOnly: true,
+                overlapHandle:
+                    NestedScrollView.sliverOverlapAbsorberHandleFor(context),
+              ),
+            ),
+            Builder(
+              builder: (context) => DiscussionList(
+                author: username,
+                sort: '-createdAt',
+                overlapHandle:
+                    NestedScrollView.sliverOverlapAbsorberHandleFor(context),
+              ),
+            ),
+            Builder(
+              builder: (context) => _BadgesTab(
+                userId: u.id,
+                overlapHandle:
+                    NestedScrollView.sliverOverlapAbsorberHandleFor(context),
+              ),
+            ),
+            Builder(
+              builder: (context) => PostList(
+                votedUserId: u.id,
+                overlapHandle:
+                    NestedScrollView.sliverOverlapAbsorberHandleFor(context),
+              ),
+            ),
+            Builder(
+              builder: (context) => PostList(
+                mentionedUserId: u.id,
+                overlapHandle:
+                    NestedScrollView.sliverOverlapAbsorberHandleFor(context),
+              ),
+            ),
           ],
         ),
       ),
@@ -305,7 +340,7 @@ class _UserPageState extends State<UserPage>
               ],
             ),
           ),
-          // 为底部的 TabBar 预留高度，避免简介信息与标签栏重叠。
+          // 为底部 TabBar 预留高度，避免简介信息与标签栏重叠。
           const SizedBox(height: kTextTabBarHeight),
         ],
       ),
@@ -345,9 +380,10 @@ class _UserPageState extends State<UserPage>
 
 /// 徽章标签页。
 class _BadgesTab extends StatefulWidget {
-  const _BadgesTab({required this.userId});
+  const _BadgesTab({required this.userId, this.overlapHandle});
 
   final String userId;
+  final SliverOverlapAbsorberHandle? overlapHandle;
 
   @override
   State<_BadgesTab> createState() => _BadgesTabState();
@@ -384,28 +420,65 @@ class _BadgesTabState extends State<_BadgesTab>
       return const Center(child: CircularProgressIndicator());
     }
     if (_badges.isEmpty) {
+      final handle = widget.overlapHandle;
+      const emptyChildren = [
+        SizedBox(height: 120),
+        Icon(Icons.military_tech_outlined, size: 56, color: Colors.grey),
+        SizedBox(height: 12),
+        Center(child: Text('暂无徽章')),
+      ];
       return RefreshIndicator(
         onRefresh: _load,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          children: const [
-            SizedBox(height: 120),
-            Icon(Icons.military_tech_outlined, size: 56, color: Colors.grey),
-            SizedBox(height: 12),
-            Center(child: Text('暂无徽章')),
-          ],
-        ),
+        child: handle == null
+            ? ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                children: emptyChildren,
+              )
+            : CustomScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                slivers: [
+                  SliverOverlapInjector(handle: handle),
+                  SliverToBoxAdapter(
+                    child: Column(children: emptyChildren),
+                  ),
+                ],
+              ),
       );
     }
     return RefreshIndicator(
       onRefresh: _load,
-      child: ListView.separated(
+      child: _badgesList(),
+    );
+  }
+
+  Widget _badgesList() {
+    final handle = widget.overlapHandle;
+    if (handle == null) {
+      return ListView.separated(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.symmetric(vertical: 12),
         itemCount: _badges.length,
         separatorBuilder: (_, __) => const SizedBox(height: 8),
         itemBuilder: (context, i) => _BadgeTile(badge: _badges[i]),
-      ),
+      );
+    }
+    return CustomScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      slivers: [
+        SliverOverlapInjector(handle: handle),
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          sliver: SliverList(
+            delegate: SliverChildBuilderDelegate(
+              (context, i) => Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: _BadgeTile(badge: _badges[i]),
+              ),
+              childCount: _badges.length,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
