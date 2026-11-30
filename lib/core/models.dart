@@ -7,6 +7,12 @@ int _int(dynamic v) {
   return 0;
 }
 
+/// 全局标签名称缓存（id -> 名称）。
+///
+/// 论坛的事件帖子（如「修改板块」）响应通常只包含标签 id、不含标签对象，
+/// 因此在拉取标签列表时填充此缓存，供事件文案解析出真实中文名。
+final Map<String, String> tagNameCache = {};
+
 /// Flarum JSON:API 文档解析器。
 ///
 /// Flarum 的响应结构为 `{ data, included }`，其中 `included` 存放被引用
@@ -62,9 +68,16 @@ class ApiDocument {
   }
 
   /// 根据 relationship 引用取 included 对象。
+  ///
+  /// 兼容两种入参：
+  /// - 关系对象 `{"data": {"type":"tags","id":"1"}}`；
+  /// - 裸资源标识 `{"type":"tags","id":"1"}`（如 tags 关系的 data 数组元素）。
   Map<String, dynamic>? ref(dynamic rel) {
     if (rel is! Map) return null;
-    final data = rel['data'];
+    var data = rel['data'];
+    if (data == null && rel['type'] != null && rel['id'] != null) {
+      data = rel;
+    }
     if (data is Map) {
       final type = data['type']?.toString();
       final id = data['id']?.toString();
@@ -127,6 +140,19 @@ class ForumUser {
 
   /// 是否管理员/版主（Flarum 用 canEdit 等布尔，或昵称颜色标记）。
   bool get isAdmin => (attributes['isAdmin'] ?? false) == true;
+
+  /// 今日是否可签到（ziven-checkin 扩展）。
+  bool get canCheckin => (attributes['canCheckin'] ?? false) == true;
+
+  /// 连续签到是否延续（昨天已签到则为 true，否则重新从 1 计数）。
+  bool get canCheckinContinuous =>
+      (attributes['canCheckinContinuous'] ?? false) == true;
+
+  /// 连续签到天数。
+  int get totalContinuousCheckIn => _int(attributes['totalContinuousCheckIn']);
+
+  /// 上次签到时间。
+  String? get lastCheckinTime => attributes['lastCheckinTime'] as String?;
 }
 
 /// 标签（板块）
@@ -335,9 +361,12 @@ class Post {
   bool get isEvent => contentType.isNotEmpty && contentType != 'comment';
 
   /// 系统事件帖子引用的标签（discussionTagged 等），建立 id -> 名称映射。
+  ///
+  /// 优先使用全局标签缓存（事件帖子的响应通常不含标签对象），
+  /// 再合并帖子自带关系（eventPostMentionsTags，若存在）。
   Map<String, String> get _eventTagNames {
+    final map = <String, String>{...tagNameCache};
     final rel = _json['relationships'];
-    final map = <String, String>{};
     if (rel is Map) {
       final tagsRel = rel['eventPostMentionsTags'];
       if (tagsRel is Map && tagsRel['data'] is List) {
@@ -347,7 +376,7 @@ class Post {
             final id = full['id']?.toString() ?? '';
             final attrs = full['attributes'];
             final name = attrs is Map ? (attrs['name']?.toString() ?? '') : '';
-            if (id.isNotEmpty) map[id] = name.isNotEmpty ? name : '板块 $id';
+            if (id.isNotEmpty && name.isNotEmpty) map[id] = name;
           }
         }
       }

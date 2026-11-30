@@ -58,6 +58,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
     _scroll.addListener(_onScroll);
     _load();
     _loadReactions();
+    _loadTags();
   }
 
   Future<void> _loadReactions() async {
@@ -66,6 +67,17 @@ class _DiscussionPageState extends State<DiscussionPage> {
       if (mounted) setState(() => _reactions = list);
     } catch (_) {
       // 表情列表加载失败不影响主体。
+    }
+  }
+
+  /// 拉取全部标签，填充全局标签名称缓存，供「修改板块」等系统信息
+  /// 解析出真实的中文板块名（事件帖子的响应本身不含标签对象）。
+  Future<void> _loadTags() async {
+    try {
+      await ForumService.instance.getTags();
+      if (mounted) setState(() {});
+    } catch (_) {
+      // 标签缓存失败不影响主体。
     }
   }
 

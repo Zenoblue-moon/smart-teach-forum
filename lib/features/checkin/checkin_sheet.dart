@@ -1,66 +1,17 @@
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:provider/provider.dart';
 
-import '../../core/config.dart';
+import '../../core/models.dart';
+import '../../core/services/app_state.dart';
+import '../../core/services/forum_service.dart';
+import '../../core/utils.dart';
+import '../auth/web_login_page.dart';
 
-/// 签到数据本地存储（论坛本身没有签到接口，签到记录保存在本机）。
-class CheckinStore {
-  static Future<List<String>> _load() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getStringList(AppConfig.kCheckinDates) ?? [];
-  }
-
-  static Future<void> _save(List<String> dates) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(AppConfig.kCheckinDates, dates);
-  }
-
-  static String _key(DateTime d) =>
-      '${d.year}-${d.month.toString().padLeft(2, '0')}-'
-      '${d.day.toString().padLeft(2, '0')}';
-
-  /// 某天是否已签到。
-  static Future<bool> hasCheckedIn(DateTime day) async {
-    final dates = await _load();
-    return dates.contains(_key(day));
-  }
-
-  /// 累计签到天数。
-  static Future<int> totalDays() async {
-    final set = (await _load()).toSet();
-    return set.length;
-  }
-
-  /// 连续签到天数（今天未签时从昨天往前数，仍算连续）。
-  static Future<int> continuousDays() async {
-    final set = (await _load()).toSet();
-    var count = 0;
-    var day = DateTime.now();
-    if (!set.contains(_key(day))) {
-      day = day.subtract(const Duration(days: 1));
-    }
-    while (set.contains(_key(day))) {
-      count++;
-      day = day.subtract(const Duration(days: 1));
-    }
-    return count;
-  }
-
-  /// 执行签到（幂等：同一天只记一次）。
-  static Future<void> checkIn() async {
-    final dates = await _load();
-    final key = _key(DateTime.now());
-    if (!dates.contains(key)) {
-      dates.add(key);
-      await _save(dates);
-    }
-  }
-}
-
-/// 弹出签到面板。
+/// 弹出签到面板（接入论坛 ziven-checkin 签到接口）。
 Future<void> showCheckinSheet(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
+    isScrollControlled: true,
     builder: (_) => const CheckinSheet(),
   );
 }
@@ -73,10 +24,10 @@ class CheckinSheet extends StatefulWidget {
 }
 
 class _CheckinSheetState extends State<CheckinSheet> {
-  bool _checkedIn = false;
-  int _continuous = 0;
-  int _total = 0;
-  List<bool> _week = List.filled(7, false);
+  bool _loading = true;
+  bool _checking = false;
+  ForumUser? _user;
+  String? _error;
 
   @override
   void initState() {
@@ -85,90 +36,177 @@ class _CheckinSheetState extends State<CheckinSheet> {
   }
 
   Future<void> _load() async {
-    final now = DateTime.now();
-    final checkedIn = await CheckinStore.hasCheckedIn(now);
-    final continuous = await CheckinStore.continuousDays();
-    final total = await CheckinStore.totalDays();
-
-    final week = <bool>[];
-    for (var i = 6; i >= 0; i--) {
-      final day = now.subtract(Duration(days: i));
-      week.add(await CheckinStore.hasCheckedIn(day));
+    final auth = context.read<AuthState>();
+    if (!auth.isLoggedIn || auth.userId == null) {
+      setState(() {
+        _loading = false;
+        _user = null;
+        _error = null;
+      });
+      return;
     }
-    if (!mounted) return;
     setState(() {
-      _checkedIn = checkedIn;
-      _continuous = continuous;
-      _total = total;
-      _week = week;
+      _loading = true;
+      _error = null;
     });
+    try {
+      final user = await ForumService.instance.getCurrentUser();
+      if (!mounted) return;
+      setState(() {
+        _user = user;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
   }
 
   Future<void> _onCheckIn() async {
-    await CheckinStore.checkIn();
-    await _load();
+    final auth = context.read<AuthState>();
+    final user = _user;
+    if (user == null || auth.userId == null) return;
+    setState(() => _checking = true);
+    try {
+      final updated = await ForumService.instance.checkIn(
+        auth.userId!,
+        continuous: user.canCheckinContinuous,
+        currentContinuous: user.totalContinuousCheckIn,
+      );
+      if (!mounted) return;
+      setState(() {
+        _user = updated;
+        _checking = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('签到成功，已连续签到 ${updated.totalContinuousCheckIn} 天'),
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _checking = false);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('签到失败：$e')));
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final now = DateTime.now();
-    const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
-
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        child: _buildBody(context, scheme),
+      ),
+    );
+  }
+
+  Widget _buildBody(BuildContext context, ColorScheme scheme) {
+    final auth = context.read<AuthState>();
+
+    if (!auth.isLoggedIn) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.event_available_outlined,
+              size: 48, color: Colors.grey),
+          const SizedBox(height: 12),
+          const Text('登录后即可每日签到'),
+          const SizedBox(height: 16),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: () async {
+                final ok = await Navigator.of(context).push<bool>(
+                  MaterialPageRoute(builder: (_) => const WebLoginPage()),
+                );
+                if (ok == true) _load();
+              },
+              icon: const Icon(Icons.login),
+              label: const Text('去登录'),
+            ),
+          ),
+        ],
+      );
+    }
+
+    if (_loading) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 32),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    if (_error != null) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('加载签到状态失败', style: TextStyle(color: scheme.error)),
+          const SizedBox(height: 8),
+          Text(_error!,
+              style: const TextStyle(fontSize: 12, color: Colors.grey)),
+          const SizedBox(height: 16),
+          OutlinedButton.icon(
+            onPressed: _load,
+            icon: const Icon(Icons.refresh),
+            label: const Text('重试'),
+          ),
+        ],
+      );
+    }
+
+    final user = _user;
+    final canCheckin = user?.canCheckin ?? false;
+    final continuous = user?.totalContinuousCheckIn ?? 0;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text('每日签到', style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 16),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Text(
-              '每日签到',
-              style: Theme.of(context).textTheme.titleLarge,
+            _metric(context, '连续签到', '$continuous', '天'),
+            Container(
+              width: 1,
+              height: 40,
+              margin: const EdgeInsets.symmetric(horizontal: 28),
+              color: scheme.onSurface.withOpacity(0.12),
             ),
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                _metric(context, '连续签到', '$_continuous', '天'),
-                Container(
-                  width: 1,
-                  height: 40,
-                  margin: const EdgeInsets.symmetric(horizontal: 28),
-                  color: scheme.onSurface.withOpacity(0.12),
-                ),
-                _metric(context, '累计签到', '$_total', '天'),
-              ],
-            ),
-            const SizedBox(height: 20),
-            // 近 7 天签到状态
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                for (var i = 0; i < 7; i++)
-                  _dayCell(
-                    context,
-                    weekdays[(now.weekday + i - 6) % 7],
-                    _week[i],
-                  ),
-              ],
-            ),
-            const SizedBox(height: 20),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: _checkedIn ? null : _onCheckIn,
-                icon: Icon(
-                  _checkedIn ? Icons.check_circle : Icons.event_available,
-                ),
-                label: Text(_checkedIn ? '今日已签到' : '签到'),
-                style: ElevatedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                ),
-              ),
-            ),
+            _metric(context, '今日状态', canCheckin ? '待签到' : '已签到', ''),
           ],
         ),
-      ),
+        if (user?.lastCheckinTime != null) ...[
+          const SizedBox(height: 12),
+          Text(
+            '上次签到：${formatDateTime(user!.lastCheckinTime)}',
+            style: const TextStyle(fontSize: 12, color: Colors.grey),
+          ),
+        ],
+        const SizedBox(height: 20),
+        SizedBox(
+          width: double.infinity,
+          child: ElevatedButton.icon(
+            onPressed: (canCheckin && !_checking) ? _onCheckIn : null,
+            icon: _checking
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Icon(canCheckin ? Icons.event_available : Icons.check_circle),
+            label: Text(
+              _checking ? '签到中…' : (canCheckin ? '签到' : '今日已签到'),
+            ),
+            style: ElevatedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -192,37 +230,14 @@ class _CheckinSheetState extends State<CheckinSheet> {
                 color: scheme.primary,
               ),
             ),
-            const SizedBox(width: 2),
-            Text(unit,
-                style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+            if (unit.isNotEmpty) ...[
+              const SizedBox(width: 2),
+              Text(unit,
+                  style:
+                      TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+            ],
           ],
         ),
-      ],
-    );
-  }
-
-  Widget _dayCell(BuildContext context, String weekday, bool checked) {
-    final scheme = Theme.of(context).colorScheme;
-    return Column(
-      children: [
-        Container(
-          width: 34,
-          height: 34,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: checked
-                ? scheme.primary
-                : scheme.surfaceVariant.withOpacity(0.5),
-          ),
-          child: Icon(
-            checked ? Icons.check : Icons.circle_outlined,
-            size: 18,
-            color: checked ? Colors.white : scheme.onSurfaceVariant,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(weekday,
-            style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
       ],
     );
   }

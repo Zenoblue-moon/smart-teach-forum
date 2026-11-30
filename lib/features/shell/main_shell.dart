@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/services/app_state.dart';
+import '../../core/services/update_checker.dart';
 import '../home/home_page.dart';
 import '../notifications/notifications_page.dart';
 import '../profile/profile_page.dart';
@@ -25,6 +27,42 @@ class _MainShellState extends State<MainShell> {
     NotificationsPage(),
     ProfilePage(),
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    _maybeAutoCheckUpdate();
+  }
+
+  /// 启动时静默检查更新（开关由「设置 -> 更新 -> 自动检查更新」控制）。
+  Future<void> _maybeAutoCheckUpdate() async {
+    final settings = context.read<SettingsState>();
+    if (!settings.autoCheckUpdate) return;
+    // 稍作延迟，避免与首屏数据加载争抢网络。
+    await Future<void>.delayed(const Duration(seconds: 3));
+    if (!mounted) return;
+    final result = await UpdateChecker.check();
+    if (!mounted || result == null || !result.hasUpdate) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('发现新版本 ${result.latestVersion}'),
+        action: SnackBarAction(
+          label: '查看',
+          onPressed: () => _openUrl(result.releaseUrl),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openUrl(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null) return;
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      // 打开失败时忽略。
+    }
+  }
 
   @override
   Widget build(BuildContext context) {

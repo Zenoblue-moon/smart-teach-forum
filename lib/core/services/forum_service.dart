@@ -32,9 +32,14 @@ class ForumService {
   /// 全部标签（含父子结构）。
   Future<List<Tag>> getTags() async {
     final doc = await _api.get('/tags');
-    return doc.dataList
+    final list = doc.dataList
         .map((e) => Tag.fromJson(e as Map<String, dynamic>))
         .toList();
+    // 填充全局标签名称缓存，供事件帖子（改板块等）解析真实中文名。
+    for (final t in list) {
+      if (t.name.isNotEmpty) tagNameCache[t.id] = t.name;
+    }
+    return list;
   }
 
   /// 将标签组织为「父标签 -> 子标签列表」。
@@ -138,6 +143,36 @@ class ForumService {
     } catch (_) {
       return null;
     }
+  }
+
+  // ---------------------------------------------------------------------
+  // 签到（ziven-checkin 扩展）
+  // ---------------------------------------------------------------------
+
+  /// 获取当前登录用户（含签到状态等仅本人可见属性），未登录返回 null。
+  Future<ForumUser?> getCurrentUser() => _api.fetchSessionUser();
+
+  /// 执行签到。
+  ///
+  /// 与网页端行为一致：PATCH `/users/{id}`，将 `canCheckin` 置为 false，
+  /// 并根据是否连续递推 `totalContinuousCheckIn`（连续则 +1，否则重置为 1）。
+  Future<ForumUser> checkIn(
+    String userId, {
+    required bool continuous,
+    required int currentContinuous,
+  }) async {
+    final next = continuous ? currentContinuous + 1 : 1;
+    final doc = await _api.patch('/users/$userId', body: {
+      'data': {
+        'type': 'users',
+        'id': userId,
+        'attributes': {
+          'canCheckin': false,
+          'totalContinuousCheckIn': next,
+        },
+      },
+    });
+    return ForumUser.fromJson(doc.data!);
   }
 
   /// 更新个人资料（显示名 / 简介），返回更新后的用户。

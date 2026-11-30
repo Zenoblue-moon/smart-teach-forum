@@ -276,6 +276,33 @@ class ApiClient {
     }
   }
 
+  /// 通过当前会话获取登录用户（含签到等仅本人可见属性）。
+  ///
+  /// 读取 `/api` 的 `data.relationships.actor`，并从 `included` 中取出完整
+  /// 用户对象；未登录或请求失败返回 null。
+  Future<ForumUser?> fetchSessionUser() async {
+    try {
+      final doc = await get('');
+      final data = doc.data;
+      final actor = data?['relationships']?['actor']?['data'];
+      final userId = (actor is Map) ? actor['id']?.toString() : null;
+      if (userId == null || userId.isEmpty) return null;
+      final included = doc.raw['included'];
+      if (included is List) {
+        for (final inc in included) {
+          if (inc is Map &&
+              inc['type'] == 'users' &&
+              inc['id'].toString() == userId) {
+            return ForumUser.fromJson(Map<String, dynamic>.from(inc));
+          }
+        }
+      }
+    } catch (_) {
+      // ignore
+    }
+    return null;
+  }
+
   /// 用已登录的会话 Cookie 请求 `/api`，解析当前登录用户。
   ///
   /// FoF Passport 的 SSO 回调页是「关闭弹窗」脚本（白屏），
