@@ -422,6 +422,17 @@ class _ProfilePageState extends State<ProfilePage> {
           ),
           const Divider(height: 1),
           SwitchListTile(
+            secondary: const Icon(Icons.label_outline),
+            title: const Text('显示帖子板块'),
+            subtitle: const Text('首页帖子卡片显示所属板块', maxLines: 2),
+            value: settings.showDiscussionTags,
+            onChanged: (v) {
+              settings.setShowDiscussionTags(v);
+              _haptic();
+            },
+          ),
+          const Divider(height: 1),
+          SwitchListTile(
             secondary: const Icon(Icons.gesture),
             title: const Text('预测式返回'),
             subtitle: const Text('Android 13+ 系统返回手势返回上一页', maxLines: 2),

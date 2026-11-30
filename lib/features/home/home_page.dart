@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
+import '../../core/services/app_state.dart';
 import '../../widgets/discussion_list.dart';
 import '../checkin/checkin_sheet.dart';
 import '../compose/compose_discussion_page.dart';
@@ -31,6 +33,7 @@ class _HomePageState extends State<HomePage>
 
   @override
   Widget build(BuildContext context) {
+    final settings = context.watch<SettingsState>();
     return Scaffold(
       appBar: AppBar(
         title: const Text('智教联盟论坛'),
@@ -66,10 +69,13 @@ class _HomePageState extends State<HomePage>
       ),
       body: TabBarView(
         controller: _tabController,
-        children: const [
-          DiscussionList(sort: '-createdAt'),
-          DiscussionList(sort: '-commentCount'),
-          DiscussionList(sort: '-lastPostedAt'),
+        children: [
+          DiscussionList(
+              sort: '-createdAt', showTags: settings.showDiscussionTags),
+          DiscussionList(
+              sort: '-commentCount', showTags: settings.showDiscussionTags),
+          DiscussionList(
+              sort: '-lastPostedAt', showTags: settings.showDiscussionTags),
         ],
       ),
     );

@@ -112,6 +112,7 @@ class SettingsState extends ChangeNotifier {
   PageTransitionType _pageTransition = PageTransitionType.fadeUpwards;
   bool _haptics = true;
   bool _autoCheckUpdate = true;
+  bool _showDiscussionTags = true;
   List<String> _recentSearches = [];
 
   ThemeMode get themeMode => _themeMode;
@@ -125,6 +126,7 @@ class SettingsState extends ChangeNotifier {
   PageTransitionType get pageTransition => _pageTransition;
   bool get hapticsEnabled => _haptics;
   bool get autoCheckUpdate => _autoCheckUpdate;
+  bool get showDiscussionTags => _showDiscussionTags;
   List<String> get recentSearches => List.unmodifiable(_recentSearches);
 
   Future<void> load() async {
@@ -147,6 +149,7 @@ class SettingsState extends ChangeNotifier {
     );
     _haptics = prefs.getBool(AppConfig.kHaptics) ?? true;
     _autoCheckUpdate = prefs.getBool(AppConfig.kAutoCheckUpdate) ?? true;
+    _showDiscussionTags = prefs.getBool(AppConfig.kShowDiscussionTags) ?? true;
     _recentSearches = prefs.getStringList(AppConfig.kRecentSearches) ?? [];
     notifyListeners();
   }
@@ -213,6 +216,13 @@ class SettingsState extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(AppConfig.kAutoCheckUpdate, value);
+  }
+
+  Future<void> setShowDiscussionTags(bool value) async {
+    _showDiscussionTags = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(AppConfig.kShowDiscussionTags, value);
   }
 
   Future<void> addRecentSearch(String query) async {

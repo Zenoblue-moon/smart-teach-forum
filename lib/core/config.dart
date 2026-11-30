@@ -46,6 +46,7 @@ class AppConfig {
   static const String kHaptics = 'haptics_enabled';
   static const String kRecentSearches = 'recent_searches';
   static const String kAutoCheckUpdate = 'auto_check_update';
+  static const String kShowDiscussionTags = 'show_discussion_tags';
   static const String kCheckinDates = 'checkin_dates';
 
   /// 登录相关路径

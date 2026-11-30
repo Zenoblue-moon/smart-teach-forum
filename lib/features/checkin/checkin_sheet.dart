@@ -11,7 +11,6 @@ import '../auth/web_login_page.dart';
 Future<void> showCheckinSheet(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
-    isScrollControlled: true,
     builder: (_) => const CheckinSheet(),
   );
 }

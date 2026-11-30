@@ -17,6 +17,7 @@ class DiscussionList extends StatefulWidget {
     this.query,
     this.author,
     this.overlapHandle,
+    this.showTags = true,
   }) : super(key: key);
 
   final String sort;
@@ -26,6 +27,9 @@ class DiscussionList extends StatefulWidget {
 
   /// 位于 NestedScrollView 中时传入，用于注入折叠头部的重叠量。
   final SliverOverlapAbsorberHandle? overlapHandle;
+
+  /// 是否在帖子卡片上显示所属板块。
+  final bool showTags;
 
   @override
   State<DiscussionList> createState() => _DiscussionListState();
@@ -161,6 +165,7 @@ class _DiscussionListState extends State<DiscussionList>
       final d = _items[i];
       return DiscussionCard(
         discussion: d,
+        showTags: widget.showTags,
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) =>

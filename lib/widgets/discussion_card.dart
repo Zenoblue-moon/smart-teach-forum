@@ -12,11 +12,15 @@ class DiscussionCard extends StatelessWidget {
     required this.discussion,
     required this.onTap,
     this.onAuthorTap,
+    this.showTags = true,
   }) : super(key: key);
 
   final Discussion discussion;
   final VoidCallback onTap;
   final VoidCallback? onAuthorTap;
+
+  /// 是否显示所属板块。
+  final bool showTags;
 
   @override
   Widget build(BuildContext context) {
@@ -41,7 +45,8 @@ class DiscussionCard extends StatelessWidget {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 ..._statusBadges(context),
-                for (final t in tags.take(3)) TagChip(tag: t),
+                if (showTags)
+                  for (final t in tags.take(3)) TagChip(tag: t),
               ],
             ),
             const SizedBox(height: 8),
