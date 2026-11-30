@@ -21,7 +21,8 @@ class DiscussionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final tags = discussion.tags.where((t) => t.isChild).toList();
+    // 显示发布板块（父标签），无父标签时回退到全部标签。
+    final tags = discussion.tags.where((t) => !t.isChild).toList();
     if (tags.isEmpty) {
       tags.addAll(discussion.tags);
     }

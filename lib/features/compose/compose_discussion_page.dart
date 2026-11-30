@@ -23,6 +23,8 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
   List<Tag> _parentTags = [];
   Map<Tag, List<Tag>> _grouped = {};
   Tag? _primary;
+  Tag? _aiTag;
+  bool _aiSelected = false;
   final Set<String> _secondaryIds = {};
 
   bool _loadingTags = true;
@@ -45,10 +47,18 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
     try {
       final tags = await ForumService.instance.getTags();
       final grouped = ForumService.groupTags(tags);
+      Tag? aiTag;
+      for (final t in tags) {
+        if (t.slug == 'ai-generate') {
+          aiTag = t;
+          break;
+        }
+      }
       if (!mounted) return;
       setState(() {
         _grouped = grouped;
         _parentTags = grouped.keys.toList();
+        _aiTag = aiTag;
         _loadingTags = false;
       });
     } catch (_) {
@@ -64,7 +74,8 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
         children: [
           const Padding(
             padding: EdgeInsets.all(16),
-            child: Text('选择主板块（必选）', style: TextStyle(fontWeight: FontWeight.bold)),
+            child: Text('选择主板块（必选）',
+                style: TextStyle(fontWeight: FontWeight.bold)),
           ),
           for (final t in _parentTags)
             ListTile(
@@ -77,7 +88,10 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
                 ),
               ),
               title: Text(t.name),
-              subtitle: t.description.isNotEmpty ? Text(t.description, maxLines: 1, overflow: TextOverflow.ellipsis) : null,
+              subtitle: t.description.isNotEmpty
+                  ? Text(t.description,
+                      maxLines: 1, overflow: TextOverflow.ellipsis)
+                  : null,
               onTap: () => Navigator.pop(ctx, t),
             ),
           const SizedBox(height: 8),
@@ -88,6 +102,7 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
       setState(() {
         _primary = selected;
         _secondaryIds.clear();
+        _aiSelected = false;
       });
     }
   }
@@ -104,21 +119,29 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
     final title = _titleCtrl.text.trim();
     final content = _contentCtrl.text.trim();
     if (title.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('请输入标题')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('请输入标题')));
       return;
     }
     if (content.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('请输入内容')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('请输入内容')));
       return;
     }
     if (_primary == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('请选择主板块')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('请选择主板块')));
       return;
     }
 
     setState(() => _submitting = true);
     try {
-      final tagIds = <String>[_primary!.id, ..._secondaryIds];
+      final tagIds = <String>[
+        _primary!.id,
+        ..._secondaryIds,
+        if (_aiSelected && _aiTag != null && _aiTag!.id != _primary!.id)
+          _aiTag!.id,
+      ];
       await ForumService.instance.createDiscussion(
         title: title,
         content: content,
@@ -155,7 +178,8 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
                   ? const SizedBox(
                       width: 16,
                       height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white),
                     )
                   : const Text('发布'),
             ),
@@ -218,6 +242,24 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
                       }
                     }),
                   ),
+              ],
+            ),
+          ],
+          if (_aiTag != null &&
+              _primary != null &&
+              _primary!.id != _aiTag!.id) ...[
+            const SizedBox(height: 12),
+            const Text('附加板块（可选）', style: TextStyle(fontSize: 13)),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                TagChip(
+                  tag: _aiTag!,
+                  selected: _aiSelected,
+                  onTap: () => setState(() => _aiSelected = !_aiSelected),
+                ),
               ],
             ),
           ],

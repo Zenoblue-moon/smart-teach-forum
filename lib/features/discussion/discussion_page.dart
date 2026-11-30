@@ -90,7 +90,8 @@ class _DiscussionPageState extends State<DiscussionPage> {
     final viewportCtx = position.context.storageContext;
     final viewportBox = viewportCtx.findRenderObject() as RenderBox?;
     if (viewportBox == null || !viewportBox.attached) return;
-    final viewportBottom = viewportBox.localToGlobal(Offset.zero).dy + viewportDim;
+    final viewportBottom =
+        viewportBox.localToGlobal(Offset.zero).dy + viewportDim;
 
     int? current;
     final numbers = _keys.keys.toList()..sort();
@@ -151,8 +152,8 @@ class _DiscussionPageState extends State<DiscussionPage> {
     if (_loading || _loadingMore || !_hasMore) return;
     setState(() => _loadingMore = true);
     try {
-      final result =
-          await ForumService.instance.getPosts(widget.discussionId, offset: _posts.length);
+      final result = await ForumService.instance
+          .getPosts(widget.discussionId, offset: _posts.length);
       if (!mounted) return;
       setState(() {
         _posts.addAll(result.items);
@@ -249,7 +250,8 @@ class _DiscussionPageState extends State<DiscussionPage> {
         if (k != null && k.currentContext != null) {
           Scrollable.ensureVisible(
             k.currentContext!,
-            duration: instant ? Duration.zero : const Duration(milliseconds: 250),
+            duration:
+                instant ? Duration.zero : const Duration(milliseconds: 250),
             curve: Curves.easeInOut,
             alignment: 0.05,
           );
@@ -435,8 +437,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
     if (!_loggedIn) return _requireLogin();
     setState(() => _pendingReact.add(post.id));
     try {
-      final updated =
-          await ForumService.instance.react(post.id, reactionId);
+      final updated = await ForumService.instance.react(post.id, reactionId);
       _replacePost(updated);
     } catch (e) {
       if (mounted) {
@@ -460,7 +461,8 @@ class _DiscussionPageState extends State<DiscussionPage> {
   /// 弹出表情选择面板（排除会转换为赞/踩的 thumbsup/thumbsdown）。
   void _showReactions(Post post) {
     final options = _reactions
-        .where((r) => r.identifier != 'thumbsup' && r.identifier != 'thumbsdown')
+        .where(
+            (r) => r.identifier != 'thumbsup' && r.identifier != 'thumbsdown')
         .toList();
     final current = post.userReactionIdentifier;
 
@@ -667,7 +669,8 @@ class _DiscussionPageState extends State<DiscussionPage> {
           onAuthorTap: post.author == null
               ? null
               : () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => UserPage(user: post.author!)),
+                    MaterialPageRoute(
+                        builder: (_) => UserPage(user: post.author!)),
                   ),
           onReply: () => _openReply(quote: post),
           onCopyLink: () => _copyLink(postNumber: number),
@@ -691,7 +694,8 @@ class _DiscussionPageState extends State<DiscussionPage> {
         children: [
           Text(
             _title,
-            style: const TextStyle(fontSize: 21, fontWeight: FontWeight.bold, height: 1.35),
+            style: const TextStyle(
+                fontSize: 21, fontWeight: FontWeight.bold, height: 1.35),
           ),
           if (tags.isNotEmpty) ...[
             const SizedBox(height: 12),
@@ -714,11 +718,13 @@ class _DiscussionPageState extends State<DiscussionPage> {
                     children: [
                       Text(
                         firstPost.author?.displayName ?? '',
-                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+                        style: const TextStyle(
+                            fontSize: 14, fontWeight: FontWeight.w500),
                       ),
                       Text(
                         formatDateTime(firstPost.createdAt),
-                        style: const TextStyle(fontSize: 12, color: Colors.grey),
+                        style:
+                            const TextStyle(fontSize: 12, color: Colors.grey),
                       ),
                     ],
                   ),
@@ -766,8 +772,7 @@ class _QuickJumpSheetState extends State<_QuickJumpSheet> {
 
   void _throttledJump(int floor) {
     final now = DateTime.now();
-    if (_lastJump == null ||
-        now.difference(_lastJump!).inMilliseconds >= 40) {
+    if (_lastJump == null || now.difference(_lastJump!).inMilliseconds >= 40) {
       _lastJump = now;
       widget.onJump(floor);
     }
@@ -810,10 +815,10 @@ class _QuickJumpSheetState extends State<_QuickJumpSheet> {
                         child: SliderTheme(
                           data: SliderTheme.of(context).copyWith(
                             trackHeight: 3,
-                            thumbShape:
-                                const RoundSliderThumbShape(enabledThumbRadius: 9),
-                            overlayShape:
-                                const RoundSliderOverlayShape(overlayRadius: 18),
+                            thumbShape: const RoundSliderThumbShape(
+                                enabledThumbRadius: 9),
+                            overlayShape: const RoundSliderOverlayShape(
+                                overlayRadius: 18),
                           ),
                           child: Slider(
                             value: _floor.toDouble(),
@@ -849,7 +854,8 @@ class _QuickJumpSheetState extends State<_QuickJumpSheet> {
                         const SizedBox(height: 4),
                         Text(
                           month,
-                          style: const TextStyle(fontSize: 13, color: Colors.grey),
+                          style:
+                              const TextStyle(fontSize: 13, color: Colors.grey),
                         ),
                       ],
                     ),
@@ -925,82 +931,142 @@ class PostTile extends StatelessWidget {
     return Container(
       color: isHighlighted ? scheme.primary.withOpacity(0.10) : null,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              if (post.author != null) ...[
-                InkWell(
-                  onTap: onAuthorTap,
-                  borderRadius: BorderRadius.circular(999),
-                  child: UserAvatar(user: post.author!, radius: 16),
-                ),
-                const SizedBox(width: 10),
-              ],
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+      child: post.isEvent
+          ? _buildEventTile(context, scheme, number)
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   children: [
-                    InkWell(
-                      onTap: onAuthorTap,
-                      child: Text(
-                        post.author?.displayName ?? '未知用户',
-                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                    if (post.author != null) ...[
+                      InkWell(
+                        onTap: onAuthorTap,
+                        borderRadius: BorderRadius.circular(999),
+                        child: UserAvatar(user: post.author!, radius: 16),
+                      ),
+                      const SizedBox(width: 10),
+                    ],
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          InkWell(
+                            onTap: onAuthorTap,
+                            child: Text(
+                              post.author?.displayName ?? '未知用户',
+                              style: const TextStyle(
+                                  fontSize: 14, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                          Text(
+                            '${formatDateTime(post.createdAt)}${post.editedAt != null ? ' · 已编辑' : ''}',
+                            style: const TextStyle(
+                                fontSize: 12, color: Colors.grey),
+                          ),
+                        ],
                       ),
                     ),
                     Text(
-                      '${formatDateTime(post.createdAt)}${post.editedAt != null ? ' · 已编辑' : ''}',
-                      style: const TextStyle(fontSize: 12, color: Colors.grey),
+                      '#$number',
+                      style: TextStyle(
+                          fontSize: 13, color: scheme.onSurfaceVariant),
                     ),
                   ],
                 ),
-              ),
-              Text(
-                '#$number',
-                style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          HtmlContent(
-            html: post.contentHtml,
-            onImageTap: onImageTap,
-            onFloorLink: onFloorLink,
-            onUserLink: onUserLink,
-          ),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 2,
-            runSpacing: 2,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              _voteButton(context, up: true),
-              _voteButton(context, up: false),
-              _reactButton(context),
-              TextButton.icon(
-                onPressed: onReply,
-                icon: const Icon(Icons.reply, size: 16),
-                label: const Text('回复'),
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                const SizedBox(height: 12),
+                HtmlContent(
+                  html: post.contentHtml,
+                  onImageTap: onImageTap,
+                  onFloorLink: onFloorLink,
+                  onUserLink: onUserLink,
                 ),
-              ),
-              TextButton.icon(
-                onPressed: onCopyLink,
-                icon: const Icon(Icons.link, size: 16),
-                label: const Text('复制'),
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 2,
+                  runSpacing: 2,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    _voteButton(context, up: true),
+                    _voteButton(context, up: false),
+                    _reactButton(context),
+                    TextButton.icon(
+                      onPressed: onReply,
+                      icon: const Icon(Icons.reply, size: 16),
+                      label: const Text('回复'),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: onCopyLink,
+                      icon: const Icon(Icons.link, size: 16),
+                      label: const Text('复制'),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-            ],
-          ),
-        ],
-      ),
+              ],
+            ),
     );
+  }
+
+  /// 系统事件帖子（改标签 / 置顶 / 锁定 / 改标题等）的可读卡片。
+  Widget _buildEventTile(BuildContext context, ColorScheme scheme, int number) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Container(
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: scheme.primary.withOpacity(0.12),
+          ),
+          child: Icon(_eventIcon(), size: 18, color: scheme.primary),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                post.eventDescription,
+                style: const TextStyle(fontSize: 14, height: 1.4),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                formatDateTime(post.createdAt),
+                style: const TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+            ],
+          ),
+        ),
+        Text(
+          '#$number',
+          style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+        ),
+      ],
+    );
+  }
+
+  IconData _eventIcon() {
+    switch (post.contentType) {
+      case 'discussionTagged':
+        return Icons.label_outline;
+      case 'discussionStickied':
+      case 'discussionSuperStickied':
+        return Icons.push_pin_outlined;
+      case 'discussionRenamed':
+        return Icons.edit_outlined;
+      case 'discussionLocked':
+        return Icons.lock_outline;
+      default:
+        return Icons.info_outline;
+    }
   }
 
   Widget _voteButton(BuildContext context, {required bool up}) {

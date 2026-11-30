@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/config.dart';
 import '../../core/models.dart';
 import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
+import '../../core/services/update_checker.dart';
 import '../../core/theme_presets.dart';
 import '../../widgets/user_avatar.dart';
 import '../auth/web_login_page.dart';
@@ -85,15 +88,9 @@ class _ProfilePageState extends State<ProfilePage> {
           const SizedBox(height: 8),
           _buildAppearanceCard(),
           const SizedBox(height: 8),
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.info_outline),
-              title: const Text('关于'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.of(context)
-                  .push(MaterialPageRoute(builder: (_) => const AboutPage())),
-            ),
-          ),
+          _buildUpdateCard(),
+          const SizedBox(height: 8),
+          _buildAboutCard(),
           if (auth.isLoggedIn) ...[
             const SizedBox(height: 8),
             _buildAccountCard(auth),
@@ -197,6 +194,132 @@ class _ProfilePageState extends State<ProfilePage> {
         ],
       ),
     );
+  }
+
+  Widget _buildUpdateCard() {
+    final settings = context.watch<SettingsState>();
+    return Card(
+      child: Column(
+        children: [
+          const ListTile(
+            leading: Icon(Icons.system_update_alt_outlined),
+            title: Text('更新', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+          SwitchListTile(
+            secondary: const Icon(Icons.autorenew),
+            title: const Text('自动检查更新'),
+            subtitle: const Text('启动时静默检查新版本', maxLines: 2),
+            value: settings.autoCheckUpdate,
+            onChanged: (v) {
+              settings.setAutoCheckUpdate(v);
+              _haptic();
+            },
+          ),
+          const Divider(height: 1),
+          ListTile(
+            leading: const Icon(Icons.update),
+            title: const Text('检查更新'),
+            trailing: const Icon(Icons.chevron_right, size: 20),
+            onTap: _checkUpdate,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAboutCard() {
+    return Card(
+      child: Column(
+        children: [
+          const ListTile(
+            leading: Icon(Icons.info_outline),
+            title: Text('关于', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+          ListTile(
+            leading: const Icon(Icons.app_settings_alt_outlined),
+            title: const Text('关于本应用'),
+            trailing: const Icon(Icons.chevron_right, size: 20),
+            onTap: () => Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => const AboutPage())),
+          ),
+          ListTile(
+            leading: const Icon(Icons.verified_outlined),
+            title: const Text('开源许可'),
+            trailing: const Icon(Icons.chevron_right, size: 20),
+            onTap: () => showLicensePage(
+              context: context,
+              applicationName: AppConfig.siteName,
+              applicationVersion: AppConfig.appVersion,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _checkUpdate() async {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(const SnackBar(content: Text('正在检查更新…')));
+
+    final result = await UpdateChecker.check();
+    if (!mounted) return;
+
+    if (result == null) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: Text('检查更新失败，请检查网络后重试')));
+      return;
+    }
+
+    messenger.hideCurrentSnackBar();
+    if (result.hasUpdate) {
+      await _showUpdateDialog(result);
+    } else {
+      messenger.showSnackBar(const SnackBar(content: Text('当前已是最新版本')));
+    }
+  }
+
+  Future<void> _showUpdateDialog(UpdateResult result) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('发现新版本 ${result.latestVersion}'),
+        content: Text(
+          '当前版本 ${AppConfig.appVersion}，最新版本 ${result.latestVersion}。',
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('稍后'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await _openUrl(result.releaseUrl);
+            },
+            child: const Text('前往下载'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openUrl(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null) return;
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('无法打开链接')),
+        );
+      }
+    }
   }
 
   Widget _menuTile(IconData icon, String title, VoidCallback onTap) {

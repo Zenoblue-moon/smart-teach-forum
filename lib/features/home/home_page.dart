@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../widgets/discussion_list.dart';
+import '../checkin/checkin_sheet.dart';
 import '../compose/compose_discussion_page.dart';
 import '../search/search_page.dart';
 
@@ -12,7 +13,8 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin {
+class _HomePageState extends State<HomePage>
+    with SingleTickerProviderStateMixin {
   late final TabController _tabController;
 
   @override
@@ -33,6 +35,11 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
       appBar: AppBar(
         title: const Text('智教联盟论坛'),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.event_available_outlined),
+            tooltip: '签到',
+            onPressed: () => showCheckinSheet(context),
+          ),
           IconButton(
             icon: const Icon(Icons.search),
             tooltip: '搜索',

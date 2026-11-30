@@ -17,14 +17,16 @@ class ApiDocument {
 
   final Map<String, dynamic> raw;
 
-  Map<String, dynamic>? get data =>
-      raw['data'] is Map<String, dynamic> ? raw['data'] as Map<String, dynamic>? : null;
+  Map<String, dynamic>? get data => raw['data'] is Map<String, dynamic>
+      ? raw['data'] as Map<String, dynamic>?
+      : null;
 
   List<dynamic> get dataList =>
       raw['data'] is List ? (raw['data'] as List) : const [];
 
-  Map<String, dynamic>? get links =>
-      raw['links'] is Map<String, dynamic> ? raw['links'] as Map<String, dynamic>? : null;
+  Map<String, dynamic>? get links => raw['links'] is Map<String, dynamic>
+      ? raw['links'] as Map<String, dynamic>?
+      : null;
 
   /// 下一页地址（page[offset]），不存在表示没有更多。
   String? get nextUrl => links?['next'] as String?;
@@ -98,7 +100,8 @@ class ForumUser {
   String? get coverThumbnail => attributes['cover_thumbnail'] as String?;
 
   /// 用户名 slug（通常与 username 一致）。
-  String get slug => (attributes['slug'] ?? attributes['username'] ?? '').toString();
+  String get slug =>
+      (attributes['slug'] ?? attributes['username'] ?? '').toString();
 
   String? get bio => attributes['bio'] as String?;
   int get discussionCount => _int(attributes['discussionCount']);
@@ -112,7 +115,8 @@ class ForumUser {
 
   /// 状态签名（clarkwinkelmann/status）。
   String? get statusText => attributes['clarkwinkelmannStatusText'] as String?;
-  String? get statusEmoji => attributes['clarkwinkelmannStatusEmoji'] as String?;
+  String? get statusEmoji =>
+      attributes['clarkwinkelmannStatusEmoji'] as String?;
 
   int get followerCount => _int(attributes['followerCount']);
   int get followingCount => _int(attributes['followingCount']);
@@ -318,9 +322,111 @@ class Post {
     final v = attributes['number'];
     return v is num ? v.toInt() : null;
   }
+
   String get contentHtml => (attributes['contentHtml'] ?? '').toString();
   String get content =>
       (attributes['content'] ?? attributes['contentHtml'] ?? '').toString();
+
+  /// 帖子类型：`comment` 为普通回复，其余为系统事件帖子
+  /// （如 discussionTagged / discussionStickied / discussionRenamed …）。
+  String get contentType => (attributes['contentType'] ?? 'comment').toString();
+
+  /// 是否为系统事件帖子（无正文 HTML，只有结构化的 content）。
+  bool get isEvent => contentType.isNotEmpty && contentType != 'comment';
+
+  /// 系统事件帖子引用的标签（discussionTagged 等），建立 id -> 名称映射。
+  Map<String, String> get _eventTagNames {
+    final rel = _json['relationships'];
+    final map = <String, String>{};
+    if (rel is Map) {
+      final tagsRel = rel['eventPostMentionsTags'];
+      if (tagsRel is Map && tagsRel['data'] is List) {
+        for (final t in (tagsRel['data'] as List)) {
+          final full = _doc.ref(t);
+          if (full != null) {
+            final id = full['id']?.toString() ?? '';
+            final attrs = full['attributes'];
+            final name = attrs is Map ? (attrs['name']?.toString() ?? '') : '';
+            if (id.isNotEmpty) map[id] = name.isNotEmpty ? name : '板块 $id';
+          }
+        }
+      }
+    }
+    return map;
+  }
+
+  /// 系统事件帖子的可读描述（用于「系统信息」展示）。
+  ///
+  /// 不同 contentType 的 content 结构：
+  /// - discussionTagged：`[[新增标签id], [移除标签id]]`
+  /// - discussionStickied：`{"sticky": bool}`
+  /// - discussionSuperStickied：`{"stickiest": bool}`
+  /// - discussionRenamed：`[旧标题, 新标题]`
+  /// - discussionLocked：`{"locked": bool}`
+  String get eventDescription {
+    dynamic decoded;
+    try {
+      decoded = jsonDecode(content);
+    } catch (_) {
+      decoded = null;
+    }
+
+    switch (contentType) {
+      case 'discussionTagged':
+        final names = _eventTagNames;
+        String nameFor(dynamic id) =>
+            names[id?.toString() ?? ''] ?? '板块 ${id ?? ''}';
+        final added = <String>[];
+        final removed = <String>[];
+        if (decoded is List && decoded.length >= 2) {
+          final a = decoded[0];
+          final r = decoded[1];
+          if (a is List) {
+            for (final id in a) {
+              final n = nameFor(id);
+              if (n.isNotEmpty) added.add(n);
+            }
+          }
+          if (r is List) {
+            for (final id in r) {
+              final n = nameFor(id);
+              if (n.isNotEmpty) removed.add(n);
+            }
+          }
+        }
+        if (added.isNotEmpty && removed.isNotEmpty) {
+          return '添加了板块「${added.join('」「')}」，'
+              '移除了板块「${removed.join('」「')}」';
+        }
+        if (added.isNotEmpty) {
+          return '添加了板块「${added.join('」「')}」';
+        }
+        if (removed.isNotEmpty) {
+          return '移除了板块「${removed.join('」「')}」';
+        }
+        return '调整了主题板块';
+      case 'discussionStickied':
+        final sticky = decoded is Map && (decoded['sticky'] == true);
+        return sticky ? '置顶了该主题' : '取消了该主题的置顶';
+      case 'discussionSuperStickied':
+        final stickiest = decoded is Map && (decoded['stickiest'] == true);
+        return stickiest ? '将该主题设为全站置顶' : '取消了该主题的全站置顶';
+      case 'discussionRenamed':
+        if (decoded is List && decoded.length >= 2) {
+          final newTitle = decoded[1]?.toString().trim();
+          if (newTitle != null && newTitle.isNotEmpty) {
+            return '将标题修改为「$newTitle」';
+          }
+        }
+        return '修改了主题标题';
+      case 'discussionLocked':
+        final locked = decoded is Map && (decoded['locked'] == true);
+        return locked ? '锁定了该主题' : '解锁了该主题';
+      default:
+        return '更新了主题状态';
+    }
+  }
+
   String? get createdAt => attributes['createdAt'] as String?;
   String? get editedAt => attributes['editedAt'] as String?;
   bool? get canEdit => (attributes['canEdit'] ?? false) == true;
@@ -602,7 +708,8 @@ class UserBadge {
   String? get image => _badgeAttrs['image'] as String?;
 
   String get description =>
-      (_assignmentAttrs['description'] ?? _badgeAttrs['description'] ?? '').toString();
+      (_assignmentAttrs['description'] ?? _badgeAttrs['description'] ?? '')
+          .toString();
 
   String? get backgroundColor => _badgeAttrs['backgroundColor'] as String?;
   String? get iconColor => _badgeAttrs['iconColor'] as String?;

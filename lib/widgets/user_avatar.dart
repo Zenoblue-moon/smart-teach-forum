@@ -19,10 +19,6 @@ class UserAvatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final url = resolveAssetUrl(user.avatarUrl);
     final colorScheme = Theme.of(context).colorScheme;
-    final borderColor = user.isAdmin
-        ? const Color(0xFFF5A623)
-        : colorScheme.primary.withOpacity(0.35);
-    final borderWidth = user.isAdmin ? 2.0 : 1.0;
 
     Widget child;
     if (url.isNotEmpty) {
@@ -39,11 +35,13 @@ class UserAvatar extends StatelessWidget {
     }
 
     return Container(
-      width: radius * 2 + borderWidth * 2,
-      height: radius * 2 + borderWidth * 2,
+      width: radius * 2 + (user.isAdmin ? 4 : 0),
+      height: radius * 2 + (user.isAdmin ? 4 : 0),
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        border: Border.all(color: borderColor, width: borderWidth),
+        border: user.isAdmin
+            ? Border.all(color: const Color(0xFFF5A623), width: 2)
+            : null,
       ),
       child: ClipOval(child: child),
     );

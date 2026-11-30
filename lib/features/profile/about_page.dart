@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/config.dart';
 
@@ -31,7 +32,8 @@ class AboutPage extends StatelessWidget {
                 const SizedBox(height: 4),
                 Text(
                   '版本 ${AppConfig.appVersion}',
-                  style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+                  style:
+                      TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
                 ),
               ],
             ),
@@ -48,6 +50,15 @@ class AboutPage extends StatelessWidget {
                     'Flarum JSON:API'),
                 const Divider(height: 1),
                 _infoRow(context, Icons.login, '登录方式', 'FoF Passport SSO'),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.source, size: 20),
+                  title: const Text('源代码',
+                      style: TextStyle(fontSize: 14, color: Colors.grey)),
+                  subtitle: const Text('查看开源仓库'),
+                  trailing: const Icon(Icons.open_in_new, size: 18),
+                  onTap: _openSource,
+                ),
               ],
             ),
           ),
@@ -70,12 +81,22 @@ class AboutPage extends StatelessWidget {
     );
   }
 
-  Widget _infoRow(BuildContext context, IconData icon, String label, String value) {
+  Future<void> _openSource() async {
+    final uri = Uri.parse('https://github.com/${AppConfig.githubRepo}');
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      // 打开失败时忽略。
+    }
+  }
+
+  Widget _infoRow(
+      BuildContext context, IconData icon, String label, String value) {
     final scheme = Theme.of(context).colorScheme;
     return ListTile(
       leading: Icon(icon, size: 20),
-      title: Text(label,
-          style: const TextStyle(fontSize: 14, color: Colors.grey)),
+      title:
+          Text(label, style: const TextStyle(fontSize: 14, color: Colors.grey)),
       subtitle: Text(
         value,
         style: TextStyle(fontSize: 15, color: scheme.onSurface),

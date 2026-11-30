@@ -111,6 +111,7 @@ class SettingsState extends ChangeNotifier {
   bool _predictiveBack = true;
   PageTransitionType _pageTransition = PageTransitionType.fadeUpwards;
   bool _haptics = true;
+  bool _autoCheckUpdate = true;
   List<String> _recentSearches = [];
 
   ThemeMode get themeMode => _themeMode;
@@ -123,6 +124,7 @@ class SettingsState extends ChangeNotifier {
   bool get predictiveBack => _predictiveBack;
   PageTransitionType get pageTransition => _pageTransition;
   bool get hapticsEnabled => _haptics;
+  bool get autoCheckUpdate => _autoCheckUpdate;
   List<String> get recentSearches => List.unmodifiable(_recentSearches);
 
   Future<void> load() async {
@@ -144,6 +146,7 @@ class SettingsState extends ChangeNotifier {
       orElse: () => PageTransitionType.fadeUpwards,
     );
     _haptics = prefs.getBool(AppConfig.kHaptics) ?? true;
+    _autoCheckUpdate = prefs.getBool(AppConfig.kAutoCheckUpdate) ?? true;
     _recentSearches = prefs.getStringList(AppConfig.kRecentSearches) ?? [];
     notifyListeners();
   }
@@ -203,6 +206,13 @@ class SettingsState extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(AppConfig.kHaptics, value);
+  }
+
+  Future<void> setAutoCheckUpdate(bool value) async {
+    _autoCheckUpdate = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(AppConfig.kAutoCheckUpdate, value);
   }
 
   Future<void> addRecentSearch(String query) async {
