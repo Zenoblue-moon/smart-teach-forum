@@ -145,6 +145,45 @@ class ForumService {
     }
   }
 
+  /// 屏蔽 / 取消屏蔽某个用户（ianm/ignore-users 扩展）。
+  ///
+  /// 与网页端一致：`PATCH /users/{id}` 设置 `ignored` 属性。
+  Future<ForumUser> setIgnoreUser(String userId, bool ignored) async {
+    final doc = await _api.patch('/users/$userId', body: {
+      'data': {
+        'type': 'users',
+        'id': userId,
+        'attributes': {'ignored': ignored},
+      },
+    });
+    return ForumUser.fromJson(doc.data!);
+  }
+
+  /// 获取当前登录用户的屏蔽用户 id 集合；未登录或请求失败返回 null。
+  Future<Set<String>?> getIgnoredUserIds() async {
+    try {
+      final sessionDoc = await _api.get('');
+      final data = sessionDoc.data;
+      final actor = data?['relationships']?['actor']?['data'];
+      final uid = (actor is Map) ? actor['id']?.toString() : null;
+      if (uid == null || uid.isEmpty) return null;
+
+      final doc = await _api
+          .get('/users/$uid', query: {'include': 'ignoredUsers'});
+      final rels = doc.data?['relationships'];
+      final ignoredRel = rels is Map ? rels['ignoredUsers'] : null;
+      final ids = <String>{};
+      if (ignoredRel is Map && ignoredRel['data'] is List) {
+        for (final item in (ignoredRel['data'] as List)) {
+          if (item is Map) ids.add(item['id'].toString());
+        }
+      }
+      return ids;
+    } catch (_) {
+      return null;
+    }
+  }
+
   // ---------------------------------------------------------------------
   // 签到（ziven-checkin 扩展）
   // ---------------------------------------------------------------------
@@ -498,6 +537,17 @@ class ForumService {
   /// 标记全部通知已读（Flarum 端点为 `POST /notifications/read`）。
   Future<void> markAllNotificationsRead() async {
     await _api.post('/notifications/read');
+  }
+
+  /// 标记单条通知已读（Flarum 通过 `PATCH /notifications/{id}` 设置 isRead）。
+  Future<void> markNotificationRead(String id) async {
+    await _api.patch('/notifications/$id', body: {
+      'data': {
+        'type': 'notifications',
+        'id': id,
+        'attributes': {'isRead': true},
+      },
+    });
   }
 
   // ---------------------------------------------------------------------

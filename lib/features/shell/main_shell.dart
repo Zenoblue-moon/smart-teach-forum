@@ -32,6 +32,24 @@ class _MainShellState extends State<MainShell> {
   void initState() {
     super.initState();
     _maybeAutoCheckUpdate();
+    _loadIgnoredUsers();
+    _syncPredictiveBack();
+  }
+
+  /// 启动后把持久化的「预测式返回」开关同步到原生（Android 13+）。
+  Future<void> _syncPredictiveBack() async {
+    await context.read<SettingsState>().syncPredictiveBackToNative();
+  }
+
+  /// 启动时同步服务端的屏蔽用户列表（用于全局列表隐藏被屏蔽内容）。
+  Future<void> _loadIgnoredUsers() async {
+    final auth = context.read<AuthState>();
+    if (!auth.isLoggedIn) return;
+    try {
+      await auth.loadIgnoredUsers();
+    } catch (_) {
+      // 忽略：列表为空也不影响正常使用。
+    }
   }
 
   /// 启动时静默检查更新（开关由「设置 -> 更新 -> 自动检查更新」控制）。

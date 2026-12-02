@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../api_client.dart';
 import '../config.dart';
 import '../theme_presets.dart';
+import 'forum_service.dart';
 
 /// 登录状态。
 class AuthState extends ChangeNotifier {
@@ -14,6 +15,7 @@ class AuthState extends ChangeNotifier {
   String? _displayName;
   String? _avatarUrl;
   String? _sessionCookie;
+  Set<String> _ignoredUserIds = {};
 
   String? get token => _token;
   String? get userId => _userId;
@@ -25,6 +27,11 @@ class AuthState extends ChangeNotifier {
       (_token != null && _token!.isNotEmpty) ||
       (_sessionCookie != null && _sessionCookie!.isNotEmpty);
 
+  /// 已屏蔽用户 id 集合（本地缓存，供列表隐藏被屏蔽内容）。
+  Set<String> get ignoredUserIds => Set.unmodifiable(_ignoredUserIds);
+
+  bool isIgnored(String userId) => _ignoredUserIds.contains(userId);
+
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
     _token = prefs.getString(AppConfig.kToken);
@@ -34,6 +41,8 @@ class AuthState extends ChangeNotifier {
     _avatarUrl = prefs.getString(AppConfig.kAvatarUrl);
     _sessionCookie = prefs.getString(AppConfig.kSessionCookie);
     final csrf = prefs.getString(AppConfig.kCsrfToken);
+    _ignoredUserIds = (prefs.getStringList(AppConfig.kIgnoredUserIds) ?? [])
+        .toSet();
     ApiClient.instance.setToken(_token);
     ApiClient.instance.setSession(_sessionCookie, csrf);
     notifyListeners();
@@ -96,7 +105,39 @@ class AuthState extends ChangeNotifier {
     await prefs.remove(AppConfig.kAvatarUrl);
     await prefs.remove(AppConfig.kSessionCookie);
     await prefs.remove(AppConfig.kCsrfToken);
+    await prefs.remove(AppConfig.kIgnoredUserIds);
+    _ignoredUserIds = {};
     notifyListeners();
+  }
+
+  /// 屏蔽 / 取消屏蔽某个用户，并持久化本地屏蔽列表。
+  Future<void> setUserIgnored(String userId, bool ignored) async {
+    await ForumService.instance.setIgnoreUser(userId, ignored);
+    if (ignored) {
+      _ignoredUserIds.add(userId);
+    } else {
+      _ignoredUserIds.remove(userId);
+    }
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(
+      AppConfig.kIgnoredUserIds,
+      _ignoredUserIds.toList(),
+    );
+  }
+
+  /// 登录后从服务端拉取当前用户的屏蔽列表并同步本地缓存。
+  Future<void> loadIgnoredUsers() async {
+    if (!isLoggedIn) return;
+    final ids = await ForumService.instance.getIgnoredUserIds();
+    if (ids == null) return;
+    _ignoredUserIds = ids.toSet();
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(
+      AppConfig.kIgnoredUserIds,
+      _ignoredUserIds.toList(),
+    );
   }
 }
 
@@ -192,6 +233,19 @@ class SettingsState extends ChangeNotifier {
     try {
       await _predictiveBackChannel
           .invokeMethod('setPredictiveBack', {'enabled': value});
+    } catch (_) {
+      // 原生通道不可用时忽略。
+    }
+  }
+
+  /// 启动后把持久化的预测式返回状态同步到原生。
+  ///
+  /// 原生侧默认开启回调，若用户此前在设置里关闭过开关，重启后需要在此
+  /// 处真正注销 OnBackInvokedCallback，避免开关状态与原生不一致。
+  Future<void> syncPredictiveBackToNative() async {
+    try {
+      await _predictiveBackChannel
+          .invokeMethod('setPredictiveBack', {'enabled': _predictiveBack});
     } catch (_) {
       // 原生通道不可用时忽略。
     }

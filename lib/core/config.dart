@@ -12,10 +12,10 @@ class AppConfig {
   static const String siteName = '智教联盟论坛';
 
   /// 应用版本号（关于页展示）。
-  static const String appVersion = 'v1.4';
+  static const String appVersion = 'v1.5';
 
   /// 用于检查更新的版本号（与 GitHub Release 的 tag 比较，不含 v 前缀）。
-  static const String versionName = '1.4';
+  static const String versionName = '1.5';
 
   /// 开源仓库（关于页「源代码」入口 + 检查更新）。
   static const String githubRepo = 'Zenoblue-moon/smart-teach-forum';
@@ -48,6 +48,7 @@ class AppConfig {
   static const String kAutoCheckUpdate = 'auto_check_update';
   static const String kShowDiscussionTags = 'show_discussion_tags';
   static const String kCheckinDates = 'checkin_dates';
+  static const String kIgnoredUserIds = 'ignored_user_ids';
 
   /// 登录相关路径
   static const String loginPath = '$baseUrl/auth/passport';

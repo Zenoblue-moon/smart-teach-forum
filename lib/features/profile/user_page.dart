@@ -1,9 +1,11 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
 
 import '../../core/config.dart';
 import '../../core/models.dart';
+import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
 import '../../core/utils.dart';
 import '../../widgets/discussion_list.dart';
@@ -106,14 +108,55 @@ class _UserPageState extends State<UserPage>
     );
   }
 
+  Future<void> _toggleIgnore(ForumUser u, bool currentlyIgnored) async {
+    final auth = context.read<AuthState>();
+    if (u.id.isEmpty) return;
+
+    if (!currentlyIgnored) {
+      final name =
+          u.displayName.isNotEmpty ? u.displayName : (u.username.isNotEmpty ? u.username : '该用户');
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('屏蔽此用户？'),
+          content: Text('屏蔽后将不再看到「$name」发布的帖子和回复。'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('取消')),
+            ElevatedButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('屏蔽')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+
+    try {
+      await auth.setUserIgnored(u.id, !currentlyIgnored);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(currentlyIgnored ? '已取消屏蔽' : '已屏蔽')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('操作失败：$e')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final u = _user;
+    final auth = context.watch<AuthState>();
     final username = u.username.isNotEmpty ? u.username : u.slug;
     final title = u.displayName.isNotEmpty
         ? u.displayName
         : (username.isEmpty ? '用户' : username);
     final scheme = Theme.of(context).colorScheme;
+    final ignored = auth.isIgnored(u.id);
 
     return Scaffold(
       body: NestedScrollView(
@@ -139,6 +182,15 @@ class _UserPageState extends State<UserPage>
                   ),
                 ),
                 actions: [
+                  if (u.canBeIgnored)
+                    IconButton(
+                      icon: Icon(
+                        ignored ? Icons.person_add_alt_1 : Icons.block,
+                        color: ignored ? Colors.white : Colors.white,
+                      ),
+                      tooltip: ignored ? '取消屏蔽' : '屏蔽此用户',
+                      onPressed: () => _toggleIgnore(u, ignored),
+                    ),
                   IconButton(
                     icon: const Icon(Icons.rss_feed),
                     tooltip: 'Feed 订阅链接',

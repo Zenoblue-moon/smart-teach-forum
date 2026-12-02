@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../core/models.dart';
+import '../core/services/app_state.dart';
 import '../core/services/forum_service.dart';
 import '../features/discussion/discussion_page.dart';
 import '../features/profile/user_page.dart';
@@ -126,6 +128,7 @@ class _DiscussionListState extends State<DiscussionList>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    final auth = context.watch<AuthState>();
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -136,21 +139,34 @@ class _DiscussionListState extends State<DiscussionList>
       return _EmptyView(onRefresh: _refresh);
     }
 
+    final visible = _visible(auth);
+    if (visible.isEmpty) {
+      return _EmptyView(onRefresh: _refresh);
+    }
+
     return RefreshIndicator(
       onRefresh: _refresh,
       child: NotificationListener<ScrollNotification>(
         onNotification: _onScrollNotification,
-        child: _buildList(),
+        child: _buildList(auth, visible),
       ),
     );
   }
 
-  Widget _buildList() {
+  /// 被屏蔽用户的内容在全局列表中隐藏；作者主页（按作者筛选）不隐藏。
+  List<Discussion> _visible(AuthState auth) {
+    if (widget.author != null) return _items;
+    return _items
+        .where((d) => d.author == null || !auth.isIgnored(d.author!.id))
+        .toList();
+  }
+
+  Widget _buildList(AuthState auth, List<Discussion> visible) {
     final handle = widget.overlapHandle;
-    final itemCount = _items.length + (_hasMore ? 1 : 0);
+    final itemCount = visible.length + (_hasMore ? 1 : 0);
 
     Widget buildItem(BuildContext context, int i) {
-      if (i >= _items.length) {
+      if (i >= visible.length) {
         return const Padding(
           padding: EdgeInsets.all(16),
           child: Center(
@@ -162,7 +178,7 @@ class _DiscussionListState extends State<DiscussionList>
           ),
         );
       }
-      final d = _items[i];
+      final d = visible[i];
       return DiscussionCard(
         discussion: d,
         showTags: widget.showTags,

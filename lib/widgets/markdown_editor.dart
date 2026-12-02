@@ -143,11 +143,6 @@ class _MarkdownEditorState extends State<MarkdownEditor> {
             contentPadding: const EdgeInsets.all(12),
           ),
         ),
-        const SizedBox(height: 4),
-        Text(
-          '支持 Markdown 语法：**粗体**、*斜体*、~~删除线~~、`代码`、> 引用、[链接](url)、![图片](url)',
-          style: const TextStyle(fontSize: 11, color: Colors.grey),
-        ),
       ],
     );
   }

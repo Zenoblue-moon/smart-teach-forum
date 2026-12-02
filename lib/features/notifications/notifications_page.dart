@@ -21,6 +21,7 @@ class _NotificationsPageState extends State<NotificationsPage>
     with AutomaticKeepAliveClientMixin {
   final List<NotificationItem> _items = [];
   final ScrollController _scroll = ScrollController();
+  final Set<String> _readIds = {};
   bool _loading = false;
   bool _loadingMore = false;
   bool _hasMore = true;
@@ -99,6 +100,18 @@ class _NotificationsPageState extends State<NotificationsPage>
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('操作失败：$e')),
       );
+    }
+  }
+
+  /// 右滑标记单条已读（不删除该通知）。
+  Future<void> _markRead(NotificationItem n) async {
+    if (n.isRead || _readIds.contains(n.id)) return;
+    try {
+      await ForumService.instance.markNotificationRead(n.id);
+      if (!mounted) return;
+      setState(() => _readIds.add(n.id));
+    } catch (_) {
+      // 失败忽略，用户可再次右滑重试。
     }
   }
 
@@ -199,7 +212,31 @@ class _NotificationsPageState extends State<NotificationsPage>
             );
           }
           final n = _items[i];
-          return _NotificationTile(item: n, onOpen: _openLink);
+          final read = n.isRead || _readIds.contains(n.id);
+          final scheme = Theme.of(context).colorScheme;
+          return Dismissible(
+            key: ValueKey('notification-${n.id}'),
+            direction: DismissDirection.startToEnd,
+            confirmDismiss: (_) async {
+              await _markRead(n);
+              return false; // 不删除，仅标记已读。
+            },
+            background: Container(
+              color: scheme.primary.withOpacity(0.16),
+              alignment: Alignment.centerLeft,
+              padding: const EdgeInsets.only(left: 20),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.done_all, color: scheme.primary),
+                  const SizedBox(width: 8),
+                  Text('标记已读',
+                      style: TextStyle(color: scheme.primary, fontSize: 13)),
+                ],
+              ),
+            ),
+            child: _NotificationTile(item: n, isRead: read, onOpen: _openLink),
+          );
         },
       ),
     );
@@ -207,9 +244,14 @@ class _NotificationsPageState extends State<NotificationsPage>
 }
 
 class _NotificationTile extends StatelessWidget {
-  const _NotificationTile({required this.item, required this.onOpen});
+  const _NotificationTile({
+    required this.item,
+    required this.isRead,
+    required this.onOpen,
+  });
 
   final NotificationItem item;
+  final bool isRead;
   final void Function(String, int) onOpen;
 
   @override
@@ -226,7 +268,7 @@ class _NotificationTile extends StatelessWidget {
           : () => onOpen(did, item.postNumber ?? 0),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        color: item.isRead ? null : scheme.primary.withOpacity(0.04),
+        color: isRead ? null : scheme.primary.withOpacity(0.04),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

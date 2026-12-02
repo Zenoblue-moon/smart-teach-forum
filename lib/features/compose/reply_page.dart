@@ -32,11 +32,12 @@ class ReplyPage extends StatefulWidget {
 class _ReplyPageState extends State<ReplyPage> {
   late final TextEditingController _contentCtrl;
   bool _submitting = false;
+  bool _keepQuote = true;
 
   @override
   void initState() {
     super.initState();
-    _contentCtrl = TextEditingController(text: _buildInitial());
+    _contentCtrl = TextEditingController(text: _buildContent(keepQuote: true));
   }
 
   @override
@@ -45,22 +46,28 @@ class _ReplyPageState extends State<ReplyPage> {
     super.dispose();
   }
 
-  String _buildInitial() {
+  bool get _hasQuote =>
+      widget.quoteContent != null && widget.quoteContent!.isNotEmpty;
+
+  /// 楼层提及（如 @"rsy"#p46054），与引用内容相互独立。
+  String get _mention {
     final author = widget.quoteAuthor;
-    final parts = <String>[];
+    if (widget.postId == null || widget.postId!.isEmpty) return '';
+    final name = (author != null && author.isNotEmpty) ? author : '楼层';
+    return '@"$name"#p${widget.postId}';
+  }
 
-    // 若为回复某楼层，生成帖子提及，使其在列表中显示为「回复了 X」。
-    if (widget.postId != null && widget.postId!.isNotEmpty) {
-      final name = (author != null && author.isNotEmpty) ? author : '楼层';
-      parts.add('@"$name"#p${widget.postId}');
-    }
-
+  /// 引用块（> 前缀的 Markdown 引用）。
+  String get _quote {
     final q = widget.quoteContent;
-    if (q != null && q.isNotEmpty) {
-      final quoted = q.split('\n').map((l) => '> $l').join('\n');
-      parts.add(quoted);
-    }
+    if (q == null || q.isEmpty) return '';
+    return q.split('\n').map((l) => '> $l').join('\n');
+  }
 
+  String _buildContent({required bool keepQuote}) {
+    final parts = <String>[];
+    if (_mention.isNotEmpty) parts.add(_mention);
+    if (keepQuote && _quote.isNotEmpty) parts.add(_quote);
     return parts.isEmpty ? '' : '${parts.join('\n\n')}\n\n';
   }
 
@@ -131,6 +138,30 @@ class _ReplyPageState extends State<ReplyPage> {
             const SizedBox(height: 12),
           ],
           MarkdownEditor(controller: _contentCtrl, hint: '输入回复内容…'),
+          if (_hasQuote) ...[
+            const SizedBox(height: 12),
+            SwitchListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+              value: _keepQuote,
+              onChanged: (v) {
+                setState(() {
+                  _keepQuote = v;
+                  _contentCtrl.text = _buildContent(keepQuote: v);
+                  _contentCtrl.selection = TextSelection.collapsed(
+                      offset: _contentCtrl.text.length);
+                });
+              },
+              title: const Text('保留引用内容',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+              subtitle: Text(
+                _keepQuote ? '保留 > 引用内容' : '已删除 > 引用，仅保留 @提及',
+                style: const TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+              secondary: Icon(
+                _keepQuote ? Icons.format_quote : Icons.format_quote_outlined,
+              ),
+            ),
+          ],
           const SizedBox(height: 24),
         ],
       ),

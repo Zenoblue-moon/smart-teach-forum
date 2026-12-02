@@ -79,13 +79,10 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
           ),
           for (final t in _parentTags)
             ListTile(
-              leading: Container(
-                width: 10,
-                height: 10,
-                decoration: BoxDecoration(
-                  color: Color(Tag.parseColor(t.color) ?? 0xFF26A03D),
-                  shape: BoxShape.circle,
-                ),
+              leading: CircleAvatar(
+                radius: 5,
+                backgroundColor:
+                    Color(Tag.parseColor(t.color) ?? 0xFF26A03D),
               ),
               title: Text(t.name),
               subtitle: t.description.isNotEmpty

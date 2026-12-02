@@ -141,6 +141,12 @@ class ForumUser {
   /// 是否管理员/版主（Flarum 用 canEdit 等布尔，或昵称颜色标记）。
   bool get isAdmin => (attributes['isAdmin'] ?? false) == true;
 
+  /// 当前登录用户是否已屏蔽此人（ianm/ignore-users 扩展）。
+  bool get ignored => (attributes['ignored'] ?? false) == true;
+
+  /// 当前登录用户是否可以屏蔽此人（需登录且非本人）。
+  bool get canBeIgnored => (attributes['canBeIgnored'] ?? false) == true;
+
   /// 今日是否可签到（ziven-checkin 扩展）。
   bool get canCheckin => (attributes['canCheckin'] ?? false) == true;
 
