@@ -14,6 +14,7 @@ import '../auth/web_login_page.dart';
 import 'about_page.dart';
 import 'account_security_page.dart';
 import 'edit_profile_page.dart';
+import 'ignored_users_page.dart';
 import 'user_page.dart';
 
 /// 「我的」页：登录态、个人主页入口、账号与个性化设置。
@@ -191,6 +192,13 @@ class _ProfilePageState extends State<ProfilePage> {
           _menuTile(Icons.edit_outlined, '编辑资料', () => _openEditProfile(me)),
           _menuTile(
               Icons.lock_outline, '账号与安全', () => _openAccountSecurity(me)),
+          _menuTile(
+            Icons.block,
+            '屏蔽列表',
+            () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const IgnoredUsersPage()),
+            ),
+          ),
         ],
       ),
     );
@@ -428,17 +436,6 @@ class _ProfilePageState extends State<ProfilePage> {
             value: settings.showDiscussionTags,
             onChanged: (v) {
               settings.setShowDiscussionTags(v);
-              _haptic();
-            },
-          ),
-          const Divider(height: 1),
-          SwitchListTile(
-            secondary: const Icon(Icons.gesture),
-            title: const Text('预测式返回'),
-            subtitle: const Text('Android 13+ 系统返回手势返回上一页', maxLines: 2),
-            value: settings.predictiveBack,
-            onChanged: (v) {
-              settings.setPredictiveBack(v);
               _haptic();
             },
           ),

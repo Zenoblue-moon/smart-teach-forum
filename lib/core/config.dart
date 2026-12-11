@@ -12,10 +12,10 @@ class AppConfig {
   static const String siteName = '智教联盟论坛';
 
   /// 应用版本号（关于页展示）。
-  static const String appVersion = 'v1.6';
+  static const String appVersion = 'v1.7';
 
   /// 用于检查更新的版本号（与 GitHub Release 的 tag 比较，不含 v 前缀）。
-  static const String versionName = '1.6';
+  static const String versionName = '1.7';
 
   /// 开源仓库（关于页「源代码」入口 + 检查更新）。
   static const String githubRepo = 'Zenoblue-moon/smart-teach-forum';
@@ -41,7 +41,6 @@ class AppConfig {
   static const String kAccentColor = 'accent_color';
   static const String kThemePreset = 'theme_preset';
   static const String kDynamicColor = 'dynamic_color';
-  static const String kPredictiveBack = 'predictive_back';
   static const String kPageTransition = 'page_transition';
   static const String kHaptics = 'haptics_enabled';
   static const String kRecentSearches = 'recent_searches';
@@ -49,6 +48,17 @@ class AppConfig {
   static const String kShowDiscussionTags = 'show_discussion_tags';
   static const String kCheckinDates = 'checkin_dates';
   static const String kIgnoredUserIds = 'ignored_user_ids';
+
+  /// 发帖草稿（未发布退出后保留，下次进入恢复）。
+  static const String kDraftComposeTitle = 'draft_compose_title';
+  static const String kDraftComposeContent = 'draft_compose_content';
+  static const String kDraftComposeTagIds = 'draft_compose_tag_ids';
+
+  /// 回复草稿前缀（按讨论 id 区分）：draft_reply_{discussionId}
+  static const String kDraftReplyPrefix = 'draft_reply_';
+
+  /// 阅读进度前缀（按讨论 id 记录最后阅读楼层）：read_progress_{discussionId}
+  static const String kReadProgressPrefix = 'read_progress_';
 
   /// 登录相关路径
   static const String loginPath = '$baseUrl/auth/passport';

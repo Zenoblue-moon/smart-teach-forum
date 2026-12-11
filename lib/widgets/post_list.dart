@@ -272,12 +272,7 @@ class _PostTile extends StatelessWidget {
             ),
             if (summary.isNotEmpty) ...[
               const SizedBox(height: 8),
-              Text(
-                summary,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 14, height: 1.5),
-              ),
+              _buildSummary(context, post.contentHtml, summary),
             ],
             if (discussion != null) ...[
               const SizedBox(height: 8),
@@ -300,6 +295,58 @@ class _PostTile extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  /// 渲染摘要，并把其中的 @提及 名字标绿（个人主页「回复」中对方名字高亮）。
+  Widget _buildSummary(BuildContext context, String html, String summary) {
+    final scheme = Theme.of(context).colorScheme;
+    const baseStyle = TextStyle(fontSize: 14, height: 1.5);
+    final mentions = _mentionNames(html);
+    if (mentions.isEmpty) {
+      return Text(
+        summary,
+        maxLines: 3,
+        overflow: TextOverflow.ellipsis,
+        style: baseStyle,
+      );
+    }
+    final escaped = mentions.map(RegExp.escape).join('|');
+    final re = RegExp('@?(?:$escaped)');
+    final spans = <TextSpan>[];
+    var last = 0;
+    for (final m in re.allMatches(summary)) {
+      if (m.start > last) {
+        spans.add(TextSpan(text: summary.substring(last, m.start)));
+      }
+      spans.add(TextSpan(
+        text: m.group(0),
+        style: TextStyle(color: scheme.primary, fontWeight: FontWeight.w500),
+      ));
+      last = m.end;
+    }
+    if (last < summary.length) {
+      spans.add(TextSpan(text: summary.substring(last)));
+    }
+    return Text.rich(
+      TextSpan(style: baseStyle, children: spans),
+      maxLines: 3,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
+
+  /// 从 HTML 中提取 PostMention 的昵称集合。
+  static Set<String> _mentionNames(String html) {
+    final names = <String>{};
+    final re = RegExp(
+      r'<a[^>]*class="[^"]*(?:PostMention|UserMention)[^"]*"[^>]*>(.*?)</a>',
+      caseSensitive: false,
+      dotAll: true,
+    );
+    for (final m in re.allMatches(html)) {
+      final name = stripHtml(m.group(1) ?? '').trim();
+      if (name.isNotEmpty) names.add(name);
+    }
+    return names;
   }
 }
 

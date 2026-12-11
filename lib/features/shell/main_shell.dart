@@ -33,12 +33,6 @@ class _MainShellState extends State<MainShell> {
     super.initState();
     _maybeAutoCheckUpdate();
     _loadIgnoredUsers();
-    _syncPredictiveBack();
-  }
-
-  /// 启动后把持久化的「预测式返回」开关同步到原生（Android 13+）。
-  Future<void> _syncPredictiveBack() async {
-    await context.read<SettingsState>().syncPredictiveBackToNative();
   }
 
   /// 启动时同步服务端的屏蔽用户列表（用于全局列表隐藏被屏蔽内容）。

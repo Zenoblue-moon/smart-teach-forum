@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api_client.dart';
@@ -143,13 +142,9 @@ class AuthState extends ChangeNotifier {
 
 /// 外观与偏好设置。
 class SettingsState extends ChangeNotifier {
-  static const MethodChannel _predictiveBackChannel =
-      MethodChannel('smart_teach/predictive_back');
-
   ThemeMode _themeMode = ThemeMode.system;
   int _themePresetIndex = 0;
   bool _dynamicColor = false;
-  bool _predictiveBack = true;
   PageTransitionType _pageTransition = PageTransitionType.fadeUpwards;
   bool _haptics = true;
   bool _autoCheckUpdate = true;
@@ -163,7 +158,6 @@ class SettingsState extends ChangeNotifier {
       _themePresetIndex.clamp(0, kThemePresets.length - 1);
   Color get accentColor => themePreset.primary;
   bool get dynamicColor => _dynamicColor;
-  bool get predictiveBack => _predictiveBack;
   PageTransitionType get pageTransition => _pageTransition;
   bool get hapticsEnabled => _haptics;
   bool get autoCheckUpdate => _autoCheckUpdate;
@@ -182,7 +176,6 @@ class SettingsState extends ChangeNotifier {
     }
     _themePresetIndex = prefs.getInt(AppConfig.kThemePreset) ?? 0;
     _dynamicColor = prefs.getBool(AppConfig.kDynamicColor) ?? false;
-    _predictiveBack = prefs.getBool(AppConfig.kPredictiveBack) ?? true;
     final pt = prefs.getString(AppConfig.kPageTransition);
     _pageTransition = PageTransitionType.values.firstWhere(
       (e) => e.name == pt,
@@ -222,33 +215,6 @@ class SettingsState extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(AppConfig.kDynamicColor, value);
-  }
-
-  Future<void> setPredictiveBack(bool value) async {
-    _predictiveBack = value;
-    notifyListeners();
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(AppConfig.kPredictiveBack, value);
-    // 通知原生刷新预测式返回状态（Android 13+ 系统级能力）。
-    try {
-      await _predictiveBackChannel
-          .invokeMethod('setPredictiveBack', {'enabled': value});
-    } catch (_) {
-      // 原生通道不可用时忽略。
-    }
-  }
-
-  /// 启动后把持久化的预测式返回状态同步到原生。
-  ///
-  /// 原生侧默认开启回调，若用户此前在设置里关闭过开关，重启后需要在此
-  /// 处真正注销 OnBackInvokedCallback，避免开关状态与原生不一致。
-  Future<void> syncPredictiveBackToNative() async {
-    try {
-      await _predictiveBackChannel
-          .invokeMethod('setPredictiveBack', {'enabled': _predictiveBack});
-    } catch (_) {
-      // 原生通道不可用时忽略。
-    }
   }
 
   Future<void> setPageTransition(PageTransitionType type) async {

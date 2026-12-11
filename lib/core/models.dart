@@ -366,6 +366,41 @@ class Post {
   /// 是否为系统事件帖子（无正文 HTML，只有结构化的 content）。
   bool get isEvent => contentType.isNotEmpty && contentType != 'comment';
 
+  /// 是否已通过审核（flarum-approval 扩展）。被隐藏/未批准的帖子为 false，
+  /// 普通用户不应看到。
+  bool get isApproved => (attributes['isApproved'] ?? true) == true;
+
+  /// 是否为空白评论（内容被清空 / 已删除后的残留）。
+  ///
+  /// 仅针对普通评论：正文去掉标签后为空，且不含图片/视频/iframe 等
+  /// 媒体元素时判定为空白（避免误伤只发图片的楼层）。
+  bool get isBlankComment {
+    if (contentType != 'comment') return false;
+    final h = contentHtml.trim();
+    if (h.isEmpty) {
+      // contentHtml 缺失时看纯 content 是否有文本。
+      return content.trim().isEmpty;
+    }
+    final lower = h.toLowerCase();
+    if (lower.contains('<img') ||
+        lower.contains('<video') ||
+        lower.contains('<iframe') ||
+        lower.contains('<audio')) {
+      return false;
+    }
+    final text = h
+        .replaceAll(RegExp(r'<[^>]*>'), '')
+        .replaceAll('&nbsp;', ' ')
+        .trim();
+    return text.isEmpty;
+  }
+
+  /// 是否应被列表隐藏（未批准或空白残留）。
+  bool get isHiddenPost => !isApproved || isBlankComment;
+
+  /// 作者用户 id（用于判断「是否为自己的帖子」）。
+  String? get authorId => author?.id;
+
   /// 系统事件帖子引用的标签（discussionTagged 等），建立 id -> 名称映射。
   ///
   /// 优先使用全局标签缓存（事件帖子的响应通常不含标签对象），
@@ -593,7 +628,17 @@ class NotificationItem {
     return _doc.ref(rel['subject']);
   }
 
+  /// 通知主体的资源类型（posts / discussions / users …）。
+  String? get subjectType => _subject?['type']?.toString();
+
+  /// 通知主体的资源 id。
+  String? get subjectId => _subject?['id']?.toString();
+
   /// 关联的讨论 id（用于点击跳转）。
+  ///
+  /// Flarum 的 `subject` 若是帖子，只有显式 include `subject.discussion`
+  /// 时才会带上 discussion 关系；否则 relationships 里只有 links，
+  /// 这也是此前「部分通知点不进去」的原因。
   String? get discussionId {
     final subj = _subject;
     if (subj == null) return null;
@@ -602,8 +647,11 @@ class NotificationItem {
       final rel = subj['relationships'];
       if (rel is Map) {
         final d = rel['discussion'];
-        if (d is Map && d['data'] is Map) {
-          return (d['data'] as Map)['id']?.toString();
+        if (d is Map) {
+          final data = d['data'];
+          if (data is Map) return data['id']?.toString();
+          final full = _doc.ref(d);
+          if (full != null) return full['id']?.toString();
         }
       }
     }

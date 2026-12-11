@@ -131,6 +131,26 @@ class ForumService {
         nextOffset: items.length >= limit ? offset + limit : null);
   }
 
+  /// 以指定楼层为中心拉取一页帖子（Flarum `page[near]`）。
+  ///
+  /// 用于阅读进度恢复与通知定位：无需从第一页顺序翻到目标楼层。
+  /// 注意 `page[near]` 不能与 sort 参数同时使用（服务端会报错）。
+  Future<List<Post>> getPostsNear(
+    String discussionId,
+    int number, {
+    int limit = 40,
+  }) async {
+    final doc = await _api.get('/posts', query: {
+      'include': 'user',
+      'filter[discussion]': discussionId,
+      'page[near]': '$number',
+      'page[limit]': '$limit',
+    });
+    return doc.dataList
+        .map((e) => Post.fromJson(e as Map<String, dynamic>, doc))
+        .toList();
+  }
+
   // ---------------------------------------------------------------------
   // 用户
   // ---------------------------------------------------------------------
@@ -160,6 +180,23 @@ class ForumService {
   }
 
   /// 获取当前登录用户的屏蔽用户 id 集合；未登录或请求失败返回 null。
+  /// 我屏蔽的用户列表（fof/ignore-users 的 `is:ignoring` 搜索）。
+  Future<PageResult<ForumUser>> getIgnoredUsers({
+    int offset = 0,
+    int limit = 50,
+  }) async {
+    final doc = await _api.get('/users', query: {
+      'filter[q]': 'is:ignoring',
+      'page[offset]': '$offset',
+      'page[limit]': '$limit',
+    });
+    final items = doc.dataList
+        .map((e) => ForumUser.fromJson(e as Map<String, dynamic>))
+        .toList();
+    return PageResult(items,
+        nextOffset: items.length >= limit ? offset + limit : null);
+  }
+
   Future<Set<String>?> getIgnoredUserIds() async {
     try {
       final sessionDoc = await _api.get('');
@@ -525,7 +562,7 @@ class ForumService {
     final doc = await _api.get('/notifications', query: {
       'page[offset]': '$offset',
       'page[limit]': '$limit',
-      'include': 'fromUser,subject',
+      'include': 'fromUser,subject,subject.discussion',
     });
     final items = doc.dataList
         .map((e) => NotificationItem.fromJson(e as Map<String, dynamic>, doc))

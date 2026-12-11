@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/config.dart';
 import '../../core/models.dart';
 import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
@@ -30,17 +34,90 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
   bool _loadingTags = true;
   bool _submitting = false;
 
+  Timer? _draftTimer;
+  String? _pendingPrimaryTagId;
+
   @override
   void initState() {
     super.initState();
     _loadTags();
+    _restoreDraft();
+    _titleCtrl.addListener(_scheduleDraftSave);
+    _contentCtrl.addListener(_scheduleDraftSave);
   }
 
   @override
   void dispose() {
+    _draftTimer?.cancel();
     _titleCtrl.dispose();
     _contentCtrl.dispose();
     super.dispose();
+  }
+
+  // ---------------- 草稿 ----------------
+
+  /// 恢复上次未发布的输入内容。
+  Future<void> _restoreDraft() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final title = prefs.getString(AppConfig.kDraftComposeTitle) ?? '';
+      final content = prefs.getString(AppConfig.kDraftComposeContent) ?? '';
+      final tagId = prefs.getString(AppConfig.kDraftComposeTagIds);
+      if (!mounted) return;
+      setState(() {
+        if (title.isNotEmpty) _titleCtrl.text = title;
+        if (content.isNotEmpty) _contentCtrl.text = content;
+        _pendingPrimaryTagId = tagId;
+      });
+      _tryApplyPendingPrimary();
+    } catch (_) {
+      // 忽略草稿读取失败。
+    }
+  }
+
+  /// 标签加载完成后，若草稿里记录了主板块，则恢复选中。
+  void _tryApplyPendingPrimary() {
+    final id = _pendingPrimaryTagId;
+    if (id == null || id.isEmpty || _parentTags.isEmpty) return;
+    for (final t in _parentTags) {
+      if (t.id == id) {
+        setState(() => _primary = t);
+        break;
+      }
+    }
+    _pendingPrimaryTagId = null;
+  }
+
+  void _scheduleDraftSave() {
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 600), _saveDraft);
+  }
+
+  Future<void> _saveDraft() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(AppConfig.kDraftComposeTitle, _titleCtrl.text);
+      await prefs.setString(AppConfig.kDraftComposeContent, _contentCtrl.text);
+      if (_primary != null) {
+        await prefs.setString(AppConfig.kDraftComposeTagIds, _primary!.id);
+      } else {
+        await prefs.remove(AppConfig.kDraftComposeTagIds);
+      }
+    } catch (_) {
+      // 忽略。
+    }
+  }
+
+  Future<void> _clearDraft() async {
+    _draftTimer?.cancel();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(AppConfig.kDraftComposeTitle);
+      await prefs.remove(AppConfig.kDraftComposeContent);
+      await prefs.remove(AppConfig.kDraftComposeTagIds);
+    } catch (_) {
+      // 忽略。
+    }
   }
 
   Future<void> _loadTags() async {
@@ -61,6 +138,7 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
         _aiTag = aiTag;
         _loadingTags = false;
       });
+      _tryApplyPendingPrimary();
     } catch (_) {
       if (!mounted) return;
       setState(() => _loadingTags = false);
@@ -144,6 +222,7 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
         content: content,
         tagIds: tagIds,
       );
+      await _clearDraft();
       if (!mounted) return;
       Navigator.of(context).pop(true);
       ScaffoldMessenger.of(context).showSnackBar(

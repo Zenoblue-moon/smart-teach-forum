@@ -8,6 +8,7 @@ import '../../core/utils.dart';
 import '../../widgets/user_avatar.dart';
 import '../auth/web_login_page.dart';
 import '../discussion/discussion_page.dart';
+import '../profile/user_page.dart';
 
 /// 通知页（需登录）。
 class NotificationsPage extends StatefulWidget {
@@ -115,14 +116,46 @@ class _NotificationsPageState extends State<NotificationsPage>
     }
   }
 
-  void _openLink(String discussionId, int postNumber) {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => DiscussionPage(
-          discussionId: discussionId,
-          initialPostNumber: postNumber > 0 ? postNumber : null,
+  /// 打开通知对应的内容。
+  ///
+  /// 帖子类通知统一进入帖子详情并定位到相关楼层；若接口未带出讨论
+  /// 关系，则按帖子 id 再查一次兜底。用户类通知（关注、封禁等）进入
+  /// 该用户主页，保证每条通知都可点击。
+  Future<void> _openNotification(NotificationItem n) async {
+    var discussionId = n.discussionId;
+    final subjectType = n.subjectType;
+    final subjectId = n.subjectId;
+
+    if (discussionId == null && subjectType == 'posts' && subjectId != null) {
+      final post = await ForumService.instance.getPost(subjectId);
+      discussionId = post?.discussion?.id;
+    }
+
+    if (!mounted) return;
+
+    if (discussionId != null && discussionId.isNotEmpty) {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => DiscussionPage(
+            discussionId: discussionId!,
+            initialPostNumber:
+                (n.postNumber ?? 0) > 0 ? n.postNumber : null,
+          ),
         ),
-      ),
+      );
+      return;
+    }
+
+    final from = n.fromUser;
+    if (from != null && from.id.isNotEmpty) {
+      Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => UserPage(user: from)),
+      );
+      return;
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('该通知暂无可跳转的内容')),
     );
   }
 
@@ -235,7 +268,11 @@ class _NotificationsPageState extends State<NotificationsPage>
                 ],
               ),
             ),
-            child: _NotificationTile(item: n, isRead: read, onOpen: _openLink),
+            child: _NotificationTile(
+              item: n,
+              isRead: read,
+              onOpen: (_) => _openNotification(n),
+            ),
           );
         },
       ),
@@ -252,7 +289,7 @@ class _NotificationTile extends StatelessWidget {
 
   final NotificationItem item;
   final bool isRead;
-  final void Function(String, int) onOpen;
+  final void Function(NotificationItem) onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -260,12 +297,9 @@ class _NotificationTile extends StatelessWidget {
     final emoji = item.reactionEmoji;
     final summary = stripHtml(item.subjectText).trim();
     final from = item.fromUser;
-    final did = item.discussionId;
 
     return InkWell(
-      onTap: did == null
-          ? null
-          : () => onOpen(did, item.postNumber ?? 0),
+      onTap: () => onOpen(item),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         color: isRead ? null : scheme.primary.withOpacity(0.04),

@@ -1,8 +1,10 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_html/flutter_html.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../core/image_saver.dart';
 import '../core/utils.dart';
 
 /// 帖子正文 HTML 渲染。
@@ -31,7 +33,11 @@ class HtmlContent extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
 
-    return Html(
+    return GestureDetector(
+      // 长按正文弹出可选中文本面板（Flutter 3.0 无 SelectionArea，
+      // 直接给 Html 加选择会牺牲图片/表格渲染，故采用面板方式）。
+      onLongPress: () => _showTextSelection(context),
+      child: Html(
       data: resolveHtmlAssets(html),
       onLinkTap: (url, ctx, attributes, element) {
         _handleLink(url);
@@ -141,6 +147,71 @@ class HtmlContent extends StatelessWidget {
         'h2': Style(fontSize: const FontSize(20), fontWeight: FontWeight.bold),
         'h3': Style(fontSize: const FontSize(18), fontWeight: FontWeight.bold),
       },
+      ),
+    );
+  }
+
+  /// 长按正文弹出「选择文字」面板，把纯文本放进 SelectableText 供选中复制。
+  void _showTextSelection(BuildContext context) {
+    final plain = stripHtml(html);
+    if (plain.trim().isEmpty) return;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) {
+        final scheme = Theme.of(ctx).colorScheme;
+        return SafeArea(
+          child: Padding(
+            padding: EdgeInsets.only(
+              left: 16,
+              right: 16,
+              top: 12,
+              bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Text('选择文字',
+                        style: TextStyle(fontWeight: FontWeight.bold)),
+                    const Spacer(),
+                    TextButton.icon(
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: plain));
+                        Navigator.pop(ctx);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('已复制全部文字'),
+                            duration: Duration(seconds: 1),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.copy_all, size: 18),
+                      label: const Text('复制全部'),
+                    ),
+                  ],
+                ),
+                const Divider(height: 1),
+                const SizedBox(height: 8),
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: SelectableText(
+                      plain,
+                      style: TextStyle(
+                        fontSize: 15,
+                        height: 1.6,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -193,6 +264,7 @@ class _HtmlImage extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: GestureDetector(
         onTap: onTap,
+        onLongPress: () => _saveImage(context),
         behavior: HitTestBehavior.opaque,
         child: ClipRRect(
           borderRadius: BorderRadius.circular(8),
@@ -228,6 +300,22 @@ class _HtmlImage extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+
+  /// 长按图片保存到相册。
+  Future<void> _saveImage(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('正在保存图片…'),
+        duration: Duration(seconds: 1),
+      ),
+    );
+    final ok = await ImageSaver.saveFromUrl(url);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(content: Text(ok ? '已保存到相册' : '保存失败，请检查存储权限')),
     );
   }
 }

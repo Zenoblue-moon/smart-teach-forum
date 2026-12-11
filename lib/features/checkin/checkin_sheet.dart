@@ -8,10 +8,17 @@ import '../../core/utils.dart';
 import '../auth/web_login_page.dart';
 
 /// 弹出签到面板（接入论坛 ziven-checkin 签到接口）。
+///
+/// 固定为屏宽，避免加载态与完成态宽度不一致导致的「先宽后窄」跳变。
 Future<void> showCheckinSheet(BuildContext context) {
+  final width = MediaQuery.of(context).size.width;
   return showModalBottomSheet<void>(
     context: context,
-    builder: (_) => const CheckinSheet(),
+    constraints: BoxConstraints(maxWidth: width),
+    builder: (_) => SizedBox(
+      width: width,
+      child: const CheckinSheet(),
+    ),
   );
 }
 
@@ -132,8 +139,8 @@ class _CheckinSheetState extends State<CheckinSheet> {
     }
 
     if (_loading) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 32),
+      return const SizedBox(
+        height: 200,
         child: Center(child: CircularProgressIndicator()),
       );
     }

@@ -11,6 +11,7 @@ import '../../core/utils.dart';
 import '../../widgets/discussion_list.dart';
 import '../../widgets/post_list.dart';
 import '../../widgets/user_avatar.dart';
+import 'ignored_users_page.dart';
 
 /// 用户主页：背景图 + 信息 + 分类标签（回复/主题/徽章/投票/被提及 + Feed）。
 class UserPage extends StatefulWidget {
@@ -157,6 +158,10 @@ class _UserPageState extends State<UserPage>
         : (username.isEmpty ? '用户' : username);
     final scheme = Theme.of(context).colorScheme;
     final ignored = auth.isIgnored(u.id);
+    final isSelf = auth.isLoggedIn &&
+        auth.userId != null &&
+        auth.userId!.isNotEmpty &&
+        auth.userId == u.id;
 
     return Scaffold(
       body: NestedScrollView(
@@ -182,6 +187,15 @@ class _UserPageState extends State<UserPage>
                   ),
                 ),
                 actions: [
+                  if (isSelf)
+                    IconButton(
+                      icon: const Icon(Icons.block),
+                      tooltip: '屏蔽列表',
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                            builder: (_) => const IgnoredUsersPage()),
+                      ),
+                    ),
                   if (u.canBeIgnored)
                     IconButton(
                       icon: Icon(

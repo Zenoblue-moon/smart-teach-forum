@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/config.dart';
 import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
 import '../../widgets/markdown_editor.dart';
@@ -33,17 +37,68 @@ class _ReplyPageState extends State<ReplyPage> {
   late final TextEditingController _contentCtrl;
   bool _submitting = false;
   bool _keepQuote = true;
+  Timer? _draftTimer;
+
+  String get _draftKey => '${AppConfig.kDraftReplyPrefix}${widget.discussionId}';
 
   @override
   void initState() {
     super.initState();
-    _contentCtrl = TextEditingController(text: _buildContent(keepQuote: true));
+    _contentCtrl = TextEditingController();
+    _restoreDraft();
+    _contentCtrl.addListener(_scheduleDraftSave);
   }
 
   @override
   void dispose() {
+    _draftTimer?.cancel();
     _contentCtrl.dispose();
     super.dispose();
+  }
+
+  /// 恢复该讨论下未发送的回复草稿；无草稿则填入默认引用/提及。
+  Future<void> _restoreDraft() async {
+    String draft = '';
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      draft = prefs.getString(_draftKey) ?? '';
+    } catch (_) {
+      // 忽略。
+    }
+    if (!mounted) return;
+    final text =
+        draft.trim().isNotEmpty ? draft : _buildContent(keepQuote: true);
+    _contentCtrl.text = text;
+    _contentCtrl.selection = TextSelection.collapsed(offset: text.length);
+  }
+
+  void _scheduleDraftSave() {
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 600), _saveDraft);
+  }
+
+  Future<void> _saveDraft() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final text = _contentCtrl.text;
+      if (text.trim().isEmpty) {
+        await prefs.remove(_draftKey);
+      } else {
+        await prefs.setString(_draftKey, text);
+      }
+    } catch (_) {
+      // 忽略。
+    }
+  }
+
+  Future<void> _clearDraft() async {
+    _draftTimer?.cancel();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_draftKey);
+    } catch (_) {
+      // 忽略。
+    }
   }
 
   bool get _hasQuote =>
@@ -92,6 +147,7 @@ class _ReplyPageState extends State<ReplyPage> {
         discussionId: widget.discussionId,
         content: content,
       );
+      await _clearDraft();
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } catch (e) {

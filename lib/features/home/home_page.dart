@@ -5,6 +5,7 @@ import '../../core/services/app_state.dart';
 import '../../widgets/discussion_list.dart';
 import '../checkin/checkin_sheet.dart';
 import '../compose/compose_discussion_page.dart';
+import '../discussion/super_sticky_page.dart';
 import '../search/search_page.dart';
 
 /// 首页：最新 / 最热 / 最近回复 讨论流。
@@ -38,6 +39,13 @@ class _HomePageState extends State<HomePage>
       appBar: AppBar(
         title: const Text('智教联盟论坛'),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.push_pin_outlined),
+            tooltip: '超级置顶',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const SuperStickyPage()),
+            ),
+          ),
           IconButton(
             icon: const Icon(Icons.event_available_outlined),
             tooltip: '签到',
