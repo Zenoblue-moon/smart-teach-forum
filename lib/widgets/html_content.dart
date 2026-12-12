@@ -509,8 +509,6 @@ const String _desktopUserAgent =
     '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
 class _InlineEmbedPlayerState extends State<_InlineEmbedPlayer> {
-  bool _playing = false;
-
   bool get _isBili => widget.platform == 'bilibili';
   bool get _isMusic => widget.platform == 'netease';
 
@@ -530,19 +528,6 @@ class _InlineEmbedPlayerState extends State<_InlineEmbedPlayer> {
     if (_isBili) return Icons.play_circle_fill_rounded;
     if (_isMusic) return Icons.music_note_rounded;
     return Icons.ondemand_video_rounded;
-  }
-
-  /// 视频号 / BV 号，作为封面副标题，方便确认是不是自己想看的那个。
-  String get _subtitle {
-    if (_isBili) {
-      final m = RegExp(r'bvid=([A-Za-z0-9]+)').firstMatch(widget.src);
-      if (m != null && (m.group(1) ?? '').isNotEmpty) return m.group(1)!;
-      final aid = RegExp(r'aid=(\d+)').firstMatch(widget.src);
-      if (aid != null) return 'av${aid.group(1)}';
-      return '站内播放';
-    }
-    if (_isMusic) return '点击播放';
-    return '站内播放';
   }
 
   /// 只允许播放器自身域名在 WebView 内跳转，其余（点 B 站 logo 去首页、
@@ -585,7 +570,6 @@ class _InlineEmbedPlayerState extends State<_InlineEmbedPlayer> {
 
   @override
   Widget build(BuildContext context) {
-    final compact = widget.height < 110;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Container(
@@ -609,7 +593,7 @@ class _InlineEmbedPlayerState extends State<_InlineEmbedPlayer> {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      _playing ? '$_label · 播放中' : _label,
+                      _label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -626,45 +610,42 @@ class _InlineEmbedPlayerState extends State<_InlineEmbedPlayer> {
                 ],
               ),
             ),
-            if (_playing)
-              SizedBox(
-                width: widget.width,
-                height: widget.height,
-                child: WebView(
-                  // 先停在空白页，再由 controller 带 Referer 加载：
-                  // 网易云外链播放器会校验来源，`initialUrl` 无法附加请求头。
-                  initialUrl: 'about:blank',
-                  javascriptMode: JavascriptMode.unrestricted,
-                  // 网易云 outchain 页面没有 viewport meta：移动 UA 下浏览器按
-                  // 980 CSS 宽排版再整体缩放，播放器会被压成「邮票」，下方还留
-                  // 一大片空白——看起来就是「框太小」。桌面 UA 才能按正常 CSS
-                  // 宽度排版，跟网页版 iframe 里的观感一致。
-                  userAgent: _isMusic ? _desktopUserAgent : null,
-                  onWebViewCreated: (controller) {
-                    if (_isMusic) {
-                      controller.loadUrl(
-                        widget.src,
-                        headers: const {
-                          'Referer': 'https://music.163.com/',
-                        },
-                      );
-                    } else {
-                      controller.loadUrl(widget.src);
-                    }
-                    WebViewTuning.allowMixedContent();
-                  },
-                  // 窗口态也必须允许媒体播放：B站 / 网易云的播放按钮是
-                  // JS 调 play()，默认策略下 WebView 会判定「非用户手势」
-                  // 而拒绝播放（全屏页之前能播正是因为设了这个）。
-                  initialMediaPlaybackPolicy:
-                      AutoMediaPlaybackPolicy.always_allow,
-                  allowsInlineMediaPlayback: true,
-                  // 2.0.x 的 navigationDelegate 直接就是回调函数签名。
-                  navigationDelegate: _onNavigation,
-                ),
-              )
-            else
-              _poster(compact),
+            SizedBox(
+              width: widget.width,
+              height: widget.height,
+              child: WebView(
+                // 先停在空白页，再由 controller 带 Referer 加载：
+                // 网易云外链播放器会校验来源，`initialUrl` 无法附加请求头。
+                initialUrl: 'about:blank',
+                javascriptMode: JavascriptMode.unrestricted,
+                // 网易云 outchain 页面没有 viewport meta：移动 UA 下浏览器按
+                // 980 CSS 宽排版再整体缩放，播放器会被压成「邮票」，下方还留
+                // 一大片空白——看起来就是「框太小」。桌面 UA 才能按正常 CSS
+                // 宽度排版，跟网页版 iframe 里的观感一致。
+                userAgent: _isMusic ? _desktopUserAgent : null,
+                onWebViewCreated: (controller) {
+                  if (_isMusic) {
+                    controller.loadUrl(
+                      widget.src,
+                      headers: const {
+                        'Referer': 'https://music.163.com/',
+                      },
+                    );
+                  } else {
+                    controller.loadUrl(widget.src);
+                  }
+                  WebViewTuning.allowMixedContent();
+                },
+                // 窗口态也必须允许媒体播放：B站 / 网易云的播放按钮是
+                // JS 调 play()，默认策略下 WebView 会判定「非用户手势」
+                // 而拒绝播放（全屏页之前能播正是因为设了这个）。
+                initialMediaPlaybackPolicy:
+                    AutoMediaPlaybackPolicy.always_allow,
+                allowsInlineMediaPlayback: true,
+                // 2.0.x 的 navigationDelegate 直接就是回调函数签名。
+                navigationDelegate: _onNavigation,
+              ),
+            ),
           ],
         ),
       ),
@@ -680,93 +661,6 @@ class _InlineEmbedPlayerState extends State<_InlineEmbedPlayer> {
         child: Padding(
           padding: const EdgeInsets.all(6),
           child: Icon(icon, size: 15, color: _brand.withOpacity(0.9)),
-        ),
-      ),
-    );
-  }
-
-  Widget _poster(bool compact) {
-    return SizedBox(
-      width: widget.width,
-      height: widget.height,
-      child: InkWell(
-        onTap: () => setState(() => _playing = true),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [_brand.withOpacity(0.95), _brand.withOpacity(0.66)],
-            ),
-          ),
-          child: compact
-              ? Row(
-                  children: [
-                    const SizedBox(width: 14),
-                    const Icon(Icons.music_note_rounded,
-                        size: 22, color: Colors.white),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _label,
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                            ),
-                          ),
-                          const SizedBox(height: 1),
-                          Text(
-                            _subtitle,
-                            style: TextStyle(
-                              fontSize: 10,
-                              color: Colors.white.withOpacity(0.75),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const Icon(Icons.play_circle_fill_rounded,
-                        size: 30, color: Colors.white),
-                    const SizedBox(width: 14),
-                  ],
-                )
-              : Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.92),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(Icons.play_arrow_rounded,
-                          size: 28, color: _brand),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      '点击在帖内播放',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white.withOpacity(0.95),
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      _subtitle,
-                      style: TextStyle(
-                        fontSize: 10,
-                        color: Colors.white.withOpacity(0.72),
-                      ),
-                    ),
-                  ],
-                ),
         ),
       ),
     );
@@ -1560,7 +1454,8 @@ class _CloudCard extends StatelessWidget {
                 color: accent.withOpacity(0.12),
                 borderRadius: BorderRadius.circular(9),
               ),
-              child: Icon(Icons.cloud_download_outlined, size: 19, color: accent),
+              child: Icon(Icons.cloud_download_outlined,
+                  size: 19, color: accent),
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -1601,7 +1496,8 @@ class _CloudCard extends StatelessWidget {
               },
               borderRadius: BorderRadius.circular(8),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 11, vertical: 7),
                 decoration: BoxDecoration(
                   color: accent,
                   borderRadius: BorderRadius.circular(8),
