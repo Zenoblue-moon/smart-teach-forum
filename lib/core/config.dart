@@ -46,6 +46,8 @@ class AppConfig {
   static const String kRecentSearches = 'recent_searches';
   static const String kAutoCheckUpdate = 'auto_check_update';
   static const String kShowDiscussionTags = 'show_discussion_tags';
+  static const String kCardTagPosition = 'card_tag_position';
+  static const String kShowCardExcerpt = 'show_card_excerpt';
   static const String kCheckinDates = 'checkin_dates';
   static const String kIgnoredUserIds = 'ignored_user_ids';
 

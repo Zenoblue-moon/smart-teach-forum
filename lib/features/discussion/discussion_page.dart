@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/config.dart';
+import '../../core/design_tokens.dart';
 import '../../core/models.dart';
 import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
@@ -14,6 +15,7 @@ import '../../widgets/tag_chip.dart';
 import '../../widgets/user_avatar.dart';
 import '../compose/reply_page.dart';
 import '../profile/user_page.dart';
+import '../tags/tag_discussions_page.dart';
 import 'image_viewer_page.dart';
 
 /// 帖子详情页：标题 + 楼层列表。
@@ -50,6 +52,10 @@ class _DiscussionPageState extends State<DiscussionPage> {
   String? _error;
   int? _highlightFloor;
   int _currentFloor = 0;
+
+  /// 正文大标题滚出视口后，顶栏才浮现标题，避免顶部标题重复。
+  bool _showAppBarTitle = false;
+
   List<Reaction> _reactions = const [];
   final Set<String> _pendingVote = {};
   final Set<String> _pendingReact = {};
@@ -119,11 +125,18 @@ class _DiscussionPageState extends State<DiscussionPage> {
   }
 
   void _onScroll() {
-    if (_scroll.position.pixels >= _scroll.position.maxScrollExtent - 400) {
+    if (!_scroll.hasClients) return;
+    final pixels = _scroll.position.pixels;
+    if (pixels >= _scroll.position.maxScrollExtent - 400) {
       _loadMore();
     }
-    if (_scroll.position.pixels < 200) {
+    if (pixels < 200) {
       _loadEarlier();
+    }
+    // 正文标题（约 180px 区域）滚出后顶栏才显示标题，消除顶部重复。
+    final shouldShow = pixels > 180;
+    if (shouldShow != _showAppBarTitle && mounted) {
+      setState(() => _showAppBarTitle = shouldShow);
     }
     _updateCurrentFloor();
   }
@@ -793,10 +806,14 @@ class _DiscussionPageState extends State<DiscussionPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-          _title.isEmpty ? '帖子' : _title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+        title: AnimatedOpacity(
+          opacity: _showAppBarTitle ? 1.0 : 0.0,
+          duration: const Duration(milliseconds: 180),
+          child: Text(
+            _title.isEmpty ? '帖子' : _title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
         ),
         actions: [
           PopupMenuButton<String>(
@@ -962,50 +979,117 @@ class _DiscussionPageState extends State<DiscussionPage> {
   }
 
   Widget _buildHeader() {
+    final scheme = Theme.of(context).colorScheme;
     final d = _discussion;
     final tags = d?.tags ?? const <Tag>[];
     final firstPost = _posts.isNotEmpty && (_posts.first.number ?? 1) <= 1
         ? _posts.first
         : null;
 
+    // 语义状态胶囊
+    final badges = <Widget>[];
+    if (d != null) {
+      if (d.isStickiest || d.isSticky) {
+        badges.add(const _DetailBadge(text: '置顶', color: AppTokens.sticky));
+      } else if (d.isTagSticky) {
+        badges.add(
+            const _DetailBadge(text: '板块置顶', color: AppTokens.tagSticky));
+      }
+      if (d.hasBestAnswer) {
+        badges.add(const _DetailBadge(text: '✓ 已解决', color: AppTokens.solved));
+      }
+      if (d.isLocked) {
+        badges.add(const _DetailBadge(text: '已锁定', color: AppTokens.locked));
+      }
+    }
+
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // 板块标识与「置顶 / 已解决 / 已锁定」并排，整体在标题上方；
+          // 详情页固定这样，不跟首页的显示位置设置走。
+          if (badges.isNotEmpty || tags.isNotEmpty)
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                ...badges,
+                for (final t in tags.take(2))
+                  TagChip(
+                    tag: t,
+                    compact: true,
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => TagDiscussionsPage(tag: t),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          const SizedBox(height: 12),
           Text(
             _title,
-            style: const TextStyle(
-                fontSize: 21, fontWeight: FontWeight.bold, height: 1.35),
-          ),
-          if (tags.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [for (final t in tags) TagChip(tag: t)],
+            style: TextStyle(
+              fontFamily: AppTokens.serifFont,
+              fontSize: 22,
+              fontWeight: FontWeight.w700,
+              height: 1.35,
+              letterSpacing: -0.4,
+              color: scheme.onSurface,
             ),
-          ],
+          ),
           if (firstPost != null) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
             Row(
               children: [
                 if (firstPost.author != null)
                   UserAvatar(user: firstPost.author!, radius: 15),
-                const SizedBox(width: 8),
+                const SizedBox(width: 9),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        firstPost.author?.displayName ?? '',
-                        style: const TextStyle(
-                            fontSize: 14, fontWeight: FontWeight.w500),
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              firstPost.author?.displayName ?? '',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                                color: scheme.onSurface,
+                              ),
+                            ),
+                          ),
+                          if (firstPost.author?.isAdmin ?? false) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 5, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: AppTokens.orange.withOpacity(0.14),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text('LV. ADMIN',
+                                  style: TextStyle(
+                                      fontSize: 8.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppTokens.orange)),
+                            ),
+                          ],
+                        ],
                       ),
+                      const SizedBox(height: 2),
                       Text(
                         formatDateTime(firstPost.createdAt),
-                        style:
-                            const TextStyle(fontSize: 12, color: Colors.grey),
+                        style: TextStyle(
+                            fontSize: 11.5,
+                            color: scheme.onSurfaceVariant.withOpacity(0.75)),
                       ),
                     ],
                   ),
@@ -1014,6 +1098,34 @@ class _DiscussionPageState extends State<DiscussionPage> {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// 详情页语义状态胶囊。
+class _DetailBadge extends StatelessWidget {
+  const _DetailBadge({required this.text, required this.color});
+
+  final String text;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+      decoration: BoxDecoration(
+        color: AppTokens.soft(color, 0.14),
+        borderRadius: BorderRadius.circular(AppTokens.radiusPill),
+        border: Border.all(color: AppTokens.soft(color, 0.4), width: 0.8),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 10.5,
+          color: color,
+          fontWeight: FontWeight.w700,
+        ),
       ),
     );
   }
@@ -1256,6 +1368,23 @@ class PostTile extends StatelessWidget {
                   onImageTap: onImageTap,
                   onFloorLink: onFloorLink,
                   onUserLink: onUserLink,
+                  // 正文里的 `[#板块]` 胶囊点开就是该板块的帖子列表。
+                  onTagTap: (slug, name, color) {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => TagDiscussionsPage(
+                          tag: Tag.fromJson(<String, dynamic>{
+                            'id': '',
+                            'attributes': <String, dynamic>{
+                              'name': name,
+                              'slug': slug,
+                              'color': color,
+                            },
+                          }),
+                        ),
+                      ),
+                    );
+                  },
                 ),
                 const SizedBox(height: 6),
                 Wrap(
