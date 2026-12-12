@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'text_format.dart';
 import 'utils.dart';
 
 /// 安全地把动态值转为 int（缺失或非数字返回 0）。
