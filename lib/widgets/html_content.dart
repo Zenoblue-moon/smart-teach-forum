@@ -111,6 +111,12 @@ class HtmlContent extends StatelessWidget {
                 },
               ),
             ));
+          } else if (block.isAlert) {
+            children.add(_AlertCard(
+              key: ValueKey('alert:$i:${block.alert!.title}'),
+              info: block.alert!,
+              width: width,
+            ));
           } else if (block.isGithub) {
             children.add(_GithubRepoCard(
               key: ValueKey('gh:$i:${block.github!.fullName}'),
@@ -816,6 +822,127 @@ class _ImageCarouselState extends State<_ImageCarousel> {
     messenger.showSnackBar(
       SnackBar(content: Text(ok ? '已保存到相册' : '保存失败，请检查存储权限')),
     );
+  }
+}
+
+/// 警告框卡片：标题一行、消息一行。
+///
+/// 网页版就是「左边一道色条 + 标题 + 消息」，而 flutter_html 会把
+/// `<span>标题: </span>消息` 排成同一行，读起来像一句话。这里按作者给的
+/// 颜色画一张小卡片，标题加粗独占一行。
+class _AlertCard extends StatelessWidget {
+  const _AlertCard({Key? key, required this.info, required this.width})
+      : super(key: key);
+
+  final AlertInfo info;
+  final double width;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+
+    final accent = info.border ?? info.color ?? _kindColor(info.kind, scheme);
+    // `background-color:white` 是论坛警告框的默认底，跟着主题走才不会在深色
+    // 模式下闪一块白板；作者明确写黑底（`[ACUSTOM]` 的示例）就照用。
+    var bg = info.background;
+    if (bg == null || bg == Colors.white) {
+      bg = Color.alphaBlend(
+        accent.withOpacity(dark ? 0.16 : 0.07),
+        scheme.surface,
+      );
+    }
+    final onBg = bg.computeLuminance() < 0.5 ? Colors.white : scheme.onSurface;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Container(
+        width: width,
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: accent.withOpacity(0.4)),
+        ),
+        padding: const EdgeInsets.fromLTRB(11, 9, 12, 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: Icon(_kindIcon(info.kind), size: 15, color: accent),
+            ),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (info.title.isNotEmpty)
+                    Text(
+                      info.title,
+                      style: TextStyle(
+                        fontSize: 13,
+                        height: 1.35,
+                        fontWeight: FontWeight.w600,
+                        color: accent,
+                      ),
+                    ),
+                  if (info.title.isNotEmpty && info.message.isNotEmpty)
+                    const SizedBox(height: 3),
+                  if (info.message.isNotEmpty)
+                    Text(
+                      info.message,
+                      style: TextStyle(
+                        fontSize: 13,
+                        height: 1.5,
+                        color: onBg,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 类型色：深色主题下提亮，否则深绿 / 深红在暗底上看不清。
+  Color _kindColor(String kind, ColorScheme scheme) {
+    final dark = scheme.brightness == Brightness.dark;
+    Color base;
+    switch (kind) {
+      case 'success':
+        base = const Color(0xFF2E7D32);
+        break;
+      case 'notice':
+        base = const Color(0xFF00796B);
+        break;
+      case 'warning':
+        base = const Color(0xFFEF6C00);
+        break;
+      case 'error':
+        base = const Color(0xFFC62828);
+        break;
+      default:
+        base = scheme.primary;
+    }
+    return dark ? Color.lerp(base, Colors.white, 0.45)! : base;
+  }
+
+  IconData _kindIcon(String kind) {
+    switch (kind) {
+      case 'success':
+        return Icons.check_circle_outline;
+      case 'notice':
+        return Icons.info_outline;
+      case 'warning':
+        return Icons.warning_amber_rounded;
+      case 'error':
+        return Icons.error_outline;
+      default:
+        return Icons.campaign_outlined;
+    }
   }
 }
 

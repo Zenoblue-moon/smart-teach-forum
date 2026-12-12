@@ -75,7 +75,7 @@ final RegExp _reTagMentionText = RegExp(
 // 触摸事件，表现为「B站窗口态点不动、网易云不出声」。所以这些节点在渲染层
 // 要按块切开，作为 Column 的兄弟节点参与正常布局。
 final RegExp _reBlockNode = RegExp(
-  r'<span class="st-(embed|cloud|img|github)"([^>]*)></span>',
+  r'<span class="st-(embed|cloud|img|github|alert)"([^>]*)></span>',
   caseSensitive: false,
 );
 
@@ -92,6 +92,19 @@ final RegExp _reBlockNode = RegExp(
 /// 决定拆不拆。
 final RegExp _reImageBlock = RegExp(
   r'<(p|div)\b[^>]*>((?:(?!</?(?:p|div)\b)[\s\S])*)</\1>',
+  caseSensitive: false,
+);
+
+// ---- 警告框（BBCode 扩展 [CSUCCESS] / [CWARNING] 等）----
+// 论坛输出两层 div：外层 `#aaalertbody`，内层 `.bbalert-box` / `.aaalert`。
+// 网页版靠 CSS 画成「左边一道色条 + 标题 + 消息」，交给 flutter_html 只会摊平成
+// 一行「标题: 消息」。整块换成占位节点，由渲染层画成卡片。
+final RegExp _reAlertBody = RegExp(
+  r'<div\b[^>]*id="aaalertbody"[^>]*>\s*<div\b([^>]*)>([\s\S]*?)</div>\s*</div>',
+  caseSensitive: false,
+);
+final RegExp _reAlertDiv = RegExp(
+  r'<div\b([^>]*\bclass="(?:bbalert-box[^"]*|aaalert)"[^>]*)>([\s\S]*?)</div>',
   caseSensitive: false,
 );
 final RegExp _reImgTag = RegExp(r'<img\b[^>]*>', caseSensitive: false);
@@ -138,7 +151,8 @@ class HtmlBlock {
         link = null,
         image = null,
         images = null,
-        github = null;
+        github = null,
+        alert = null;
 
   const HtmlBlock.embed(this.embed)
       : html = '',
@@ -146,7 +160,8 @@ class HtmlBlock {
         link = null,
         image = null,
         images = null,
-        github = null;
+        github = null,
+        alert = null;
 
   const HtmlBlock.cloud(this.cloud)
       : html = '',
@@ -154,7 +169,8 @@ class HtmlBlock {
         link = null,
         image = null,
         images = null,
-        github = null;
+        github = null,
+        alert = null;
 
   const HtmlBlock.link(this.link)
       : html = '',
@@ -162,7 +178,8 @@ class HtmlBlock {
         cloud = null,
         image = null,
         images = null,
-        github = null;
+        github = null,
+        alert = null;
 
   const HtmlBlock.image(this.image)
       : html = '',
@@ -170,7 +187,8 @@ class HtmlBlock {
         cloud = null,
         link = null,
         images = null,
-        github = null;
+        github = null,
+        alert = null;
 
   const HtmlBlock.github(this.github)
       : html = '',
@@ -178,7 +196,8 @@ class HtmlBlock {
         cloud = null,
         link = null,
         image = null,
-        images = null;
+        images = null,
+        alert = null;
 
   /// 连续多张图（中间没有文字）合并成一组，用来画横向滑动。
   const HtmlBlock.imageGroup(this.images)
@@ -187,6 +206,17 @@ class HtmlBlock {
         cloud = null,
         link = null,
         image = null,
+        github = null,
+        alert = null;
+
+  /// 论坛警告框（`[CSUCCESS]` 这类 BBCode 的输出）。
+  const HtmlBlock.alert(this.alert)
+      : html = '',
+        embed = null,
+        cloud = null,
+        link = null,
+        image = null,
+        images = null,
         github = null;
 
   final String html;
@@ -196,6 +226,7 @@ class HtmlBlock {
   final PostImage? image;
   final List<PostImage>? images;
   final GithubInfo? github;
+  final AlertInfo? alert;
 
   bool get isEmbed => embed != null;
   bool get isCloud => cloud != null;
@@ -203,13 +234,15 @@ class HtmlBlock {
   bool get isImage => image != null;
   bool get isImageGroup => images != null;
   bool get isGithub => github != null;
+  bool get isAlert => alert != null;
   bool get isHtml =>
       embed == null &&
       cloud == null &&
       link == null &&
       image == null &&
       images == null &&
-      github == null;
+      github == null &&
+      alert == null;
 }
 
 /// GitHub 仓库链接（`fof/github-embed` 扩展的输出）。
@@ -294,6 +327,99 @@ class CloudInfo {
   final String password;
   final String type;
 }
+
+/// 论坛警告框（`[CSUCCESS]` / `[CWARNING]` 这类 BBCode 的输出）。
+///
+/// 网页版画成「左边一道色条 + 标题一行 + 消息一行」；flutter_html 只会把它
+/// 摊平成一行「标题: 消息」，所以要自己排版。
+class AlertInfo {
+  const AlertInfo({
+    required this.kind,
+    required this.title,
+    required this.message,
+    this.color,
+    this.background,
+    this.border,
+  });
+
+  /// success / notice / warning / error / custom。
+  final String kind;
+
+  /// 标题，可能为空（`[ACUSTOM]` 这类只有一条消息）。
+  final String title;
+
+  /// 消息正文，已去掉标签。
+  final String message;
+
+  /// 作者指定的文字色 / 背景色 / 边框色，解析不到时为 null。
+  final Color? color;
+  final Color? background;
+  final Color? border;
+}
+
+/// CSS 颜色值 → Color。支持 `#rgb`、`#rrggbb`、`rgb(...)` 与常见颜色名。
+@visibleForTesting
+Color? parseCssColor(String? raw) {
+  final v = (raw ?? '').trim().toLowerCase();
+  if (v.isEmpty ||
+      v == 'transparent' ||
+      v == 'inherit' ||
+      v == 'initial' ||
+      v == 'none') {
+    return null;
+  }
+  if (v.startsWith('#')) {
+    var hex = v.substring(1);
+    if (hex.length == 3) {
+      hex = hex.split('').map((c) => '$c$c').join();
+    }
+    if (hex.length != 6) return null;
+    final value = int.tryParse(hex, radix: 16);
+    return value == null ? null : Color(0xFF000000 | value);
+  }
+  final rgb = RegExp(r'rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)')
+      .firstMatch(v);
+  if (rgb != null) {
+    final r = int.tryParse(rgb.group(1)!) ?? 0;
+    final g = int.tryParse(rgb.group(2)!) ?? 0;
+    final b = int.tryParse(rgb.group(3)!) ?? 0;
+    return Color.fromARGB(255, r.clamp(0, 255), g.clamp(0, 255), b.clamp(0, 255));
+  }
+  final named = _cssNamedColors[v];
+  return named == null ? null : Color(named);
+}
+
+/// 论坛警告框实际用到的颜色名（CSS 全表太长，只收常见的这批）。
+const Map<String, int> _cssNamedColors = <String, int>{
+  'black': 0xFF000000,
+  'white': 0xFFFFFFFF,
+  'red': 0xFFFF0000,
+  'green': 0xFF008000,
+  'teal': 0xFF008080,
+  'darkorange': 0xFFFF8C00,
+  'orange': 0xFFFFA500,
+  'blue': 0xFF0000FF,
+  'navy': 0xFF000080,
+  'purple': 0xFF800080,
+  'gray': 0xFF808080,
+  'grey': 0xFF808080,
+  'silver': 0xFFC0C0C0,
+  'maroon': 0xFF800000,
+  'olive': 0xFF808000,
+  'lime': 0xFF00FF00,
+  'aqua': 0xFF00FFFF,
+  'cyan': 0xFF00FFFF,
+  'fuchsia': 0xFFFF00FF,
+  'magenta': 0xFFFF00FF,
+  'yellow': 0xFFFFFF00,
+  'gold': 0xFFFFD700,
+  'crimson': 0xFFDC143C,
+  'brown': 0xFFA52A2A,
+  'pink': 0xFFFFC0CB,
+  'darkred': 0xFF8B0000,
+  'darkgreen': 0xFF006400,
+  'darkblue': 0xFF00008B,
+};
 
 /// 还原 HTML 实体（`&amp;` 可能被转义了不止一层，循环两次兜住）。
 String _decodeEntities(String value) {
@@ -503,6 +629,75 @@ String _imgSrcOf(String tag) {
     if (value.isNotEmpty) return value;
   }
   return '';
+}
+
+/// 警告框 div → 块级占位节点。
+///
+/// 结构有两种：
+/// - `[CSUCCESS]` 这类：`<div class="bbalert-box bbsuccess" style="…">`
+///   `<span>标题: </span>消息</div>`，样式挂在外层 div 上；
+/// - `[ACUSTOM]` 这类：`<div class="aaalert"><p class="aainner" style="…">…`
+///   `</p></div>`，样式挂在里面的 p 上，没有标题。
+String _alertPlaceholder(String attrs, String inner) {
+  String attrOf(String source, String key) =>
+      RegExp('\\b$key="([^"]*)"', caseSensitive: false)
+          .firstMatch(source)
+          ?.group(1) ??
+      '';
+
+  final outerStyle = attrOf(attrs, 'style');
+  final innerPTag =
+      RegExp(r'<p\b([^>]*)>', caseSensitive: false).firstMatch(inner)?.group(1) ??
+          '';
+  final style = outerStyle.isNotEmpty ? outerStyle : attrOf(innerPTag, 'style');
+  final cls = attrOf(attrs, 'class');
+
+  // 标题 = 第一个 span（后面紧跟消息），去掉结尾的冒号。
+  final span = RegExp(r'<span\b[^>]*>([\s\S]*?)</span>', caseSensitive: false)
+      .firstMatch(inner);
+  var title = '';
+  var message = inner;
+  if (span != null) {
+    title = _plainText(span.group(1) ?? '');
+    message = inner.substring(span.end);
+  }
+  title = title.replaceAll(RegExp(r'[:：]\s*$'), '').trim();
+  message = _plainText(message);
+  if (title.isEmpty && message.isEmpty) return '';
+
+  var kind = 'custom';
+  for (final k in const ['success', 'notice', 'warning', 'error']) {
+    if (cls.toLowerCase().contains(k)) {
+      kind = k;
+      break;
+    }
+  }
+
+  return '<span class="st-alert"'
+      ' data-kind="$kind"'
+      ' data-title="${_attrEscape(title)}"'
+      ' data-msg="${_attrEscape(message)}"'
+      ' data-color="${_attrEscape(_cssProp(style, 'color'))}"'
+      ' data-bg="${_attrEscape(_cssProp(style, 'background-color'))}"'
+      ' data-border="${_attrEscape(_cssProp(style, 'border-color'))}">'
+      '</span>';
+}
+
+/// 取 style 里的单个属性值（`background-color` 不会被 `color` 抢走）。
+String _cssProp(String style, String name) {
+  if (style.isEmpty) return '';
+  final m = RegExp('(?:^|;)\\s*${RegExp.escape(name)}\\s*:\\s*([^;]+)',
+          caseSensitive: false)
+      .firstMatch(style);
+  return (m?.group(1) ?? '').trim();
+}
+
+/// 去标签 + 还原实体 + 压掉多余空白，用于警告框的文字。
+String _plainText(String source) {
+  final text = _decodeEntities(
+    source.replaceAll(RegExp(r'<[^>]*>'), ' '),
+  );
+  return text.replaceAll(RegExp(r'\s+'), ' ').trim();
 }
 
 /// 段落里的一张图（含它在原文中的区间）。
@@ -780,6 +975,15 @@ List<HtmlBlock> splitHtmlBlocks(String html) {
           alt: attrs['data-alt'] ?? '',
         )));
       }
+    } else if (kind == 'alert') {
+      blocks.add(HtmlBlock.alert(AlertInfo(
+        kind: attrs['data-kind'] ?? 'custom',
+        title: attrs['data-title'] ?? '',
+        message: attrs['data-msg'] ?? '',
+        color: parseCssColor(attrs['data-color']),
+        background: parseCssColor(attrs['data-bg']),
+        border: parseCssColor(attrs['data-border']),
+      )));
     } else if (kind == 'github') {
       final owner = attrs['data-owner'] ?? '';
       final repo = attrs['data-repo'] ?? '';
@@ -1046,6 +1250,17 @@ String resolveHtmlAssets(String html) {
   // 1) 剥掉 <script>…</script>：s9e 及部分扩展会在正文里注入脚本，
   //    flutter_html 不执行脚本却会把源码当文本吐出来，必须移除。
   out = out.replaceAll(_reScriptBlock, '');
+
+  // 1.1) 警告框（BBCode 扩展）：整块换成占位节点，渲染成「标题 + 消息」两行。
+  out = out.replaceAllMapped(
+    _reAlertBody,
+    (m) => _alertPlaceholder(m.group(1) ?? '', m.group(2) ?? ''),
+  );
+  // 有些楼层没有外层 #aaalertbody，直接给内层 div。
+  out = out.replaceAllMapped(
+    _reAlertDiv,
+    (m) => _alertPlaceholder(m.group(1) ?? '', m.group(2) ?? ''),
+  );
 
   // 2) 网盘卡片（imeepo 云盘扩展）：原结构把标题、密码、按钮拆成三层 div，
   //    flutter_html 渲染出来是「| 密码」加一个孤立链接。整块换成占位节点，
