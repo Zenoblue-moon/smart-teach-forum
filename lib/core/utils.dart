@@ -125,6 +125,7 @@ class HtmlBlock {
         cloud = null,
         link = null,
         image = null,
+        images = null,
         github = null;
 
   const HtmlBlock.embed(this.embed)
@@ -132,6 +133,7 @@ class HtmlBlock {
         cloud = null,
         link = null,
         image = null,
+        images = null,
         github = null;
 
   const HtmlBlock.cloud(this.cloud)
@@ -139,6 +141,7 @@ class HtmlBlock {
         embed = null,
         link = null,
         image = null,
+        images = null,
         github = null;
 
   const HtmlBlock.link(this.link)
@@ -146,6 +149,7 @@ class HtmlBlock {
         embed = null,
         cloud = null,
         image = null,
+        images = null,
         github = null;
 
   const HtmlBlock.image(this.image)
@@ -153,6 +157,7 @@ class HtmlBlock {
         embed = null,
         cloud = null,
         link = null,
+        images = null,
         github = null;
 
   const HtmlBlock.github(this.github)
@@ -160,25 +165,38 @@ class HtmlBlock {
         embed = null,
         cloud = null,
         link = null,
-        image = null;
+        image = null,
+        images = null;
+
+  /// 连续多张图（中间没有文字）合并成一组，用来画横向滑动。
+  const HtmlBlock.imageGroup(this.images)
+      : html = '',
+        embed = null,
+        cloud = null,
+        link = null,
+        image = null,
+        github = null;
 
   final String html;
   final EmbedInfo? embed;
   final CloudInfo? cloud;
   final LinkPreviewInfo? link;
-  final ImageInfo? image;
+  final PostImage? image;
+  final List<PostImage>? images;
   final GithubInfo? github;
 
   bool get isEmbed => embed != null;
   bool get isCloud => cloud != null;
   bool get isLink => link != null;
   bool get isImage => image != null;
+  bool get isImageGroup => images != null;
   bool get isGithub => github != null;
   bool get isHtml =>
       embed == null &&
       cloud == null &&
       link == null &&
       image == null &&
+      images == null &&
       github == null;
 }
 
@@ -198,8 +216,8 @@ class GithubInfo {
 }
 
 /// 独立成段的图片。
-class ImageInfo {
-  const ImageInfo({required this.url, this.href = '', this.alt = ''});
+class PostImage {
+  const PostImage({required this.url, this.href = '', this.alt = ''});
 
   final String url;
 
@@ -583,7 +601,9 @@ String _extractGithubEmbeds(String html) {
 List<HtmlBlock> splitHtmlBlocks(String html) {
   final previews = _LinkPreviewBudget();
   final matches = _reBlockNode.allMatches(html);
-  if (matches.isEmpty) return _splitLinkParagraphs(html, previews);
+  if (matches.isEmpty) {
+    return _mergeImageRuns(_splitLinkParagraphs(html, previews));
+  }
 
   final blocks = <HtmlBlock>[];
   var cursor = 0;
@@ -610,7 +630,7 @@ List<HtmlBlock> splitHtmlBlocks(String html) {
     } else if (kind == 'img') {
       final src = attrs['data-src'] ?? '';
       if (src.isNotEmpty) {
-        blocks.add(HtmlBlock.image(ImageInfo(
+        blocks.add(HtmlBlock.image(PostImage(
           url: src,
           href: attrs['data-href'] ?? '',
           alt: attrs['data-alt'] ?? '',
@@ -641,7 +661,38 @@ List<HtmlBlock> splitHtmlBlocks(String html) {
   }
   pushHtml(html.substring(cursor));
   if (blocks.isEmpty) return [HtmlBlock.html(html)];
-  return blocks;
+  return _mergeImageRuns(blocks);
+}
+
+/// 把相邻的图片块合并成一组。
+///
+/// 论坛里「连发多张图」很常见（一次贴六七张截图），一张一张竖着排会把正文
+/// 拉成一条长画廊，往下翻要划很多屏。相邻且中间没有文字时合成一组，界面上
+/// 画成一行横向滑动；图文混排（图片前后有字）保持原样，不破坏行文。
+List<HtmlBlock> _mergeImageRuns(List<HtmlBlock> blocks) {
+  if (blocks.length < 2) return blocks;
+  final out = <HtmlBlock>[];
+  var i = 0;
+  while (i < blocks.length) {
+    if (!blocks[i].isImage) {
+      out.add(blocks[i]);
+      i++;
+      continue;
+    }
+    final run = <PostImage>[];
+    var j = i;
+    while (j < blocks.length && blocks[j].isImage) {
+      run.add(blocks[j].image!);
+      j++;
+    }
+    if (run.length >= 2) {
+      out.add(HtmlBlock.imageGroup(run));
+    } else {
+      out.add(blocks[i]);
+    }
+    i = j;
+  }
+  return out;
 }
 
 /// 一篇正文的预览卡配额（同一个链接只补一次）。

@@ -87,6 +87,22 @@ class HtmlContent extends StatelessWidget {
               url: info.url,
               onTap: () => onImageTap?.call(imageUrls, idx),
             ));
+          } else if (block.isImageGroup) {
+            final list = block.images!;
+            children.add(_ImageCarousel(
+              key: ValueKey('imgs:$i:${list.first.url}'),
+              images: list,
+              width: width,
+              onTap: (index) {
+                final all = imageUrls.isEmpty
+                    ? list.map((e) => e.url).toList()
+                    : imageUrls;
+                final url = list[index].url;
+                var idx = all.indexOf(url);
+                if (idx < 0) idx = 0;
+                onImageTap?.call(all, idx);
+              },
+            ));
           } else if (block.isGithub) {
             children.add(_GithubRepoCard(
               key: ValueKey('gh:$i:${block.github!.fullName}'),
@@ -411,6 +427,128 @@ class HtmlContent extends StatelessWidget {
 }
 
 /// 帖子内的图片：占满整行显示，点击触发回调（应用内预览）。
+/// 连续多图的横向滑动组。
+///
+/// 正文里「一段一张图、连贴六七张」时，竖排会把帖子拉成一条很长的画廊。
+/// 这里改成一行横向滑动：固定高度、按原始比例缩放，右下角标页码；
+/// 点一下进大图浏览，长按保存当前这张。
+class _ImageCarousel extends StatefulWidget {
+  const _ImageCarousel({
+    Key? key,
+    required this.images,
+    required this.width,
+    required this.onTap,
+  }) : super(key: key);
+
+  final List<PostImage> images;
+  final double width;
+  final void Function(int index) onTap;
+
+  @override
+  State<_ImageCarousel> createState() => _ImageCarouselState();
+}
+
+class _ImageCarouselState extends State<_ImageCarousel> {
+  final PageController _controller = PageController();
+  int _index = 0;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    // 高度按正文宽度取 0.62：16:9 的截图基本能铺满，竖图按 contain 留边。
+    final height = (widget.width * 0.62).clamp(170.0, 340.0);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: SizedBox(
+        height: height,
+        child: Stack(
+          children: [
+            PageView.builder(
+              controller: _controller,
+              itemCount: widget.images.length,
+              onPageChanged: (i) => setState(() => _index = i),
+              itemBuilder: (context, i) {
+                final url = widget.images[i].url;
+                return GestureDetector(
+                  onTap: () => widget.onTap(i),
+                  onLongPress: () => _save(context, url),
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 2),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        color: scheme.onSurface.withOpacity(0.05),
+                        child: CachedNetworkImage(
+                          imageUrl: url,
+                          fit: BoxFit.contain,
+                          placeholder: (_, __) => const Center(
+                            child: SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          ),
+                          errorWidget: (_, __, ___) => Center(
+                            child: Icon(
+                              Icons.broken_image_outlined,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+            // 页码：比小圆点更省地方，也直接告诉用户一共几张。
+            Positioned(
+              right: 10,
+              bottom: 9,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: Colors.black.withOpacity(0.55),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  '${_index + 1} / ${widget.images.length}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _save(BuildContext context, String url) async {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('正在保存图片…'),
+        duration: Duration(seconds: 1),
+      ),
+    );
+    final ok = await ImageSaver.saveFromUrl(url);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(content: Text(ok ? '已保存到相册' : '保存失败，请检查存储权限')),
+    );
+  }
+}
+
 class _HtmlImage extends StatelessWidget {
   const _HtmlImage({Key? key, required this.url, required this.onTap})
       : super(key: key);

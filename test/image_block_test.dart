@@ -31,9 +31,28 @@ void main() {
       expect(image.url, contains('/assets/files/b.jpg'));
     });
 
-    test('一段多图各占一个块', () {
+    test('一段多图合并成横向滑动组', () {
       const html = '<p><img src="https://x/1.png"><img src="https://x/2.png"></p>';
       final blocks = splitHtmlBlocks(resolveHtmlAssets(html));
+
+      expect(blocks.where((b) => b.isImage), isEmpty);
+      final group = blocks.firstWhere((b) => b.isImageGroup).images!;
+      expect(group.map((e) => e.url), ['https://x/1.png', 'https://x/2.png']);
+    });
+
+    test('相邻图片段落合并，中间夹文字则不合并', () {
+      const run = '<p><img src="https://x/1.png"></p>'
+          '<p><img src="https://x/2.png"></p>'
+          '<p><img src="https://x/3.png"></p>';
+      final group =
+          splitHtmlBlocks(resolveHtmlAssets(run)).firstWhere((b) => b.isImageGroup);
+      expect(group.images!.length, 3);
+
+      const mixed = '<p><img src="https://x/1.png"></p>'
+          '<p>中间有字</p>'
+          '<p><img src="https://x/2.png"></p>';
+      final blocks = splitHtmlBlocks(resolveHtmlAssets(mixed));
+      expect(blocks.where((b) => b.isImageGroup), isEmpty);
       expect(blocks.where((b) => b.isImage).length, 2);
     });
 
