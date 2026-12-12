@@ -24,7 +24,7 @@ void main() {
     expect(out.contains('data-landing="https://www.bilibili.com/video/1SSfDYmEa4"'), isTrue);
   });
 
-  testWidgets('正文渲染出帖内播放器封面', (tester) async {
+  testWidgets('正文直接加载播放器，不再需要点击', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
         home: Scaffold(
@@ -36,10 +36,9 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('点击在帖内播放'), findsOneWidget);
+    // 旧版先显示「点击在帖内播放」的封面，现在省掉这一步直接挂 WebView。
+    expect(find.text('点击在帖内播放'), findsNothing);
     expect(find.text('哔哩哔哩'), findsOneWidget);
-    // BV 号作为副标题，确认地址解析正确
-    expect(find.text('1SSfDYmEa4'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
