@@ -1,0 +1,267 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../core/design_tokens.dart';
+import '../core/models.dart';
+import '../core/services/app_state.dart';
+import '../core/services/forum_service.dart';
+
+/// 首页签到横幅（提案中的「顶部渐变欢迎卡」）。
+///
+/// 状态流转：
+/// - 未登录 / 今日已签到 / 已隐藏：不占位，首屏完全归还给内容；
+/// - 未签到：大号渐变 CTA 卡（问候语 + 连续天数 + 积分 + 签到按钮）；
+/// - 签到成功：收缩为一行轻量状态条，停留 5 秒后自动隐藏。
+///
+/// 颜色取自当前 [ColorScheme]，自动适配深浅色与 6 套主题预设。
+class CheckinBanner extends StatefulWidget {
+  const CheckinBanner({Key? key}) : super(key: key);
+
+  @override
+  State<CheckinBanner> createState() => _CheckinBannerState();
+}
+
+class _CheckinBannerState extends State<CheckinBanner> {
+  ForumUser? _user;
+  bool _loading = true;
+  bool _checking = false;
+  bool _justCheckedIn = false;
+  bool _hidden = false;
+  Timer? _hideTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _hideTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final auth = context.read<AuthState>();
+    if (!auth.isLoggedIn || auth.userId == null) {
+      if (mounted) setState(() => _loading = false);
+      return;
+    }
+    try {
+      final user = await ForumService.instance.getCurrentUser();
+      if (!mounted) return;
+      setState(() {
+        _user = user;
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _checkIn() async {
+    final auth = context.read<AuthState>();
+    final user = _user;
+    if (user == null || auth.userId == null || _checking) return;
+    setState(() => _checking = true);
+    try {
+      final updated = await ForumService.instance.checkIn(
+        auth.userId!,
+        continuous: user.canCheckinContinuous,
+        currentContinuous: user.totalContinuousCheckIn,
+      );
+      if (!mounted) return;
+      setState(() {
+        _user = updated;
+        _checking = false;
+        _justCheckedIn = true;
+      });
+      _hideTimer = Timer(const Duration(seconds: 5), () {
+        if (mounted) setState(() => _hidden = true);
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _checking = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('签到失败：$e')),
+      );
+    }
+  }
+
+  String _greeting() {
+    final hour = DateTime.now().hour;
+    if (hour < 6) return '夜深了';
+    if (hour < 11) return '早上好';
+    if (hour < 14) return '中午好';
+    if (hour < 18) return '下午好';
+    return '晚上好';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final auth = context.watch<AuthState>();
+    final user = _user;
+    final canCheckin = user?.canCheckin ?? false;
+
+    final visible = !_hidden &&
+        !_loading &&
+        auth.isLoggedIn &&
+        (canCheckin || _justCheckedIn);
+
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 450),
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.topCenter,
+      child: visible && user != null
+          ? _buildCard(context, auth, user, _justCheckedIn)
+          : const SizedBox(width: double.infinity, height: 0),
+    );
+  }
+
+  Widget _buildCard(
+      BuildContext context, AuthState auth, ForumUser user, bool compact) {
+    final scheme = Theme.of(context).colorScheme;
+    final continuous = user.totalContinuousCheckIn;
+    final deep = Color.lerp(scheme.primary, scheme.onSurface, 0.25)!;
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 450),
+      curve: Curves.easeOutCubic,
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 14 : 18,
+        vertical: compact ? 10 : 17,
+      ),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: compact
+              ? [AppTokens.soft(scheme.primary, 0.10),
+                 AppTokens.soft(scheme.primary, 0.10)]
+              : [scheme.primary, deep],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(compact ? 12 : AppTokens.radiusLg),
+        border: compact
+            ? Border.all(color: AppTokens.soft(scheme.primary, 0.3))
+            : null,
+      ),
+      child: compact
+          ? Row(
+              children: [
+                Icon(Icons.check_circle, size: 18, color: scheme.primary),
+                const SizedBox(width: 8),
+                Text(
+                  '今日已签到 · 连续 $continuous 天',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.primary,
+                  ),
+                ),
+              ],
+            )
+          : _buildExpanded(context, auth, scheme, continuous),
+    );
+  }
+
+  Widget _buildExpanded(BuildContext context, AuthState auth,
+      ColorScheme scheme, int continuous) {
+    final onPrimary = scheme.onPrimary;
+    final name = (auth.displayName?.isNotEmpty ?? false)
+        ? auth.displayName!
+        : (auth.username ?? '朋友');
+
+    return Stack(
+      children: [
+        // 右上角装饰同心圆（提案视觉）
+        Positioned(
+          right: -34,
+          top: -46,
+          child: Container(
+            width: 130,
+            height: 130,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: onPrimary.withOpacity(0.16), width: 16),
+            ),
+          ),
+        ),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(
+                  '${_greeting()}，',
+                  style: TextStyle(
+                    fontFamily: AppTokens.serifFont,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: onPrimary,
+                  ),
+                ),
+                Flexible(
+                  child: Text(
+                    '$name 👋',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: AppTokens.serifFont,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      color: onPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 7),
+            Text(
+              '连续签到 $continuous 天 · 今日可领 +5 积分',
+              style: TextStyle(
+                fontSize: 12.5,
+                color: onPrimary.withOpacity(0.88),
+              ),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              height: 34,
+              child: ElevatedButton.icon(
+                onPressed: _checking ? null : _checkIn,
+                icon: _checking
+                    ? SizedBox(
+                        width: 15,
+                        height: 15,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: scheme.primary,
+                        ),
+                      )
+                    : Icon(Icons.event_available, size: 16, color: scheme.primary),
+                label: Text(
+                  _checking ? '签到中…' : '签到领积分 +5',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: scheme.primary,
+                  ),
+                ),
+                style: ElevatedButton.styleFrom(
+                  primary: onPrimary,
+                  onPrimary: scheme.primary,
+                  elevation: 0,
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(AppTokens.radiusPill),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}

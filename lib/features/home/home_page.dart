@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/services/app_state.dart';
+import '../../widgets/checkin_banner.dart';
 import '../../widgets/discussion_list.dart';
 import '../checkin/checkin_sheet.dart';
 import '../compose/compose_discussion_page.dart';
@@ -75,15 +76,22 @@ class _HomePageState extends State<HomePage>
         ),
         child: const Icon(Icons.edit),
       ),
-      body: TabBarView(
-        controller: _tabController,
+      body: Column(
         children: [
-          DiscussionList(
-              sort: '-createdAt', showTags: settings.showDiscussionTags),
-          DiscussionList(
-              sort: '-commentCount', showTags: settings.showDiscussionTags),
-          DiscussionList(
-              sort: '-lastPostedAt', showTags: settings.showDiscussionTags),
+          const CheckinBanner(),
+          Expanded(
+            child: TabBarView(
+              controller: _tabController,
+              children: [
+                DiscussionList(
+                    sort: '-createdAt', showTags: settings.showDiscussionTags),
+                DiscussionList(
+                    sort: '-commentCount', showTags: settings.showDiscussionTags),
+                DiscussionList(
+                    sort: '-lastPostedAt', showTags: settings.showDiscussionTags),
+              ],
+            ),
+          ),
         ],
       ),
     );
