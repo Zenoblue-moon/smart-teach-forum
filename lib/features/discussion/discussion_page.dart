@@ -1008,21 +1008,15 @@ class _DiscussionPageState extends State<DiscussionPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (badges.isNotEmpty)
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: badges,
-            ),
-          // 帖子详情里的板块标识固定放在标题上方，不跟首页的显示位置设置走。
-          if (tags.isNotEmpty) ...[
-            if (badges.isNotEmpty) const SizedBox(height: 8),
+          // 板块标识与「置顶 / 已解决 / 已锁定」并排，整体在标题上方；
+          // 详情页固定这样，不跟首页的显示位置设置走。
+          if (badges.isNotEmpty || tags.isNotEmpty)
             Wrap(
               spacing: 6,
               runSpacing: 6,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
+                ...badges,
                 for (final t in tags.take(2))
                   TagChip(
                     tag: t,
@@ -1035,7 +1029,6 @@ class _DiscussionPageState extends State<DiscussionPage> {
                   ),
               ],
             ),
-          ],
           const SizedBox(height: 12),
           Text(
             _title,
