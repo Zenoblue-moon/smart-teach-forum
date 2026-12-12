@@ -4,24 +4,22 @@ import android.content.ContentValues
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
-import android.window.OnBackInvokedCallback
-import android.window.OnBackInvokedDispatcher
+import android.webkit.WebSettings
+import android.webkit.WebView
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private val cookieChannelName = "smart_teach/cookies"
-    private val predictiveBackChannelName = "smart_teach/predictive_back"
     private val saveImageChannelName = "smart_teach/save_image"
-    private var predictiveBackCallback: OnBackInvokedCallback? = null
-    private var predictiveBackEnabled = true
-    private var flutterEngine: FlutterEngine? = null
+    private val webViewChannelName = "smart_teach/webview"
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        this.flutterEngine = flutterEngine
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, cookieChannelName)
             .setMethodCallHandler { call, result ->
@@ -36,18 +34,6 @@ class MainActivity : FlutterActivity() {
                     }
                     "clearCookies" -> {
                         CookieManager.getInstance().removeAllCookies(null)
-                        result.success(true)
-                    }
-                    else -> result.notImplemented()
-                }
-            }
-
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, predictiveBackChannelName)
-            .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "setPredictiveBack" -> {
-                        predictiveBackEnabled = call.argument<Boolean>("enabled") ?: true
-                        applyPredictiveBack()
                         result.success(true)
                     }
                     else -> result.notImplemented()
@@ -76,17 +62,19 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
-        // 默认开启：Android 13 上注册 OnBackInvokedCallback，让侧滑返回手势
-        // 触发 Flutter 路由 pop（而不是直接关闭 Activity）。
-        applyPredictiveBack()
-    }
-
-    /**
-     * 旧返回路径兜底：当系统回退到 onBackPressed（例如关闭了预测式返回开关，
-     * 或系统未走 OnBackInvokedDispatcher）时，统一让 Flutter 处理返回。
-     */
-    override fun onBackPressed() {
-        flutterEngine?.navigationChannel?.popRoute()
+        // 正文里的内嵌播放器：网易云音频是 http 直链，播放页却是 https，
+        // WebView 默认会把这种混合内容直接拦掉（表现为「点了没声音」）。
+        // webview_flutter 2.0.4 没有暴露 mixedContentMode，这里用原生通道放开。
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, webViewChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "allowMixedContent" -> {
+                        relaxWebViews(window?.decorView)
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
     }
 
     /** 通过 MediaStore 把图片写入系统相册（Pictures/智教联盟）。 */
@@ -115,6 +103,22 @@ class MainActivity : FlutterActivity() {
         return uri
     }
 
+    /** 递归找到页面上所有 WebView，放开混合内容与媒体自动播放限制。 */
+    private fun relaxWebViews(view: View?) {
+        if (view == null) return
+        if (view is WebView) {
+            val settings = view.settings
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            settings.mediaPlaybackRequiresUserGesture = false
+            return
+        }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                relaxWebViews(view.getChildAt(i))
+            }
+        }
+    }
+
     private fun mimeFor(filename: String): String {
         val lower = filename.lowercase()
         return when {
@@ -123,29 +127,6 @@ class MainActivity : FlutterActivity() {
             lower.endsWith(".webp") -> "image/webp"
             lower.endsWith(".bmp") -> "image/bmp"
             else -> "image/jpeg"
-        }
-    }
-
-    private fun applyPredictiveBack() {
-        if (Build.VERSION.SDK_INT < 33) return
-        val engine = flutterEngine ?: return
-
-        if (predictiveBackEnabled) {
-            if (predictiveBackCallback == null) {
-                val callback = OnBackInvokedCallback {
-                    engine.navigationChannel.popRoute()
-                }
-                predictiveBackCallback = callback
-                onBackInvokedDispatcher.registerOnBackInvokedCallback(
-                    OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-                    callback
-                )
-            }
-        } else {
-            predictiveBackCallback?.let {
-                onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it)
-                predictiveBackCallback = null
-            }
         }
     }
 }
