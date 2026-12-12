@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/card_prefs.dart';
 import '../../core/config.dart';
 import '../../core/models.dart';
 import '../../core/services/app_state.dart';
@@ -436,6 +437,41 @@ class _ProfilePageState extends State<ProfilePage> {
             value: settings.showDiscussionTags,
             onChanged: (v) {
               settings.setShowDiscussionTags(v);
+              _haptic();
+            },
+          ),
+          const Divider(height: 1),
+          ListTile(
+            enabled: settings.showDiscussionTags,
+            leading: const Icon(Icons.vertical_align_top),
+            title: const Text('板块显示位置'),
+            subtitle: const Text('板块名放在标题上方，还是作者名后面', maxLines: 2),
+            trailing: DropdownButton<CardTagPosition>(
+              value: settings.cardTagPosition,
+              isDense: true,
+              underline: const SizedBox.shrink(),
+              onChanged: settings.showDiscussionTags
+                  ? (p) {
+                      if (p != null) {
+                        settings.setCardTagPosition(p);
+                        _haptic();
+                      }
+                    }
+                  : null,
+              items: [
+                for (final p in CardTagPosition.values)
+                  DropdownMenuItem(value: p, child: Text(p.label)),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          SwitchListTile(
+            secondary: const Icon(Icons.notes),
+            title: const Text('显示帖子内容'),
+            subtitle: const Text('关闭后卡片只显示标题、作者与数据', maxLines: 2),
+            value: settings.showCardExcerpt,
+            onChanged: (v) {
+              settings.setShowCardExcerpt(v);
               _haptic();
             },
           ),

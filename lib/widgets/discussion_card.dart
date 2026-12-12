@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/card_prefs.dart';
 import '../core/design_tokens.dart';
 import '../core/models.dart';
 import '../core/utils.dart';
@@ -17,6 +18,8 @@ class DiscussionCard extends StatelessWidget {
     this.onAuthorTap,
     this.onTagTap,
     this.showTags = true,
+    this.tagPosition = CardTagPosition.afterAuthor,
+    this.showSummary = true,
   }) : super(key: key);
 
   final Discussion discussion;
@@ -28,6 +31,12 @@ class DiscussionCard extends StatelessWidget {
 
   /// 是否显示所属板块。
   final bool showTags;
+
+  /// 板块名放在标题上方还是作者名后方。
+  final CardTagPosition tagPosition;
+
+  /// 是否显示首帖摘要（关掉后只留标题、作者和数据）。
+  final bool showSummary;
 
   @override
   Widget build(BuildContext context) {
@@ -67,6 +76,16 @@ class DiscussionCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 10),
                 ],
+                if (showTags &&
+                    tagPosition == CardTagPosition.aboveTitle &&
+                    boardTag != null) ...[
+                  TagChip(
+                    tag: boardTag,
+                    compact: true,
+                    onTap: onTagTap == null ? null : () => onTagTap!(boardTag!),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 Text(
                   discussion.title,
                   maxLines: 2,
@@ -80,7 +99,7 @@ class DiscussionCard extends StatelessWidget {
                     color: scheme.onSurface,
                   ),
                 ),
-                if (summary.isNotEmpty) ...[
+                if (showSummary && summary.isNotEmpty) ...[
                   const SizedBox(height: 7),
                   Text(
                     summary,
@@ -121,7 +140,9 @@ class DiscussionCard extends StatelessWidget {
                             ),
                           ),
                           // 板块标识紧跟在用户名后面（首页用缩写名）。
-                          if (showTags && boardTag != null) ...[
+                          if (showTags &&
+                              tagPosition == CardTagPosition.afterAuthor &&
+                              boardTag != null) ...[
                             const SizedBox(width: 6),
                             TagChip(
                               tag: boardTag,

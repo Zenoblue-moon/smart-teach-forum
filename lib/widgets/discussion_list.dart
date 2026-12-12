@@ -165,6 +165,7 @@ class _DiscussionListState extends State<DiscussionList>
   }
 
   Widget _buildList(AuthState auth, List<Discussion> visible) {
+    final settings = context.watch<SettingsState>();
     final handle = widget.overlapHandle;
     final itemCount = visible.length + (_hasMore ? 1 : 0);
 
@@ -187,6 +188,8 @@ class _DiscussionListState extends State<DiscussionList>
         key: ValueKey(d.id),
         discussion: d,
         showTags: widget.showTags,
+        tagPosition: settings.cardTagPosition,
+        showSummary: settings.showCardExcerpt,
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) =>

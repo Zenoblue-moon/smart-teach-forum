@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../../core/models.dart';
+import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
 import '../../widgets/discussion_card.dart';
 import '../discussion/discussion_page.dart';
@@ -106,6 +108,7 @@ class _SuperStickyPageState extends State<SuperStickyPage> {
   }
 
   Widget _buildBody() {
+    final settings = context.watch<SettingsState>();
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -164,6 +167,8 @@ class _SuperStickyPageState extends State<SuperStickyPage> {
           final d = _items[i];
           return DiscussionCard(
             discussion: d,
+            tagPosition: settings.cardTagPosition,
+            showSummary: settings.showCardExcerpt,
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute(
                 builder: (_) =>
