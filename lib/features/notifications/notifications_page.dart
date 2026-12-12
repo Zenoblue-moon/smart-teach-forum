@@ -28,6 +28,9 @@ class _NotificationsPageState extends State<NotificationsPage>
   bool _hasMore = true;
   bool _wasLoggedIn = false;
 
+  /// 分类筛选索引：0 全部 / 1 回复 / 2 提及 / 3 点赞。
+  int _filter = 0;
+
   @override
   bool get wantKeepAlive => true;
 
@@ -177,11 +180,86 @@ class _NotificationsPageState extends State<NotificationsPage>
         title: const Text('通知'),
         actions: [
           if (auth.isLoggedIn)
-            TextButton(onPressed: _markAllRead, child: const Text('全部已读')),
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: TextButton(
+                onPressed: _markAllRead,
+                style: TextButton.styleFrom(
+                  primary: Theme.of(context).colorScheme.primary,
+                ),
+                child: const Text('全部已读'),
+              ),
+            ),
         ],
+        bottom: auth.isLoggedIn
+            ? PreferredSize(
+                preferredSize: const Size.fromHeight(44),
+                child: _buildFilterBar(),
+              )
+            : null,
       ),
       body: !auth.isLoggedIn ? _buildLoginPrompt() : _buildList(),
     );
+  }
+
+  /// 分类筛选栏：全部 / 回复 / 提及 / 点赞。
+  Widget _buildFilterBar() {
+    const labels = ['全部', '回复', '提及', '点赞'];
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      height: 44,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        border: Border(bottom: BorderSide(color: scheme.outline.withOpacity(0.1))),
+      ),
+      child: Row(
+        children: [
+          for (var i = 0; i < labels.length; i++)
+            Expanded(
+              child: InkWell(
+                onTap: () => setState(() => _filter = i),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      labels[i],
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight:
+                            _filter == i ? FontWeight.w700 : FontWeight.w500,
+                        color: _filter == i ? scheme.primary : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    Container(
+                      height: 2.5,
+                      width: _filter == i ? 22 : 0,
+                      decoration: BoxDecoration(
+                        color: scheme.primary,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// 按分类过滤通知。认不出的类型保留在「全部」，避免漏数据。
+  List<NotificationItem> _filtered(List<NotificationItem> source) {
+    if (_filter == 0) return source;
+    final keyword = [_filter == 1 ? 'reply' : '', _filter == 2 ? 'mention' : '',
+        _filter == 3 ? 'like' : ''][_filter - 1];
+    final alt = [_filter == 1 ? 'post' : '', _filter == 2 ? '' : '',
+        _filter == 3 ? 'reaction' : ''][_filter - 1];
+    return source.where((n) {
+      final t = n.contentType.toLowerCase();
+      return t.contains(keyword) || (alt.isNotEmpty && t.contains(alt));
+    }).toList();
   }
 
   Widget _buildLoginPrompt() {
@@ -224,15 +302,34 @@ class _NotificationsPageState extends State<NotificationsPage>
       );
     }
 
+    final items = _filtered(_items);
+    if (items.isEmpty && _filter != 0) {
+      return RefreshIndicator(
+        onRefresh: _refresh,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [
+            const SizedBox(height: 140),
+            Icon(Icons.filter_alt_off_outlined,
+                size: 52, color: Theme.of(context).colorScheme.outline),
+            const SizedBox(height: 12),
+            const Center(child: Text('该分类下暂无通知')),
+          ],
+        ),
+      );
+    }
+
     return RefreshIndicator(
       onRefresh: _refresh,
       child: ListView.separated(
         controller: _scroll,
         physics: const AlwaysScrollableScrollPhysics(),
-        itemCount: _items.length + (_hasMore ? 1 : 0),
-        separatorBuilder: (_, __) => const Divider(height: 1),
+        itemCount: items.length + (_hasMore ? 1 : 0),
+        separatorBuilder: (_, __) => Divider(
+            height: 1,
+            color: Theme.of(context).colorScheme.outline.withOpacity(0.1)),
         itemBuilder: (context, i) {
-          if (i >= _items.length) {
+          if (i >= items.length) {
             return const Padding(
               padding: EdgeInsets.all(16),
               child: Center(
@@ -244,7 +341,7 @@ class _NotificationsPageState extends State<NotificationsPage>
               ),
             );
           }
-          final n = _items[i];
+          final n = items[i];
           final read = n.isRead || _readIds.contains(n.id);
           final scheme = Theme.of(context).colorScheme;
           return Dismissible(
@@ -301,17 +398,28 @@ class _NotificationTile extends StatelessWidget {
     return InkWell(
       onTap: () => onOpen(item),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        color: isRead ? null : scheme.primary.withOpacity(0.04),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+        color: isRead ? null : scheme.primary.withOpacity(0.055),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (!isRead) ...[
+              Container(
+                margin: const EdgeInsets.only(top: 20),
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  color: scheme.primary, shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 9),
+            ],
             if (from != null)
-              UserAvatar(user: from, radius: 16)
+              UserAvatar(user: from, radius: 17)
             else
               CircleAvatar(
-                radius: 16,
-                backgroundColor: scheme.primary.withOpacity(0.15),
+                radius: 17,
+                backgroundColor: scheme.primary.withOpacity(0.13),
                 child: Icon(Icons.notifications_none,
                     size: 18, color: scheme.primary),
               ),
