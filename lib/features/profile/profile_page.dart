@@ -83,33 +83,46 @@ class _ProfilePageState extends State<ProfilePage> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('我的')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          if (auth.isLoggedIn) ..._buildLoggedIn(auth) else ..._buildGuest(),
-          const SizedBox(height: 8),
-          _buildAppearanceCard(),
-          const SizedBox(height: 8),
-          _buildUpdateCard(),
-          const SizedBox(height: 8),
-          _buildAboutCard(),
-          if (auth.isLoggedIn) ...[
-            const SizedBox(height: 8),
-            _buildAccountCard(auth),
-            const SizedBox(height: 8),
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.logout, color: Colors.red),
-                title: const Text('退出登录', style: TextStyle(color: Colors.red)),
-                onTap: () async {
-                  await auth.logout();
-                  setState(() => _me = null);
-                },
+      body: Theme(
+        data: Theme.of(context).copyWith(
+          // 设置卡片回到原版外观：圆角 12、无描边；左右留白交给列表本身，
+          // 不再叠一层 margin（之前比原版窄了 32px）。
+          cardTheme: Theme.of(context).cardTheme.copyWith(
+                margin: const EdgeInsets.symmetric(vertical: 6),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
               ),
-            ),
+        ),
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            if (auth.isLoggedIn) ..._buildLoggedIn(auth) else ..._buildGuest(),
+            const SizedBox(height: 8),
+            _buildAppearanceCard(),
+            const SizedBox(height: 8),
+            _buildUpdateCard(),
+            const SizedBox(height: 8),
+            _buildAboutCard(),
+            if (auth.isLoggedIn) ...[
+              const SizedBox(height: 8),
+              _buildAccountCard(auth),
+              const SizedBox(height: 8),
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.logout, color: Colors.red),
+                  title:
+                      const Text('退出登录', style: TextStyle(color: Colors.red)),
+                  onTap: () async {
+                    await auth.logout();
+                    setState(() => _me = null);
+                  },
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
           ],
-          const SizedBox(height: 16),
-        ],
+        ),
       ),
     );
   }
