@@ -71,12 +71,25 @@ class LinkPreviewService {
       if (map is! Map) return null;
       if (map['error'] != null) return null;
 
-      final title = _text(map['title']);
-      if (title.isEmpty) return null;
-
       final siteName = _text(map['site_name']);
       final description = _text(map['description']);
       final image = _text(map['image']);
+      final title = _text(map['title']);
+
+      // 有些站点（SPA、开了反爬的）接口照样返回 200，但标题、描述、图全空。
+      // 这时退化成一张「域名卡」：至少让人知道这里有个链接、能点进去；
+      // 完全不认识域名才放弃。
+      if (title.isEmpty) {
+        final host = _hostOf(url);
+        if (host.isEmpty) return null;
+        return LinkPreview(
+          url: url,
+          siteName: siteName,
+          title: host,
+          description: '',
+          image: '',
+        );
+      }
 
       // 标题就是域名 / 链接本身，又没有描述和图：卡片只会把正文里的链接
       // 再抄一遍（很多 SPA 的 <title> 就是域名），不如不出。
@@ -96,6 +109,12 @@ class LinkPreviewService {
     } catch (_) {
       return null;
     }
+  }
+
+  /// 取域名（去掉 www.），拿不到时返回空串。
+  static String _hostOf(String url) {
+    final host = Uri.tryParse(url)?.host ?? '';
+    return host.startsWith('www.') ? host.substring(4) : host;
   }
 
   /// 判断标题是否只是「域名 / 链接本身」这种没有信息量的内容。
