@@ -6,6 +6,7 @@ import '../core/services/app_state.dart';
 import '../core/services/forum_service.dart';
 import '../features/discussion/discussion_page.dart';
 import '../features/profile/user_page.dart';
+import '../features/tags/tag_discussions_page.dart';
 import 'discussion_card.dart';
 
 /// 可复用的讨论分页列表。
@@ -130,7 +131,9 @@ class _DiscussionListState extends State<DiscussionList>
     super.build(context);
     final auth = context.watch<AuthState>();
     if (_loading) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(
+        child: CircularProgressIndicator(strokeWidth: 2.5),
+      );
     }
     if (_error != null && _items.isEmpty) {
       return _ErrorView(message: _error!, onRetry: _refresh);
@@ -179,7 +182,9 @@ class _DiscussionListState extends State<DiscussionList>
         );
       }
       final d = visible[i];
-      return DiscussionCard(
+      return RepaintBoundary(
+        child: DiscussionCard(
+        key: ValueKey(d.id),
         discussion: d,
         showTags: widget.showTags,
         onTap: () => Navigator.of(context).push(
@@ -193,21 +198,28 @@ class _DiscussionListState extends State<DiscussionList>
             : () => Navigator.of(context).push(
                   MaterialPageRoute(builder: (_) => UserPage(user: d.author!)),
                 ),
+        onTagTap: (tag) => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => TagDiscussionsPage(tag: tag)),
+        ),
+      ),
       );
     }
 
     if (handle == null) {
       return ListView.separated(
         physics: const AlwaysScrollableScrollPhysics(),
+        cacheExtent: 600,
         itemCount: itemCount,
-        separatorBuilder: (_, __) =>
-            const Divider(height: 1, indent: 16, endIndent: 16),
+        separatorBuilder: (_, __) => Divider(
+            height: 1, indent: 16, endIndent: 16,
+            color: Theme.of(context).colorScheme.outline.withOpacity(0.12)),
         itemBuilder: buildItem,
       );
     }
 
     return CustomScrollView(
       physics: const AlwaysScrollableScrollPhysics(),
+      cacheExtent: 600,
       slivers: [
         SliverOverlapInjector(handle: handle),
         SliverList(
@@ -238,21 +250,38 @@ class _ErrorView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.cloud_off,
-              size: 48, color: Theme.of(context).colorScheme.outline),
-          const SizedBox(height: 12),
-          const Text('加载失败，请检查网络'),
-          const SizedBox(height: 4),
-          Text(message,
-              style: const TextStyle(fontSize: 12, color: Colors.grey)),
+          Container(
+            width: 72,
+            height: 72,
+            decoration: BoxDecoration(
+              color: scheme.primary.withOpacity(0.08),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(Icons.cloud_off, size: 34, color: scheme.primary),
+          ),
           const SizedBox(height: 16),
+          Text('加载失败，请检查网络',
+              style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSurface)),
+          const SizedBox(height: 6),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 40),
+            child: Text(message,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontSize: 12, color: scheme.onSurfaceVariant.withOpacity(0.7))),
+          ),
+          const SizedBox(height: 20),
           ElevatedButton.icon(
             onPressed: onRetry,
-            icon: const Icon(Icons.refresh),
+            icon: const Icon(Icons.refresh, size: 18),
             label: const Text('重试'),
           ),
         ],
@@ -272,11 +301,29 @@ class _EmptyView extends StatelessWidget {
       onRefresh: onRefresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        children: const [
-          SizedBox(height: 120),
-          Icon(Icons.inbox_outlined, size: 56, color: Colors.grey),
-          SizedBox(height: 12),
-          Center(child: Text('暂无内容')),
+        children: [
+          const SizedBox(height: 120),
+          Center(
+            child: Container(
+              width: 76,
+              height: 76,
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.primary.withOpacity(0.07),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(Icons.inbox_outlined,
+                  size: 36,
+                  color: Theme.of(context).colorScheme.primary),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Center(
+            child: Text('暂无内容',
+                style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant)),
+          ),
         ],
       ),
     );
