@@ -5,6 +5,7 @@ import '../../core/services/forum_service.dart';
 import '../../widgets/discussion_card.dart';
 import '../discussion/discussion_page.dart';
 import '../profile/user_page.dart';
+import '../tags/tag_discussions_page.dart';
 
 /// 超级置顶帖列表（全站置顶，isStickiest）。
 ///
@@ -175,6 +176,9 @@ class _SuperStickyPageState extends State<SuperStickyPage> {
                       MaterialPageRoute(
                           builder: (_) => UserPage(user: d.author!)),
                     ),
+            onTagTap: (tag) => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => TagDiscussionsPage(tag: tag)),
+            ),
           );
         },
       ),

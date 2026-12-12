@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/config.dart';
+import '../../core/design_tokens.dart';
 import '../../core/models.dart';
 import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
@@ -120,61 +121,98 @@ class _ProfilePageState extends State<ProfilePage> {
         : (me.username.isNotEmpty ? me.username : '用户');
     final uid = auth.userId ?? '';
 
+    final scheme = Theme.of(context).colorScheme;
     return [
-      Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            children: [
-              Row(
-                children: [
-                  if (_me != null)
-                    UserAvatar(user: _me!, radius: 28)
-                  else
-                    CircleAvatar(
-                      radius: 28,
-                      child: Icon(Icons.person, size: 32),
-                    ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(name,
-                            style: const TextStyle(
-                                fontSize: 18, fontWeight: FontWeight.bold)),
-                        const SizedBox(height: 4),
-                        Text('UID: $uid',
-                            style: const TextStyle(
-                                fontSize: 12, color: Colors.grey)),
-                      ],
-                    ),
+      Container(
+        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [scheme.primary, Color.lerp(scheme.primary, scheme.onSurface, 0.25)!],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+        ),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                Container(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white.withOpacity(0.65), width: 2),
                   ),
-                ],
+                  child: _me != null
+                      ? UserAvatar(user: _me!, radius: 27)
+                      : CircleAvatar(
+                          radius: 27,
+                          backgroundColor: Colors.white24,
+                          child: Icon(Icons.person,
+                              size: 30, color: scheme.onPrimary),
+                        ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name,
+                        style: TextStyle(
+                          fontFamily: AppTokens.serifFont,
+                          fontSize: 19,
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'UID: $uid',
+                        style: TextStyle(
+                            fontSize: 11.5, color: scheme.onPrimary.withOpacity(0.8)),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 13),
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.14),
+                borderRadius: BorderRadius.circular(12),
               ),
-              const SizedBox(height: 12),
-              Row(
+              child: Row(
                 children: [
-                  _stat(_me?.discussionCount ?? 0, '主题'),
-                  _divider(),
-                  _stat(_me?.commentCount ?? 0, '回复'),
-                  _divider(),
-                  _stat(_me?.points ?? 0, '积分'),
-                  _divider(),
-                  _stat(_me?.money ?? 0, '金钱'),
+                  _stat(_me?.discussionCount ?? 0, '主题', scheme.onPrimary),
+                  _divider(scheme.onPrimary),
+                  _stat(_me?.commentCount ?? 0, '回复', scheme.onPrimary),
+                  _divider(scheme.onPrimary),
+                  _stat(_me?.points ?? 0, '积分', scheme.onPrimary),
+                  _divider(scheme.onPrimary),
+                  _stat(_me?.money ?? 0, '金钱', scheme.onPrimary),
                 ],
               ),
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: () => _openSelf(0),
-                  icon: const Icon(Icons.person_outline),
-                  label: const Text('查看完整主页'),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              height: 38,
+              child: OutlinedButton.icon(
+                onPressed: () => _openSelf(0),
+                icon: Icon(Icons.person_outline, size: 17, color: scheme.onPrimary),
+                label: Text('查看完整主页',
+                    style: TextStyle(color: scheme.onPrimary)),
+                style: OutlinedButton.styleFrom(
+                  side: BorderSide(color: scheme.onPrimary.withOpacity(0.6)),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppTokens.radiusPill)),
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     ];
@@ -339,17 +377,23 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  Widget _divider() => Container(width: 1, height: 32, color: Colors.black12);
+  Widget _divider([Color? color]) => Container(
+      width: 1, height: 30, color: (color ?? Colors.black12).withOpacity(0.4));
 
-  Widget _stat(int value, String label) {
+  Widget _stat(int value, String label, [Color? color]) {
+    final base = color ?? Theme.of(context).colorScheme.onSurface;
     return Expanded(
       child: Column(
         children: [
           Text('$value',
-              style:
-                  const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              style: TextStyle(
+                  fontFamily: AppTokens.serifFont,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  color: base)),
           const SizedBox(height: 2),
-          Text(label, style: const TextStyle(fontSize: 11, color: Colors.grey)),
+          Text(label,
+              style: TextStyle(fontSize: 10.5, color: base.withOpacity(0.78))),
         ],
       ),
     );
@@ -498,53 +542,53 @@ class _ProfilePageState extends State<ProfilePage> {
         settings.setThemePreset(index);
         _haptic();
       },
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: selected ? scheme.primary : Colors.transparent,
-            width: 2,
-          ),
-          color:
-              selected ? scheme.primary.withOpacity(0.08) : Colors.transparent,
-        ),
+      borderRadius: BorderRadius.circular(14),
+      child: SizedBox(
+        width: 52,
         child: Column(
           children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _dot(preset.primary),
-                const SizedBox(width: 4),
-                _dot(preset.secondary),
-                const SizedBox(width: 4),
-                _dot(preset.tertiary),
-              ],
+            Container(
+              width: 46,
+              height: 46,
+              decoration: BoxDecoration(
+                color: preset.primary,
+                borderRadius: BorderRadius.circular(14),
+                boxShadow: [
+                  BoxShadow(
+                    color: preset.primary.withOpacity(0.28),
+                    blurRadius: 8,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: selected
+                  ? Center(
+                      child: Container(
+                        width: 22,
+                        height: 22,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: AppTokens.on(preset.primary),
+                        ),
+                        child: Icon(Icons.check,
+                            size: 14, color: preset.primary),
+                      ),
+                    )
+                  : null,
             ),
             const SizedBox(height: 6),
             Text(
               preset.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 12,
-                fontWeight: selected ? FontWeight.bold : FontWeight.normal,
-                color: selected ? scheme.primary : scheme.onSurface,
+                fontSize: 10.5,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected ? scheme.primary : scheme.onSurfaceVariant,
               ),
             ),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _dot(Color color) {
-    return Container(
-      width: 18,
-      height: 18,
-      decoration: BoxDecoration(
-        color: color,
-        shape: BoxShape.circle,
-        border: Border.all(color: Colors.black12, width: 0.5),
       ),
     );
   }

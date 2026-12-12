@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 
+import 'core/design_tokens.dart';
 import 'core/services/app_state.dart';
 import 'core/theme_presets.dart';
 import 'features/shell/main_shell.dart';
@@ -63,24 +64,55 @@ class SmartTeachApp extends StatelessWidget {
 
     final tabLabel = _tabLabelColor(scheme, isDark);
 
+    // 深浅色明度分级：深色不再单纯反色，而是用背景 / 卡片 / 抬升三层明度。
+    final surface = isDark ? const Color(0xFF141614) : const Color(0xFFF6F8F6);
+    final cardColor = isDark ? const Color(0xFF1E211E) : Colors.white;
+    final elevated = isDark ? const Color(0xFF262A26) : Colors.white;
+    final borderColor = isDark ? Colors.white12 : const Color(0xFFE4EAE4);
+
+    final baseText = Typography.material2021(platform: TargetPlatform.android)
+        .black
+        .apply(bodyColor: scheme.onSurface, displayColor: scheme.onSurface);
+
+    // 标题用衬线字体，正文保持无衬线，形成提案里的「衬线标题 + 精致正文」。
+    final serifTitle = baseText.titleLarge?.copyWith(
+      fontFamily: AppTokens.serifFont,
+      fontWeight: FontWeight.w700,
+      letterSpacing: -0.3,
+    );
+    final serifHeadline = baseText.headlineSmall?.copyWith(
+      fontFamily: AppTokens.serifFont,
+      fontWeight: FontWeight.w700,
+      letterSpacing: -0.5,
+    );
+
     return ThemeData(
       useMaterial3: true,
       brightness: brightness,
       colorScheme: scheme,
-      scaffoldBackgroundColor:
-          isDark ? const Color(0xFF121212) : const Color(0xFFF7F8FA),
+      scaffoldBackgroundColor: surface,
       pageTransitionsTheme: _transitions(settings.pageTransition),
       tabBarTheme: TabBarTheme(
         labelColor: tabLabel,
         unselectedLabelColor: scheme.onSurfaceVariant,
-        labelStyle: const TextStyle(fontWeight: FontWeight.w600),
+        labelStyle: const TextStyle(fontWeight: FontWeight.w700),
+        unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w600),
+        indicator: UnderlineTabIndicator(
+          borderSide: BorderSide(color: scheme.primary, width: 2.5),
+        ),
       ),
       appBarTheme: AppBarTheme(
-        backgroundColor: isDark ? const Color(0xFF1E1E1E) : Colors.white,
+        backgroundColor: isDark ? const Color(0xFF1A1D1A) : Colors.white,
         foregroundColor: scheme.onSurface,
         elevation: 0,
         centerTitle: false,
         scrolledUnderElevation: 0,
+        titleTextStyle: (baseText.titleMedium ?? const TextStyle()).copyWith(
+          fontFamily: AppTokens.serifFont,
+          fontWeight: FontWeight.w700,
+          fontSize: 17,
+          color: scheme.onSurface,
+        ),
         systemOverlayStyle: isDark
             ? SystemUiOverlayStyle.light.copyWith(
                 statusBarColor: Colors.transparent,
@@ -96,19 +128,29 @@ class SmartTeachApp extends StatelessWidget {
               ),
       ),
       cardTheme: CardTheme(
-        color: isDark ? const Color(0xFF1E1E1E) : Colors.white,
+        color: cardColor,
         elevation: 0,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+          side: BorderSide(color: borderColor, width: 0.8),
+        ),
       ),
       dividerTheme: DividerThemeData(
-        color: isDark ? Colors.white12 : Colors.black12,
-        thickness: 0.6,
+        color: borderColor,
+        thickness: 0.8,
       ),
       snackBarTheme:
           const SnackBarThemeData(behavior: SnackBarBehavior.floating),
-      textTheme: Typography.material2021(platform: TargetPlatform.android)
-          .black
-          .apply(bodyColor: scheme.onSurface, displayColor: scheme.onSurface),
+      bottomNavigationBarTheme: BottomNavigationBarThemeData(
+        backgroundColor: elevated,
+        selectedItemColor: scheme.primary,
+        unselectedItemColor: scheme.onSurfaceVariant,
+      ),
+      textTheme: baseText.copyWith(
+        titleLarge: serifTitle,
+        headlineSmall: serifHeadline,
+      ),
     );
   }
 
