@@ -44,7 +44,8 @@ class _TagsPageState extends State<TagsPage> {
         future: _future,
         builder: (context, snapshot) {
           if (snapshot.connectionState != ConnectionState.done) {
-            return const Center(child: CircularProgressIndicator(strokeWidth: 2.5));
+            return const Center(
+                child: CircularProgressIndicator(strokeWidth: 2.5));
           }
           if (snapshot.hasError || snapshot.data == null) {
             return Center(
@@ -58,7 +59,8 @@ class _TagsPageState extends State<TagsPage> {
                       color: scheme.primary.withOpacity(0.08),
                       shape: BoxShape.circle,
                     ),
-                    child: Icon(Icons.cloud_off, size: 34, color: scheme.primary),
+                    child:
+                        Icon(Icons.cloud_off, size: 34, color: scheme.primary),
                   ),
                   const SizedBox(height: 16),
                   Text('板块加载失败',
@@ -125,7 +127,11 @@ Color boardColor(Tag tag) {
   double relativeLuminance(Color c) {
     double lin(int v) {
       final s = v / 255;
-      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) * ((s + 0.055) / 1.055) * ((s + 0.055) / 1.055);
+      return s <= 0.03928
+          ? s / 12.92
+          : ((s + 0.055) / 1.055) *
+              ((s + 0.055) / 1.055) *
+              ((s + 0.055) / 1.055);
     }
 
     return 0.2126 * lin(c.red) + 0.7152 * lin(c.green) + 0.0722 * lin(c.blue);
@@ -160,7 +166,6 @@ class _TagGroup extends StatelessWidget {
     // 主板渐变：保留官网色相，末端再压暗一档制造体积感。
     final base = boardColor(parent);
     final deep = Color.lerp(base, Colors.black, 0.18)!;
-    final total = children.fold<int>(0, (sum, c) => sum + c.discussionCount);
     final count = children.length;
 
     return Container(
@@ -213,25 +218,16 @@ class _TagGroup extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                                                  fontSize: 15.5,
+                            fontSize: 15.5,
                             fontWeight: FontWeight.w700,
                             color: Colors.white,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          count > 0
-                              ? '$count 个子版 · ${total > 0 ? "$total 帖" : "浏览全部"}'
-                              : '${parent.discussionCount} 篇主题',
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            color: Colors.white.withOpacity(0.82),
                           ),
                         ),
                       ],
                     ),
                   ),
-                  const Icon(Icons.chevron_right, size: 18, color: Colors.white),
+                  const Icon(Icons.chevron_right,
+                      size: 18, color: Colors.white),
                 ],
               ),
             ),
@@ -291,7 +287,10 @@ class _ChildTile extends StatelessWidget {
         borderRadius: BorderRadius.circular(11),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+          // 只留图标 + 名称：数量交给板块页顶部，格子本身按居中排版，
+          // 短名字（「问题求助」）不会因为左侧图标而显得偏。
           child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Container(
                 width: 26,
@@ -303,29 +302,17 @@ class _ChildTile extends StatelessWidget {
                 child: _ChildIcon(tag: tag, accent: accent),
               ),
               const SizedBox(width: 7),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      tag.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF26332B),
-                      ),
-                    ),
-                    if (tag.discussionCount > 0)
-                      Text(
-                        '${tag.discussionCount} 帖',
-                        style: const TextStyle(
-                          fontSize: 9.5,
-                          color: Color(0xFF586A5E),
-                        ),
-                      ),
-                  ],
+              Flexible(
+                child: Text(
+                  tag.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF26332B),
+                  ),
                 ),
               ),
             ],
