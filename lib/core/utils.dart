@@ -84,8 +84,14 @@ final RegExp _reBlockNode = RegExp(
 // 图片留在 RichText 里会被 flutter_html 包成 WidgetSpan：行高按文字行计算，
 // 图片下方因此多出一条空白（正文 TextStyle 带 height 时更明显），大图宽度
 // 也不受控。这里把「整段只有图片」的段落换成占位节点，渲染层按普通图片布局。
-final RegExp _reImageOnlyBlock = RegExp(
-  r'<(p|div)\b[^>]*>((?:\s|<a\b[^>]*>|</a>|<img\b[^>]*>|<br\s*/?>)*)</\1>',
+/// 一个段落（内部不再嵌套 p / div）。
+///
+/// 以前只匹配「内容全是空白、链接、图片、换行」的段落，图文混排（958 的
+/// 「两行说明 + <br> + 图」）整段漏给 flutter_html，图片又被包成 WidgetSpan，
+/// 下方多出一大条空白。现在放宽到所有叶子段落，由 [_imageBlockPlaceholder]
+/// 决定拆不拆。
+final RegExp _reImageBlock = RegExp(
+  r'<(p|div)\b[^>]*>((?:(?!</?(?:p|div)\b)[\s\S])*)</\1>',
   caseSensitive: false,
 );
 final RegExp _reImgTag = RegExp(r'<img\b[^>]*>', caseSensitive: false);
@@ -499,36 +505,125 @@ String _imgSrcOf(String tag) {
   return '';
 }
 
-/// 纯图片段落 → 块级占位节点；图文混排返回空串（交给 flutter_html 原样渲染）。
+/// 段落里的一张图（含它在原文中的区间）。
+class _PostImg {
+  const _PostImg(this.start, this.end, this.src, this.alt, this.href);
+  final int start;
+  final int end;
+  final String src;
+  final String alt;
+  final String href;
+}
+
+/// 含图片的段落 → 「完整文字段落 + 块级图片占位」；不适合拆时原样返回。
+///
+/// 图片留在 RichText 里会被 flutter_html 包成 WidgetSpan，这一行的高度按文字
+/// 行高算，图片再高也只顶起一行——958 里的图高 269px、所在块却有 501px，
+/// 下面多出的 221px 就是那条空白。
+///
+/// 拆分条件：图片前面以段首 / `<br>` 结束，图片后面以段尾 / `<br>` 开始。
+/// 一句话中间夹着小图标（前后都紧贴文字）不拆，免得把句子切成两段。
 String _imageBlockPlaceholder(String block) {
-  final imgs = _reImgTag.allMatches(block).toList();
-  if (imgs.isEmpty) return '';
-
-  // 剥掉图片、灯箱链接与包裹标签后仍有文字，说明这段是图文混排，
-  // 直接切块会把文字和图片拆成两段，观感反而更差。
-  final residual = block
-      .replaceAll(_reImgTag, '')
-      .replaceAll(RegExp(r'</?a\b[^>]*>', caseSensitive: false), '')
-      .replaceAll(RegExp(r'</?(p|div)\b[^>]*>', caseSensitive: false), '')
-      .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '')
-      .replaceAll('&nbsp;', ' ')
-      .trim();
-  if (residual.isNotEmpty) return '';
-
-  final href = _reAnchorHrefTag.firstMatch(block)?.group(1) ?? '';
-  final buffer = StringBuffer();
-  for (final m in imgs) {
-    final tag = m.group(0) ?? '';
+  // 灯箱链接整体（<a href><img></a>）优先：href 要跟着图走，也免得把普通
+  // 文字链接的 <a> 一起剥掉。
+  final hits = <_PostImg>[];
+  final anchorRe = RegExp(
+    r'<a\b([^>]*)>\s*(<img\b[^>]*>)\s*</a>',
+    caseSensitive: false,
+  );
+  for (final m in anchorRe.allMatches(block)) {
+    final attrs = m.group(1) ?? '';
+    final tag = m.group(2) ?? '';
     final src = _imgSrcOf(tag);
     if (src.isEmpty) continue;
-    final alt = _reImgAltAttr.firstMatch(tag)?.group(1) ?? '';
-    // 同一段里的多张图各占一个块，避免又挤进同一行。
-    buffer.write('<span class="st-img"'
-        ' data-src="${_attrEscape(src)}"'
-        ' data-href="${_attrEscape(href)}"'
-        ' data-alt="${_attrEscape(alt)}"></span>');
+    final href =
+        RegExp(r'href="([^"]*)"', caseSensitive: false).firstMatch(attrs)?.group(1) ??
+            '';
+    hits.add(_PostImg(
+      m.start,
+      m.end,
+      src,
+      _reImgAltAttr.firstMatch(tag)?.group(1) ?? '',
+      href,
+    ));
   }
-  return buffer.toString();
+  for (final m in _reImgTag.allMatches(block)) {
+    if (hits.any((h) => m.start >= h.start && m.end <= h.end)) continue;
+    final tag = m.group(0) ?? '';
+    final src = _imgSrcOf(tag);
+    // 有一张图取不到地址就整段不拆：拆一半会漏图。
+    if (src.isEmpty) return block;
+    // 裸图没有自己的链接，沿用段落里第一个 <a href>（与旧行为一致）。
+    hits.add(_PostImg(
+      m.start,
+      m.end,
+      src,
+      _reImgAltAttr.firstMatch(tag)?.group(1) ?? '',
+      _reAnchorHrefTag.firstMatch(block)?.group(1) ?? '',
+    ));
+  }
+  if (hits.isEmpty) return block;
+  hits.sort((a, b) => a.start.compareTo(b.start));
+
+  // 把每张图换成标记，按标记把段落切成「文字 / 图 / 文字」。
+  var inner = block;
+  for (var i = hits.length - 1; i >= 0; i--) {
+    inner = inner.replaceRange(hits[i].start, hits[i].end, '@@STIMG$i@@');
+  }
+  inner = inner.replaceFirst(
+      RegExp(r'^<(?:p|div)\b[^>]*>', caseSensitive: false), '');
+  inner = inner.replaceFirst(
+      RegExp(r'</(?:p|div)>\s*$', caseSensitive: false), '');
+
+  final texts = inner.split(RegExp(r'@@STIMG\d+@@'));
+  if (texts.length != hits.length + 1) return block;
+
+  for (var i = 0; i < hits.length; i++) {
+    final after = texts[i + 1];
+    if (!_fragmentEndsLine(texts[i]) || !_fragmentStartsLine(after)) {
+      return block;
+    }
+  }
+
+  final out = StringBuffer();
+  for (var i = 0; i < hits.length; i++) {
+    final text = _cleanFragment(texts[i]);
+    if (text.isNotEmpty) out.write('<p>$text</p>');
+    final h = hits[i];
+    out.write('<span class="st-img"'
+        ' data-src="${_attrEscape(h.src)}"'
+        ' data-href="${_attrEscape(h.href)}"'
+        ' data-alt="${_attrEscape(h.alt)}"></span>');
+  }
+  final tail = _cleanFragment(texts.last);
+  if (tail.isNotEmpty) out.write('<p>$tail</p>');
+  return out.toString();
+}
+
+/// 图片前的文字是不是「到这个图就换行了」：空内容或结尾是 `<br>`。
+bool _fragmentEndsLine(String s) {
+  final t = s.trimRight();
+  if (t.trim().isEmpty) return true;
+  return RegExp(r'<br\s*/?>$', caseSensitive: false).hasMatch(t);
+}
+
+/// 图片后的文字是不是「从这一行开始」：空内容或开头是 `<br>`。
+bool _fragmentStartsLine(String s) {
+  final t = s.trimLeft();
+  if (t.trim().isEmpty) return true;
+  return RegExp(r'^<br\s*/?>', caseSensitive: false).hasMatch(t);
+}
+
+/// 去掉片段首尾的空行与换行；没有可见文字（只剩标签）返回空串。
+String _cleanFragment(String s) {
+  var t = s
+      .replaceAll(RegExp(r'^(?:\s|&nbsp;)+', caseSensitive: false), '')
+      .replaceAll(RegExp(r'(?:\s|&nbsp;)+$', caseSensitive: false), '');
+  t = t.replaceAll(RegExp(r'^(?:<br\s*/?>\s*)+', caseSensitive: false), '');
+  t = t.replaceAll(RegExp(r'(?:\s*<br\s*/?>)+$', caseSensitive: false), '');
+  final plain =
+      t.replaceAll(RegExp(r'<[^>]*>'), '').replaceAll('&nbsp;', ' ').trim();
+  return plain.isEmpty ? '' : t.trim();
 }
 
 bool _isGithubUrl(String url) {
@@ -1023,11 +1118,12 @@ String resolveHtmlAssets(String html) {
         (m) => 'href="${AppConfig.baseUrl}${m.group(1)}"',
       );
 
-  // 7) 纯图片段落 → 块级占位节点（必须放在路径转换之后，占位节点里存绝对地址）。
-  out = out.replaceAllMapped(_reImageOnlyBlock, (m) {
-    final placeholder = _imageBlockPlaceholder(m.group(0) ?? '');
-    return placeholder.isEmpty ? (m.group(0) ?? '') : placeholder;
-  });
+  // 7) 含图片的段落 → 「文字段 + 块级图片占位」（必须放在路径转换之后，
+  //    占位节点里存绝对地址）。
+  out = out.replaceAllMapped(
+    _reImageBlock,
+    (m) => _imageBlockPlaceholder(m.group(0) ?? ''),
+  );
   return out;
 }
 

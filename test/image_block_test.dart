@@ -62,5 +62,43 @@ void main() {
       expect(blocks.where((b) => b.isImage), isEmpty);
       expect(blocks.any((b) => b.isHtml && b.html.contains('<img')), isTrue);
     });
+
+    test('文字换行后跟图片：拆成文字块 + 图片块（958 的空白来源）', () {
+      // 图片前有 <br>，说明文字和图片各占一行；整段交给 flutter_html 时
+      // 图片会被包成 WidgetSpan，下方多出一大条空白。
+      const html = '<p>下面这个更严重，每隔 2 秒闪屏：<br>'
+          '（去年拿破 sony ccd 相机拍的，可能看不出来）<br>'
+          '<a href="https://x/d.jpg"><img src="https://x/d.jpg" alt=""></a></p>';
+      final blocks = splitHtmlBlocks(resolveHtmlAssets(html));
+
+      final image = blocks.firstWhere((b) => b.isImage).image!;
+      expect(image.url, 'https://x/d.jpg');
+      expect(image.href, 'https://x/d.jpg');
+      // 说明文字留在自己的段落里，一行都不少
+      final htmlBlocks = blocks.where((b) => b.isHtml).toList();
+      expect(htmlBlocks.length, 1);
+      expect(htmlBlocks.first.html, contains('每隔 2 秒闪屏'));
+      expect(htmlBlocks.first.html, contains('sony ccd'));
+      expect(htmlBlocks.first.html.contains('<img'), isFalse);
+    });
+
+    test('图片换行后跟文字：同样拆开，文字留在图下方', () {
+      const html = '<p><a href="https://x/e.jpg">'
+          '<img src="https://x/e.jpg"></a><br>（上面这张是贴主自己班的）</p>';
+      final blocks = splitHtmlBlocks(resolveHtmlAssets(html));
+
+      expect(blocks.firstWhere((b) => b.isImage).image!.url, 'https://x/e.jpg');
+      final htmlBlock = blocks.firstWhere((b) => b.isHtml);
+      expect(htmlBlock.html, contains('贴主自己班'));
+      expect(htmlBlock.html.contains('<img'), isFalse);
+    });
+
+    test('图片夹在句子中间且没有换行时不动它', () {
+      // 前后都紧贴文字，拆开会把一句话切成两段，宁可保持行内渲染。
+      const html = '<p>前面<img src="https://x/f.png">后面</p>';
+      final blocks = splitHtmlBlocks(resolveHtmlAssets(html));
+      expect(blocks.where((b) => b.isImage), isEmpty);
+      expect(blocks.single.html.contains('<img'), isTrue);
+    });
   });
 }
