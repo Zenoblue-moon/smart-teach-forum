@@ -32,20 +32,33 @@ class TagChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final color = tag.color != null
         ? colorFromHex(tag.color!, fallback: scheme.primary)
         : scheme.primary;
+
+    // 板块色来自论坛配置，深浅不一（墨绿、浅粉都有）。胶囊底色是主色
+    // 12~20% 叠在卡片上，文字若直接用原色，深色主题里会糊成一片，
+    // 所以按实际底色算一遍对比度再定前景色。
+    final cardBg = Theme.of(context).cardTheme.color ??
+        Theme.of(context).scaffoldBackgroundColor;
+    final chipBg = Color.alphaBlend(
+      AppTokens.soft(color, isDark ? 0.20 : 0.12),
+      cardBg,
+    );
+    final fg =
+        selected ? AppTokens.on(color) : AppTokens.readableOn(color, chipBg);
 
     final Widget content = _isAi
         ? Icon(
             Icons.smart_toy_outlined,
             size: compact ? 12 : 15,
-            color: selected ? AppTokens.on(color) : color,
+            color: fg,
           )
         : Text(
             label ?? tag.name,
             style: TextStyle(
-              color: selected ? AppTokens.on(color) : color,
+              color: fg,
               fontSize: compact ? 11 : 13,
               fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
             ),
@@ -57,10 +70,10 @@ class TagChip extends StatelessWidget {
         vertical: compact ? 4 : 6,
       ),
       decoration: BoxDecoration(
-        color: selected ? color : AppTokens.soft(color, 0.12),
+        color: selected ? color : AppTokens.soft(color, isDark ? 0.20 : 0.12),
         borderRadius: BorderRadius.circular(AppTokens.radiusPill),
         border: Border.all(
-          color: selected ? color : AppTokens.soft(color, 0.3),
+          color: selected ? color : AppTokens.soft(color, isDark ? 0.48 : 0.3),
           width: 0.8,
         ),
       ),

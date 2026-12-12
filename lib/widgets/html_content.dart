@@ -11,6 +11,7 @@ import '../core/image_saver.dart';
 import '../core/services/github_repo_service.dart';
 import '../core/services/link_preview_service.dart';
 import '../core/services/webview_tuning.dart';
+import '../core/design_tokens.dart';
 import '../core/tag_icons.dart';
 import '../core/utils.dart';
 
@@ -65,8 +66,7 @@ class HtmlContent extends StatelessWidget {
               landingUrl: info.landing,
               platform: info.platform,
               width: width,
-              height:
-                  info.fixedHeight > 0 ? info.fixedHeight : width * 9 / 16,
+              height: info.fixedHeight > 0 ? info.fixedHeight : width * 9 / 16,
             ));
           } else if (block.isCloud) {
             final info = block.cloud!;
@@ -125,6 +125,7 @@ class HtmlContent extends StatelessWidget {
   Widget _buildHtml(
       BuildContext context, String segment, List<String> imageUrls) {
     final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Html(
       data: segment,
       onLinkTap: (url, ctx, attributes, element) {
@@ -244,14 +245,24 @@ class HtmlContent extends StatelessWidget {
           margin: const EdgeInsets.symmetric(vertical: 8),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         ),
+        // 行内 code 用主色文字 + 淡底；深色下主色若偏暗，按底色提亮。
         'code': Style(
-          backgroundColor: scheme.onSurface.withOpacity(0.09),
+          backgroundColor: scheme.onSurface.withOpacity(isDark ? 0.10 : 0.09),
           fontFamily: 'monospace',
-          color: scheme.primary,
+          color: isDark
+              ? AppTokens.readableOn(scheme.primary, const Color(0xFF232623))
+              : scheme.primary,
         ),
+        // 代码块：浅色下保持「深底浅字」的终端观感；深色下换成比页面亮
+        // 一档的深灰，靠描边和正文区分，不再出现一块刺眼的浅色底。
         'pre': Style(
-          backgroundColor: scheme.onSurface.withOpacity(0.86),
-          color: scheme.surface,
+          backgroundColor: isDark
+              ? const Color(0xFF1C1F1C)
+              : scheme.onSurface.withOpacity(0.86),
+          color: isDark ? const Color(0xFFE6E9E6) : scheme.surface,
+          border: isDark
+              ? Border.all(color: Colors.white.withOpacity(0.10), width: 0.8)
+              : null,
           padding: const EdgeInsets.all(12),
           margin: const EdgeInsets.symmetric(vertical: 8),
         ),
@@ -350,9 +361,9 @@ class HtmlContent extends StatelessWidget {
     // 图片直链（如 FancyBox 的 <a href="….jpg"> 包着 <img>）：
     // 走应用内预览，绝不能跳浏览器。
     final lower = url.toLowerCase();
-    final isImage = RegExp(r'\.(png|jpe?g|gif|webp|bmp|avif)(\?|#|$)')
-            .hasMatch(lower) ||
-        lower.contains('/assets/files/') && imageUrls.contains(url);
+    final isImage =
+        RegExp(r'\.(png|jpe?g|gif|webp|bmp|avif)(\?|#|$)').hasMatch(lower) ||
+            lower.contains('/assets/files/') && imageUrls.contains(url);
     if (isImage) {
       var idx = imageUrls.indexOf(url);
       if (idx < 0) idx = 0;
@@ -385,9 +396,8 @@ class HtmlContent extends StatelessWidget {
     // 会把用户从帖子里踢出去，读完还得自己找回来。
     final uri = Uri.tryParse(url);
     if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
-      final host = uri.host.startsWith('www.')
-          ? uri.host.substring(4)
-          : uri.host;
+      final host =
+          uri.host.startsWith('www.') ? uri.host.substring(4) : uri.host;
       Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => _LinkBrowserPage(
@@ -606,7 +616,8 @@ class _InlineEmbedPlayerState extends State<_InlineEmbedPlayer> {
                   // 播放前后都给全屏入口：网易云窗口态只有 96 高，想听歌看词
                   // 时还能放大；设备限制窗口态播放时也有第二条路。
                   _toolButton(Icons.fullscreen_rounded, '全屏', _openFullscreen),
-                  _toolButton(Icons.open_in_new_rounded, '浏览器打开', _openExternal),
+                  _toolButton(
+                      Icons.open_in_new_rounded, '浏览器打开', _openExternal),
                 ],
               ),
             ),
@@ -788,9 +799,14 @@ class _TagMentionChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 官网部分主色很浅（#feb4b4）或很近黑（#0b4c18），文字统一取压暗版，
-    // 保证在 12% 淡色底上仍清晰；圆圈内的图标再按主色明度决定黑白。
-    final textColor = Color.lerp(color, Colors.black, 0.42) ?? color;
+    // 官网部分主色很浅（#feb4b4）或很近黑（#0b4c18）：浅色主题压暗、
+    // 深色主题提亮，统一按「12~18% 主色叠在正文背景上」的实际底色算对比度。
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final chipBg = Color.alphaBlend(
+      color.withOpacity(isDark ? 0.18 : 0.12),
+      Theme.of(context).scaffoldBackgroundColor,
+    );
+    final textColor = AppTokens.readableOn(color, chipBg);
     final onDot = ThemeData.estimateBrightnessForColor(color) == Brightness.dark
         ? Colors.white
         : Colors.black87;
@@ -800,9 +816,9 @@ class _TagMentionChip extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.fromLTRB(3, 3, 9, 3),
         decoration: BoxDecoration(
-          color: color.withOpacity(0.12),
+          color: color.withOpacity(isDark ? 0.18 : 0.12),
           borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: color.withOpacity(0.26)),
+          border: Border.all(color: color.withOpacity(isDark ? 0.42 : 0.26)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -1231,8 +1247,7 @@ class _LinkPreviewCardState extends State<_LinkPreviewCard> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (data.image.startsWith('http'))
-                    _thumb(scheme, data.image),
+                  if (data.image.startsWith('http')) _thumb(scheme, data.image),
                   Expanded(
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
@@ -1454,8 +1469,8 @@ class _CloudCard extends StatelessWidget {
                 color: accent.withOpacity(0.12),
                 borderRadius: BorderRadius.circular(9),
               ),
-              child: Icon(Icons.cloud_download_outlined,
-                  size: 19, color: accent),
+              child:
+                  Icon(Icons.cloud_download_outlined, size: 19, color: accent),
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -1496,8 +1511,8 @@ class _CloudCard extends StatelessWidget {
               },
               borderRadius: BorderRadius.circular(8),
               child: Container(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 11, vertical: 7),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
                 decoration: BoxDecoration(
                   color: accent,
                   borderRadius: BorderRadius.circular(8),
