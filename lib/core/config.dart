@@ -12,7 +12,7 @@ class AppConfig {
   static const String siteName = '智教联盟论坛';
 
   /// 应用版本号（关于页展示）。
-  static const String appVersion = 'v1.7.6';
+  static const String appVersion = 'v1.7.7';
 
   /// 用于检查更新的版本号（与 GitHub Release 的 tag 比较，不含 v 前缀）。
   static const String versionName = '1.7';
