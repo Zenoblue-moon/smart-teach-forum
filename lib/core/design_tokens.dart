@@ -8,9 +8,6 @@ import 'package:flutter/material.dart';
 class AppTokens {
   const AppTokens._();
 
-  /// 衬线标题字体族（与提案 Noto Serif SC 对应，按平台回退）。
-  static const String serifFont = 'Noto Serif SC';
-
   /// 圆角尺度。
   static const double radiusSm = 8;
   static const double radiusMd = 12;
@@ -43,8 +40,7 @@ class AppTokens {
   ];
 
   /// 根据索引取一个稳定的板块卡片色。
-  static Color tagColor(int index) =>
-      tagColors[index % tagColors.length];
+  static Color tagColor(int index) => tagColors[index % tagColors.length];
 
   /// 语义背景：在深色/浅色下都保持可读的低透明度底色。
   static Color soft(Color color, [double opacity = 0.12]) =>
@@ -55,4 +51,43 @@ class AppTokens {
       ThemeData.estimateBrightnessForColor(color) == Brightness.dark
           ? Colors.white
           : Colors.black;
+
+  /// WCAG 相对亮度（0 = 纯黑，1 = 纯白）。
+  static double luminance(Color c) {
+    double lin(int v) {
+      final s = v / 255;
+      return s <= 0.03928
+          ? s / 12.92
+          : ((s + 0.055) / 1.055) *
+              ((s + 0.055) / 1.055) *
+              ((s + 0.055) / 1.055);
+    }
+
+    return 0.2126 * lin(c.red) + 0.7152 * lin(c.green) + 0.0722 * lin(c.blue);
+  }
+
+  /// 两色对比度（1 ~ 21），WCAG 正文要求 ≥ 4.5。
+  static double contrast(Color a, Color b) {
+    final la = luminance(a);
+    final lb = luminance(b);
+    final hi = la > lb ? la : lb;
+    final lo = la > lb ? lb : la;
+    return (hi + 0.05) / (lo + 0.05);
+  }
+
+  /// 把 [color] 调到在 [background] 上读得清（对比度 ≥ [target]）。
+  ///
+  /// 深色底往白里提、浅色底往黑里压，保持原色相；板块色来自论坛配置，
+  /// 有近黑的墨绿、也有很浅的粉，直接拿来当文字色会在深色主题里糊成一片。
+  static Color readableOn(Color color, Color background,
+      {double target = 4.5}) {
+    if (contrast(color, background) >= target) return color;
+    final towards = luminance(background) < 0.5 ? Colors.white : Colors.black;
+    var out = color;
+    for (var i = 0; i < 30; i++) {
+      out = Color.lerp(out, towards, 0.06)!;
+      if (contrast(out, background) >= target) return out;
+    }
+    return towards;
+  }
 }
