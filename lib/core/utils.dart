@@ -522,14 +522,38 @@ String _imageBlockPlaceholder(String block) {
   return buffer.toString();
 }
 
-/// 解析 GitHub 仓库地址，返回 `[owner, repo]`。
+bool _isGithubUrl(String url) {
+  final host = Uri.tryParse(url.trim())?.host.toLowerCase() ?? '';
+  return host == 'github.com' || host == 'www.github.com';
+}
+
+/// 仓库内容页的第三段路径（`/releases`、`/tree/main` 等），这些仍算「仓库」。
+const Set<String> _kGithubRepoPaths = <String>{
+  'releases',
+  'tree',
+  'blob',
+  'archive',
+  'commits',
+  'tags',
+};
+
+/// 解析 GitHub **仓库**地址，返回 `[owner, repo]`。
+///
+/// 只认「仓库本身」：`/owner/repo`，以及 `/owner/repo/releases`、
+/// `/owner/repo/tree/main` 这类仓库内容页。issue、PR、discussion、用户主页
+/// 都返回 null —— 发布日志里一条一条的「#181」「#321」如果每句都配一张仓库
+/// 卡，整篇就被同一张卡刷屏了（帖子 107 就是 47 条 issue 链接）。
 List<String>? _parseGithubRepo(String url) {
-  final uri = Uri.tryParse(url.trim());
-  if (uri == null) return null;
-  final host = uri.host.toLowerCase();
-  if (host != 'github.com' && host != 'www.github.com') return null;
-  final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+  if (!_isGithubUrl(url)) return null;
+  final segments =
+      Uri.parse(url.trim()).pathSegments.where((s) => s.isNotEmpty).toList();
   if (segments.length < 2) return null;
+  // 仓库本身之外只放行白名单里的内容页，其余（issues / pulls / discussions /
+  // actions / settings …）一律当普通链接。
+  if (segments.length > 2 &&
+      !_kGithubRepoPaths.contains(segments[2].toLowerCase())) {
+    return null;
+  }
   var repo = segments[1];
   if (repo.toLowerCase().endsWith('.git')) {
     repo = repo.substring(0, repo.length - 4);
@@ -724,6 +748,8 @@ List<HtmlBlock> _splitLinkParagraphs(String html, _LinkPreviewBudget budget) {
   if (paragraphs.isEmpty) return [HtmlBlock.html(html)];
 
   final blocks = <HtmlBlock>[];
+  // 同一个仓库在一篇帖子里只画一张卡，后面对它的引用保持普通文字。
+  final seenRepos = <String>{};
   var cursor = 0;
   for (final m in paragraphs) {
     final paragraph = m.group(0) ?? '';
@@ -734,12 +760,15 @@ List<HtmlBlock> _splitLinkParagraphs(String html, _LinkPreviewBudget budget) {
     if (_hasVisibleContent(before)) blocks.add(HtmlBlock.html(before));
     blocks.add(HtmlBlock.html(paragraph));
     for (final url in urls) {
-      if (!budget.take(url)) break;
-      // GitHub 仓库链接不走去论坛抓预览：服务端抓 github.com 经常 5 秒
-      // 超时（仓库主页字节多），一超时就整段没卡。仓库信息本来就能直接
-      // 调 GitHub 接口拿，这里直接出仓库卡，release / 分支链接也归到仓库。
-      final repo = _parseGithubRepo(url);
-      if (repo != null) {
+      // GitHub 单独处理：仓库链接不走去论坛抓预览（服务端抓 github.com 经常
+      // 5 秒超时），直接出仓库卡；issue / PR / 用户页干脆不出卡，也不占配额，
+      // 否则一篇发布日志光这些引用就能把 4 个配额吃满。
+      if (_isGithubUrl(url)) {
+        final repo = _parseGithubRepo(url);
+        if (repo == null) continue;
+        final key = '${repo[0]}/${repo[1]}'.toLowerCase();
+        if (!seenRepos.add(key)) continue;
+        if (!budget.take(url)) break;
         blocks.add(HtmlBlock.github(GithubInfo(
           owner: repo[0],
           repo: repo[1],
@@ -747,6 +776,7 @@ List<HtmlBlock> _splitLinkParagraphs(String html, _LinkPreviewBudget budget) {
         )));
         continue;
       }
+      if (!budget.take(url)) break;
       blocks.add(HtmlBlock.link(LinkPreviewInfo(url: url)));
     }
     cursor = m.end;

@@ -48,12 +48,43 @@ void main() {
 
       final blocks = splitHtmlBlocks(resolveHtmlAssets(post));
       final repos = blocks.where((b) => b.isGithub).toList();
-      expect(repos.length, 2);
-      expect(
-          repos.every((b) => b.github!.repo == 'ListeningIsNotLinger'), isTrue);
+      // 仓库主页和 release 页属于同一个仓库，只出一张卡。
+      expect(repos.length, 1);
+      expect(repos.first.github!.repo, 'ListeningIsNotLinger');
       expect(blocks.any((b) => b.isLink), isFalse);
       // 段落文字不能被吞掉
       expect(blocks.any((b) => b.isHtml && b.html.contains('MIT 开源')), isTrue);
+    });
+
+    test('issue / 讨论 / 用户链接不出仓库卡（帖子 107）', () {
+      // 发布日志里「#181」「#321」这类引用一条接一条，都指向同一个仓库；
+      // 以前每条都画一张仓库卡，整篇被同一张卡刷屏。
+      const post = '<ul>'
+          '<li><p>多行组件 (<a href="https://github.com/ClassIsland/'
+          'ClassIsland/issues/181">#181</a>)</p></li>'
+          '<li><p>调课面板 <a href="https://github.com/ClassIsland/'
+          'ClassIsland/issues/321">#321</a> <a href="https://github.com/'
+          'ClassIsland/ClassIsland/issues/373">#373</a></p></li>'
+          '<li><p>协议说明 <a href="https://github.com/ClassIsland/'
+          'ClassIsland/discussions/697">#697</a> by <a href="https://github.com/'
+          'itsHenry35">@itsHenry35</a></p></li>'
+          '</ul>';
+
+      final blocks = splitHtmlBlocks(resolveHtmlAssets(post));
+      expect(blocks.where((b) => b.isGithub), isEmpty);
+      // 也不该退化成普通预览卡，更不该占掉别的链接的配额。
+      expect(blocks.where((b) => b.isLink), isEmpty);
+      // 正文和 #编号 都还在
+      expect(blocks.any((b) => b.isHtml && b.html.contains('#181')), isTrue);
+    });
+
+    test('同一仓库在一篇帖子里只出一张卡', () {
+      const post = '<p><a href="https://github.com/a/b">仓库</a></p>'
+          '<p><a href="https://github.com/a/b/releases">发布页</a></p>'
+          '<p><a href="https://github.com/A/B/tree/main">源码</a></p>';
+
+      final blocks = splitHtmlBlocks(resolveHtmlAssets(post));
+      expect(blocks.where((b) => b.isGithub).length, 1);
     });
 
     testWidgets('渲染成仓库卡而不是一行斜体名字', (tester) async {
