@@ -24,7 +24,7 @@ class TagChip extends StatelessWidget {
   /// 紧凑模式：用于讨论卡片顶部成组展示。
   final bool compact;
 
-  /// 展示用名称（首页缩写用），为空时取板块官方名称。
+  /// 展示用名称，为空时取板块官方名称。
   final String? label;
 
   bool get _isAi => tag.isAiTag;
@@ -57,6 +57,11 @@ class TagChip extends StatelessWidget {
           )
         : Text(
             label ?? tag.name,
+            // 卡片底部那一行宽度有限（作者 + 板块 + 数据都在里面），
+            // 宽度不够时省略号收尾，至少别把行撑破。
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: fg,
               fontSize: compact ? 11 : 13,

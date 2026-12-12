@@ -82,26 +82,34 @@ class HtmlContent extends StatelessWidget {
             final info = block.image!;
             var idx = imageUrls.indexOf(info.url);
             if (idx < 0) idx = 0;
-            children.add(_HtmlImage(
-              key: ValueKey('img:$i:${info.url}'),
-              url: info.url,
-              onTap: () => onImageTap?.call(imageUrls, idx),
+            // 图片按「快滚到了才创建」：一进帖子就把十几张图全挂上，带宽会
+            // 被下面的图抢走，正在看的那张反而最后才出来。
+            children.add(_LazyMount(
+              estimatedHeight: width * 0.75 + 12,
+              child: _HtmlImage(
+                key: ValueKey('img:$i:${info.url}'),
+                url: info.url,
+                onTap: () => onImageTap?.call(imageUrls, idx),
+              ),
             ));
           } else if (block.isImageGroup) {
             final list = block.images!;
-            children.add(_ImageCarousel(
-              key: ValueKey('imgs:$i:${list.first.url}'),
-              images: list,
-              width: width,
-              onTap: (index) {
-                final all = imageUrls.isEmpty
-                    ? list.map((e) => e.url).toList()
-                    : imageUrls;
-                final url = list[index].url;
-                var idx = all.indexOf(url);
-                if (idx < 0) idx = 0;
-                onImageTap?.call(all, idx);
-              },
+            children.add(_LazyMount(
+              estimatedHeight: width * 0.75 + 12,
+              child: _ImageCarousel(
+                key: ValueKey('imgs:$i:${list.first.url}'),
+                images: list,
+                width: width,
+                onTap: (index) {
+                  final all = imageUrls.isEmpty
+                      ? list.map((e) => e.url).toList()
+                      : imageUrls;
+                  final url = list[index].url;
+                  var idx = all.indexOf(url);
+                  if (idx < 0) idx = 0;
+                  onImageTap?.call(all, idx);
+                },
+              ),
             ));
           } else if (block.isGithub) {
             children.add(_GithubRepoCard(
@@ -112,7 +120,7 @@ class HtmlContent extends StatelessWidget {
           } else if (block.isLink) {
             children.add(_LinkPreviewCard(
               key: ValueKey('link:$i:${block.link!.url}'),
-              url: block.link!.url,
+              info: block.link!,
               width: width,
             ));
           } else if (block.html.trim().isNotEmpty) {
@@ -432,6 +440,38 @@ class HtmlContent extends StatelessWidget {
 /// 正文里「一段一张图、连贴六七张」时，竖排会把帖子拉成一条很长的画廊。
 /// 这里改成一行横向滑动：固定高度、按原始比例缩放，右下角标页码；
 /// 点一下进大图浏览，长按保存当前这张。
+/// 横滑相册在某一页要占的高度。
+///
+/// 只按「已经停稳的那一页」取高度时，从竖图滑向横图的过程中，横图会被塞进
+/// 竖图的高度里 contain，上下各拖一条底色——看着就是「图片下方一块空白」。
+/// 这里按滑动进度在相邻两页之间插值，高度跟着手指走，图始终贴边。
+@visibleForTesting
+double carouselPageHeight(double page, List<double> heights) {
+  if (heights.isEmpty) return 0;
+  final last = heights.length - 1;
+  final p = page.clamp(0.0, last.toDouble());
+  final i = p.floor().clamp(0, last);
+  final j = (i + 1).clamp(0, last);
+  final t = p - i;
+  final a = heights[i];
+  if (t <= 0 || i == j) return a;
+  return a + (heights[j] - a) * t;
+}
+
+/// 两组图片是不是同一批（地址与顺序都一样）。
+///
+/// 父级重建时会重新生成 List 对象，引用不同但内容相同；这种情况不能当成
+/// 「换了图」，否则已经量好的比例会被反复清空。
+@visibleForTesting
+bool sameImageUrls(List<PostImage> a, List<PostImage> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i].url != b[i].url) return false;
+  }
+  return true;
+}
+
 class _ImageCarousel extends StatefulWidget {
   const _ImageCarousel({
     Key? key,
@@ -452,53 +492,229 @@ class _ImageCarouselState extends State<_ImageCarousel> {
   final PageController _controller = PageController();
   int _index = 0;
 
+  /// 图片地址 → 宽高比（w / h），探测到之后按它算高度。
+  final Map<String, double> _ratios = <String, double>{};
+
+  /// 正在解析比例的地址，避免同一张图重复挂监听。
+  final Set<String> _learning = <String>{};
+
+  /// 解码宽度：正文宽度的两倍已足够清晰，不必把 4000px 的原图整张解进内存。
+  int get _decodeWidth => (widget.width * 2).round().clamp(480, 1600);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _warmUp(_index);
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _ImageCarousel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 别用 List 的 identity 判断：HtmlContent 是 StatelessWidget，父级每次
+    // rebuild 都会重新 split 一遍、给出全新的 List。以前这里一比就「换了
+    // 一组图」，把已经量到的比例全清掉，当前页高度退回 4:3 默认值——图片
+    // 明明已经显示，容器却比它高，下面拖着一条空白。只有地址真的变了才重置。
+    if (!sameImageUrls(oldWidget.images, widget.images)) {
+      _ratios.clear();
+      _learning.clear();
+      _warmUp(_index);
+    }
+  }
+
   @override
   void dispose() {
     _controller.dispose();
     super.dispose();
   }
 
+  /// 只预热「当前这张 + 后 2 张」。
+  ///
+  /// 以前一进帖子就把整组全部下载解码（958 那篇一组 12 张），带宽被后面
+  /// 的图抢光，正在看的那张反而最后才出来，还白占几十兆内存。
+  void _warmUp(int index) {
+    final n = widget.images.length;
+    for (var i = index; i < index + 3 && i < n; i++) {
+      _probe(i);
+    }
+  }
+
+  void _probe(int index) {
+    final url = widget.images[index].url;
+    if (url.isEmpty || _ratios.containsKey(url)) return;
+    // maxWidth 与下面的 CachedNetworkImage 保持一致，才能共用同一份缓存。
+    final stream = CachedNetworkImageProvider(url, maxWidth: _decodeWidth)
+        .resolve(const ImageConfiguration());
+    var done = false;
+    late final ImageStreamListener listener;
+    listener = ImageStreamListener(
+      (info, _) {
+        if (done) return;
+        done = true;
+        stream.removeListener(listener);
+        if (!mounted) return;
+        final w = info.image.width.toDouble();
+        final h = info.image.height.toDouble();
+        if (w <= 0 || h <= 0) return;
+        setState(() => _ratios[url] = w / h);
+      },
+      onError: (_, __) {
+        if (done) return;
+        done = true;
+        stream.removeListener(listener);
+      },
+    );
+    stream.addListener(listener);
+  }
+
+  /// 单页高度：宽度铺满，高度由图片比例决定（过高的长图封顶）。
+  double _heightFor(int index) {
+    if (index < 0 || index >= widget.images.length) return 0;
+    final ratio = _ratios[widget.images[index].url] ?? _nearbyRatio(index);
+    final maxHeight = (widget.width * 1.5).clamp(260.0, 520.0);
+    if (ratio == null || ratio <= 0) {
+      // 整组都还没量到：手机照片多是 4:3，先按这个占位，量到再收放；
+      // 宁可先矮后高，也不要先占一大条空白。
+      return (widget.width * 0.75).clamp(150.0, 320.0);
+    }
+    return (widget.width / ratio).clamp(80.0, maxHeight);
+  }
+
+  /// 这一页还没量到比例时，借同组最近一张已量到的：一组图多半是同一次拍的，
+  /// 比例接近，比一律按 4:3 猜准得多，滑过去时高度不会突然跳一大截。
+  double? _nearbyRatio(int index) {
+    for (var d = 1; d < widget.images.length; d++) {
+      final prev = index - d;
+      if (prev >= 0) {
+        final r = _ratios[widget.images[prev].url];
+        if (r != null && r > 0) return r;
+      }
+      final next = index + d;
+      if (next < widget.images.length) {
+        final r = _ratios[widget.images[next].url];
+        if (r != null && r > 0) return r;
+      }
+    }
+    return null;
+  }
+
+  /// 图片真正解码出来时回填比例。`_probe` 是提前量，这里是「已经看见了」
+  /// 的兜底：只要这页画出来了，容器高度就一定跟图片对齐。
+  void _learnRatio(String url, ImageProvider provider) {
+    if (_ratios.containsKey(url) || _learning.contains(url)) return;
+    _learning.add(url);
+    final stream = provider.resolve(ImageConfiguration.empty);
+    late final ImageStreamListener listener;
+    listener = ImageStreamListener(
+      (info, _) {
+        stream.removeListener(listener);
+        _learning.remove(url);
+        if (!mounted) return;
+        final w = info.image.width.toDouble();
+        final h = info.image.height.toDouble();
+        if (w <= 0 || h <= 0) return;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          setState(() => _ratios[url] = w / h);
+        });
+      },
+      onError: (_, __) {
+        stream.removeListener(listener);
+        _learning.remove(url);
+      },
+    );
+    stream.addListener(listener);
+  }
+
+  /// 按当前滑动进度在相邻两页之间插值（见 [carouselPageHeight]）。
+  double _liveHeight() {
+    final n = widget.images.length;
+    if (n == 0) return 0;
+    var page = _index.toDouble();
+    if (_controller.hasClients && _controller.position.haveDimensions) {
+      page = _controller.page ?? page;
+    }
+    return carouselPageHeight(
+      page,
+      [for (var i = 0; i < n; i++) _heightFor(i)],
+    );
+  }
+
+  void _go(int delta) {
+    final next = (_index + delta).clamp(0, widget.images.length - 1);
+    if (next == _index) return;
+    _controller.animateToPage(
+      next,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    // 高度按正文宽度取 0.62：16:9 的截图基本能铺满，竖图按 contain 留边。
-    final height = (widget.width * 0.62).clamp(170.0, 340.0);
+    final multi = widget.images.length > 1;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: SizedBox(
-        height: height,
+      padding: const EdgeInsets.only(top: 6, bottom: 6),
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, child) => AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOut,
+          height: _liveHeight(),
+          child: child,
+        ),
         child: Stack(
           children: [
             PageView.builder(
               controller: _controller,
               itemCount: widget.images.length,
-              onPageChanged: (i) => setState(() => _index = i),
+              // 直接在图片上左右滑就能翻页，不用先点开大图；滑到头不弹回。
+              physics: const PageScrollPhysics(),
+              onPageChanged: (i) {
+                setState(() => _index = i);
+                _warmUp(i);
+              },
               itemBuilder: (context, i) {
                 final url = widget.images[i].url;
                 return GestureDetector(
                   onTap: () => widget.onTap(i),
                   onLongPress: () => _save(context, url),
-                  child: Padding(
-                    padding: const EdgeInsets.only(right: 2),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
-                      child: Container(
-                        color: scheme.onSurface.withOpacity(0.05),
-                        child: CachedNetworkImage(
-                          imageUrl: url,
-                          fit: BoxFit.contain,
-                          placeholder: (_, __) => const Center(
-                            child: SizedBox(
-                              width: 22,
-                              height: 22,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      color: scheme.onSurface.withOpacity(0.05),
+                      child: CachedNetworkImage(
+                        imageUrl: url,
+                        // 和 _probe 里的 maxWidth 保持一致，磁盘缓存键才会
+                        // 相同——否则预热过的那张会被再下载一遍。
+                        maxWidthDiskCache: _decodeWidth,
+                        memCacheWidth: _decodeWidth,
+                        width: double.infinity,
+                        fit: BoxFit.contain,
+                        // 图片真正显示出来时再回填一次比例（和 _probe 双保险）：
+                        // 只要这一页画出来了，下一帧容器高度就校准到图片身高，
+                        // 不会再出现「图看完了下面还空一截」。
+                        imageBuilder: (context, provider) {
+                          _learnRatio(url, provider);
+                          return Image(
+                            image: provider,
+                            width: double.infinity,
+                            fit: BoxFit.contain,
+                          );
+                        },
+                        placeholder: (_, __) => const Center(
+                          child: SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(strokeWidth: 2),
                           ),
-                          errorWidget: (_, __, ___) => Center(
-                            child: Icon(
-                              Icons.broken_image_outlined,
-                              color: scheme.onSurfaceVariant,
-                            ),
+                        ),
+                        errorWidget: (_, __, ___) => Center(
+                          child: Icon(
+                            Icons.broken_image_outlined,
+                            color: scheme.onSurfaceVariant,
                           ),
                         ),
                       ),
@@ -507,27 +723,81 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                 );
               },
             ),
+            // 左右按钮：不用先点开大图，也不用试着手势能不能滑。
+            if (multi)
+              Positioned(
+                left: 8,
+                top: 0,
+                bottom: 0,
+                child: Center(
+                  child: _navButton(
+                    icon: Icons.chevron_left,
+                    enabled: _index > 0,
+                    onTap: () => _go(-1),
+                  ),
+                ),
+              ),
+            if (multi)
+              Positioned(
+                right: 8,
+                top: 0,
+                bottom: 0,
+                child: Center(
+                  child: _navButton(
+                    icon: Icons.chevron_right,
+                    enabled: _index < widget.images.length - 1,
+                    onTap: () => _go(1),
+                  ),
+                ),
+              ),
             // 页码：比小圆点更省地方，也直接告诉用户一共几张。
             Positioned(
               right: 10,
               bottom: 9,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: Colors.black.withOpacity(0.55),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  '${_index + 1} / ${widget.images.length}',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
+              child: IgnorePointer(
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.55),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    '${_index + 1} / ${widget.images.length}',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _navButton({
+    required IconData icon,
+    required bool enabled,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: Colors.black.withOpacity(enabled ? 0.44 : 0.16),
+      shape: const CircleBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: enabled ? onTap : null,
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: Icon(
+            icon,
+            size: 20,
+            color: Colors.white.withOpacity(enabled ? 0.95 : 0.35),
+          ),
         ),
       ),
     );
@@ -546,6 +816,84 @@ class _ImageCarouselState extends State<_ImageCarousel> {
     messenger.showSnackBar(
       SnackBar(content: Text(ok ? '已保存到相册' : '保存失败，请检查存储权限')),
     );
+  }
+}
+
+/// 视口外的图片块先只占个高度，滚到附近才真正创建。
+///
+/// 正文里十几张大图如果一进帖子就同时开下载，带宽全被下面的图占去，
+/// 第一张反而迟迟不出来。这里挂一个滚动监听做闸门：进入「视口 + 一屏」
+/// 才构建真正的图片控件。
+class _LazyMount extends StatefulWidget {
+  const _LazyMount({
+    Key? key,
+    required this.estimatedHeight,
+    required this.child,
+  }) : super(key: key);
+
+  /// 挂载前占的高度，尽量接近真实高度，避免滚动条大幅跳动。
+  final double estimatedHeight;
+  final Widget child;
+
+  @override
+  State<_LazyMount> createState() => _LazyMountState();
+}
+
+class _LazyMountState extends State<_LazyMount> {
+  bool _visible = false;
+  bool _scheduled = false;
+  ScrollPosition? _position;
+
+  @override
+  void initState() {
+    super.initState();
+    // 首帧布局完成后先判断一次：本来就在首屏的图要立刻加载。
+    WidgetsBinding.instance.addPostFrameCallback((_) => _check());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Flutter 3.0 还没有 Scrollable.maybeOf，从祖先里找 ScrollableState。
+    final pos = context.findAncestorStateOfType<ScrollableState>()?.position;
+    if (pos != _position) {
+      _position?.removeListener(_onScroll);
+      _position = pos;
+      _position?.addListener(_onScroll);
+    }
+  }
+
+  @override
+  void dispose() {
+    _position?.removeListener(_onScroll);
+    super.dispose();
+  }
+
+  /// 滚动过程中位置每秒变几十次，统一挪到帧末再判断：那时布局已经更新，
+  /// 拿到的才是新坐标（滚动通知里读到的还是上一帧的位置）。
+  void _onScroll() {
+    if (_visible || _scheduled) return;
+    _scheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scheduled = false;
+      _check();
+    });
+  }
+
+  void _check() {
+    if (_visible || !mounted) return;
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize || !box.attached) return;
+    final top = box.localToGlobal(Offset.zero).dy;
+    final viewport = MediaQuery.of(context).size.height;
+    // 提前一屏开始：滚到位时图已经在路上。
+    if (top < viewport * 1.6) setState(() => _visible = true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_visible) return widget.child;
+    return SizedBox(height: widget.estimatedHeight);
   }
 }
 
@@ -575,15 +923,20 @@ class _HtmlImage extends StatelessWidget {
                       : MediaQuery.of(context).size.width;
               // 块级渲染时父宽即正文宽：小图保持原尺寸（不拉伸），
               // 大图按宽度等比缩小。
+              // 占位高度按 4:3 估：和外面懒加载的估计一致，图加载完不会
+              // 把下面的内容顶来顶去。
+              final guess = (w * 0.75).clamp(150.0, 420.0);
               return ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: w),
                 child: CachedNetworkImage(
                   imageUrl: url,
+                  maxWidthDiskCache: (w * 2).round().clamp(480, 1600),
+                  memCacheWidth: (w * 2).round().clamp(480, 1600),
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerLeft,
                   placeholder: (_, __) => Container(
                     width: w,
-                    height: 160,
+                    height: guess,
                     color: scheme.onSurface.withOpacity(0.06),
                     alignment: Alignment.center,
                     child: const SizedBox(
@@ -1265,11 +1618,11 @@ class _GithubRepoCardState extends State<_GithubRepoCard> {
 class _LinkPreviewCard extends StatefulWidget {
   const _LinkPreviewCard({
     Key? key,
-    required this.url,
+    required this.info,
     required this.width,
   }) : super(key: key);
 
-  final String url;
+  final LinkPreviewInfo info;
   final double width;
 
   @override
@@ -1278,77 +1631,63 @@ class _LinkPreviewCard extends StatefulWidget {
 
 class _LinkPreviewCardState extends State<_LinkPreviewCard> {
   late final Future<LinkPreview?> _future =
-      LinkPreviewService.fetch(widget.url);
+      LinkPreviewService.fetch(widget.info.url);
 
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<LinkPreview?>(
       future: _future,
       builder: (context, snapshot) {
+        // 结果没回来之前先按原样显示链接文字，**不画骨架卡**。
+        //
+        // 以前这里是一张灰色占位卡，但很多站点（飞书表单、需要登录的页面、
+        // 纯前端渲染的 SPA）永远抓不到标题，结果就是「进帖先闪一张卡，
+        // 一两秒后又变回一行文字」。既然大多数情况最终都是文字，不如从
+        // 第一帧就保持文字，抓到真正有内容的预览再升级成卡片。
         if (snapshot.connectionState != ConnectionState.done) {
-          return _skeleton(context);
+          return _plainLink(context);
         }
         final data = snapshot.data;
-        if (data == null) return const SizedBox.shrink();
+        // 抓不到任何文字（反爬、要登录、纯前端渲染）时不出卡：卡片只会把
+        // 域名再抄一遍，正文里那块空白反而像加载失败。恢复成普通链接文字。
+        if (data == null || !data.hasContent) {
+          return _plainLink(context);
+        }
         return _card(context, data);
       },
     );
   }
 
-  Widget _skeleton(BuildContext context) {
+  /// 退化形态：一行蓝色链接文字（就是 <a> 原本的样子）。
+  Widget _plainLink(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Container(
-        width: widget.width,
-        height: 104,
-        decoration: BoxDecoration(
-          color: scheme.surfaceVariant.withOpacity(0.28),
-          borderRadius: BorderRadius.circular(11),
-          border: Border.all(color: scheme.outline.withOpacity(0.16)),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 104,
-              decoration: BoxDecoration(
-                color: scheme.onSurface.withOpacity(0.05),
-                borderRadius: const BorderRadius.horizontal(
-                  left: Radius.circular(10),
-                ),
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(6),
+        onTap: () {
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => _LinkBrowserPage(
+                url: widget.info.url,
+                title: widget.info.displayLabel,
               ),
             ),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _bar(scheme, 0.55),
-                    const SizedBox(height: 8),
-                    _bar(scheme, 0.9),
-                    const SizedBox(height: 7),
-                    _bar(scheme, 0.4),
-                  ],
-                ),
-              ),
+          );
+        },
+        onLongPress: () => _openExternal(widget.info.url),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+          child: Text(
+            widget.info.displayLabel,
+            style: TextStyle(
+              color: scheme.primary,
+              fontSize: 15,
+              height: 1.4,
+              decoration: TextDecoration.underline,
+              decorationColor: scheme.primary.withOpacity(0.45),
             ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _bar(ColorScheme scheme, double factor) {
-    return FractionallySizedBox(
-      widthFactor: factor,
-      alignment: Alignment.centerLeft,
-      child: Container(
-        height: 9,
-        decoration: BoxDecoration(
-          color: scheme.onSurface.withOpacity(0.08),
-          borderRadius: BorderRadius.circular(4),
+          ),
         ),
       ),
     );
@@ -1375,9 +1714,6 @@ class _LinkPreviewCardState extends State<_LinkPreviewCard> {
           onLongPress: () => _openExternal(data.url),
           child: Container(
             width: widget.width,
-            // 卡片本身给一个下限：只有一行标题（没有描述、没有缩略图）时
-            // 原来会缩成一条窄条，和上面的正文粘在一起；104 高才有「一张卡」的分量。
-            constraints: const BoxConstraints(minHeight: 104),
             clipBehavior: Clip.antiAlias,
             decoration: BoxDecoration(
               color: scheme.surfaceVariant.withOpacity(0.45),
@@ -1394,7 +1730,7 @@ class _LinkPreviewCardState extends State<_LinkPreviewCard> {
                     _linkMark(scheme),
                   Expanded(
                     child: Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1469,7 +1805,7 @@ class _LinkPreviewCardState extends State<_LinkPreviewCard> {
   /// 加个图标至少明确「这是一条链接」。
   Widget _linkMark(ColorScheme scheme) {
     return SizedBox(
-      width: 64,
+      width: 54,
       child: Container(
         alignment: Alignment.center,
         decoration: BoxDecoration(
@@ -1488,7 +1824,7 @@ class _LinkPreviewCardState extends State<_LinkPreviewCard> {
 
   Widget _thumb(ColorScheme scheme, String image) {
     return SizedBox(
-      width: 100,
+      width: 86,
       child: CachedNetworkImage(
         // 少数站点给的是站内相对路径，统一转绝对地址，避免整块缩略图裂掉。
         imageUrl: resolveAssetUrl(image),

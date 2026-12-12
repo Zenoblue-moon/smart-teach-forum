@@ -1,4 +1,4 @@
-/// 纯文本处理：去 HTML 标签、列表摘要、板块短名。
+/// 纯文本处理：去 HTML 标签、列表摘要。
 ///
 /// 与 `utils.dart` 的正文预处理管线分开：列表卡片只需要这几个函数，
 /// 不必为了一个摘要把整条解析链路一起带进来。
@@ -46,20 +46,3 @@ String summarize(String html, {int maxLen = 120}) {
   if (text.length <= maxLen) return text;
   return '${text.substring(0, maxLen)}…';
 }
-
-/// 首页卡片用的板块短名。
-///
-/// 官网板块名偏长（"问题求助专区""经验交流区"），跟在用户名后面会把整行
-/// 挤满。这里只做展示层缩写，详情页 / 板块页仍用官方全名。
-const Map<String, String> _shortBoardNames = {
-  '问题求助专区': '问题求助',
-  '资源共享区': '资源共享',
-  '经验交流区': '经验交流',
-  '活动专区': '活动',
-  '灌水区': '灌水',
-  '站务版': '站务',
-  '其他社区与平台': '其他平台',
-};
-
-/// 取板块在首页列表中的短名，没有配置时原样返回。
-String shortBoardName(String name) => _shortBoardNames[name] ?? name;

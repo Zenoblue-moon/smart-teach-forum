@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'config.dart';
@@ -33,7 +34,11 @@ class ApiClient {
 
   static final ApiClient instance = ApiClient._();
 
-  final http.Client _client = http.Client();
+  http.Client _client = http.Client();
+
+  /// 仅供测试替换底层 HTTP 客户端（不参与业务逻辑）。
+  @visibleForTesting
+  set httpClient(http.Client client) => _client = client;
 
   String? _token;
 

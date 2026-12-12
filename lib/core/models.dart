@@ -363,7 +363,25 @@ class Discussion {
       if (tagsRel is Map && tagsRel['data'] is List) {
         for (final t in (tagsRel['data'] as List)) {
           final full = _doc.ref(t);
-          if (full != null) list.add(Tag.fromJson(full));
+          if (full == null) continue;
+          final tag = Tag.fromJson(full);
+          if (tag.name.isNotEmpty) {
+            list.add(tag);
+            continue;
+          }
+          // `included` 里没有这个标签对象时，ref() 只能拿到 `{type,id}`，
+          // 造出来的标签没有名字——卡片上会画出一枚空白胶囊，看着就像
+          // 「首页不显示板块」。这里用全局名称缓存补个名字，补不到就丢掉，
+          // 免得留下看不见的占位。
+          final name = tagNameCache[tag.id] ?? '';
+          if (name.isEmpty) continue;
+          list.add(Tag.fromJson(<String, dynamic>{
+            ...full,
+            'attributes': <String, dynamic>{
+              ...(full['attributes'] as Map? ?? const <String, dynamic>{}),
+              'name': name,
+            },
+          }));
         }
       }
     }

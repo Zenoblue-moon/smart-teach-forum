@@ -42,17 +42,17 @@ class DiscussionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final summary = discussion.summary;
-    final allTags = discussion.tags;
-    var tags = allTags.where((t) => !t.isChild).toList();
-    if (tags.isEmpty) {
-      tags = allTags;
-    }
-    // 板块标识优先取非 AI 板块；AI 生成单独用机器人图标跟在名字后面。
+    // 板块分两级：主版（如「综合辅助工具」）与子版（如「莫宁岛」）。
+    // 以前只取非子版，挂子版的帖子在首页就只剩主版、子版名整个丢了；
+    // 现在两级都留，按「主版 › 子版」顺序展示。
     Tag? boardTag;
+    Tag? childTag;
     Tag? aiTag;
-    for (final t in tags) {
+    for (final t in discussion.tags) {
       if (t.isAiTag) {
         aiTag ??= t;
+      } else if (t.isChild) {
+        childTag ??= t;
       } else {
         boardTag ??= t;
       }
@@ -63,7 +63,9 @@ class DiscussionCard extends StatelessWidget {
       child: Stack(
         children: [
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            // 底部留 18：右下角那行时间戳（10px）落在底边距里，不占底栏
+            // 宽度；比原来只高 4px，视觉高度基本不变。
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -78,11 +80,11 @@ class DiscussionCard extends StatelessWidget {
                 ],
                 if (showTags &&
                     tagPosition == CardTagPosition.aboveTitle &&
-                    boardTag != null) ...[
-                  TagChip(
-                    tag: boardTag,
-                    compact: true,
-                    onTap: onTagTap == null ? null : () => onTagTap!(boardTag!),
+                    (boardTag != null || childTag != null)) ...[
+                  _BoardPath(
+                    parent: boardTag,
+                    child: childTag,
+                    onTap: onTagTap,
                   ),
                   const SizedBox(height: 8),
                 ],
@@ -91,7 +93,7 @@ class DiscussionCard extends StatelessWidget {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                                  fontSize: 17,
+                    fontSize: 17,
                     fontWeight: FontWeight.w700,
                     height: 1.35,
                     letterSpacing: -0.2,
@@ -112,80 +114,112 @@ class DiscussionCard extends StatelessWidget {
                   ),
                 ],
                 const SizedBox(height: 12),
-                Row(
-                  children: [
-                    if (discussion.author != null) ...[
-                      InkWell(
-                        onTap: onAuthorTap,
-                        borderRadius:
-                            BorderRadius.circular(AppTokens.radiusPill),
-                        child: UserAvatar(user: discussion.author!, radius: 12),
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                    Expanded(
-                      child: Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              discussion.author?.displayName ?? '未知用户',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w500,
-                                color: scheme.onSurfaceVariant,
-                              ),
+                // 一条不折行的底栏：头像 · 名字 ……… 板块 · 评论 · 浏览
+                //
+                // 名字占满左侧剩余宽度：放得下就完整显示，放不下才省略；
+                // 板块和数据一起靠右，跟浏览量共用同一条右边线收尾。
+                // 时间不在这条线上，它挪到了卡片右下角（Stack 里的 Positioned）。
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    // 这一行除了名字和板块，还有头像、两枚数据块及它们之间的
+                    // 间距。先把这些固定占用扣掉，剩下的都留给板块——板块用
+                    // 官方全名（「问题求助专区」不再缩成「问题求助」），名字
+                    // 再分剩下的；只有超长板块名才会内部省略。
+                    final leading = discussion.author != null ? 32.0 : 0.0;
+                    final metrics = 130.0 +
+                        (showTags && aiTag != null ? 34.0 : 0.0);
+                    const minNameWidth = 72.0;
+                    final chipMax = (constraints.maxWidth -
+                            leading -
+                            metrics -
+                            minNameWidth)
+                        .clamp(60.0, constraints.maxWidth);
+                    final boardOrChild = boardTag ?? childTag;
+
+                    return Row(
+                      children: [
+                        if (discussion.author != null) ...[
+                          InkWell(
+                            onTap: onAuthorTap,
+                            borderRadius:
+                                BorderRadius.circular(AppTokens.radiusPill),
+                            child: UserAvatar(
+                              user: discussion.author!,
+                              radius: 12,
                             ),
                           ),
-                          // 板块标识紧跟在用户名后面（首页用缩写名）。
-                          if (showTags &&
-                              tagPosition == CardTagPosition.afterAuthor &&
-                              boardTag != null) ...[
-                            const SizedBox(width: 6),
-                            TagChip(
-                              tag: boardTag,
-                              compact: true,
-                              label: shortBoardName(boardTag.name),
-                              onTap: onTagTap == null
-                                  ? null
-                                  : () => onTagTap!(boardTag!),
-                            ),
-                          ],
-                          // AI 生成：机器人图标。
-                          if (showTags && aiTag != null) ...[
-                            const SizedBox(width: 4),
-                            TagChip(
-                              tag: aiTag,
-                              compact: true,
-                              onTap: onTagTap == null
-                                  ? null
-                                  : () => onTagTap!(aiTag!),
-                            ),
-                          ],
+                          const SizedBox(width: 8),
                         ],
-                      ),
-                    ),
-                    Text(
-                      timeAgo(discussion.lastPostedAt ?? discussion.createdAt),
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: scheme.onSurfaceVariant.withOpacity(0.7),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    _Metric(
-                      icon: Icons.chat_bubble_outlined,
-                      value: discussion.commentCount,
-                    ),
-                    const SizedBox(width: 6),
-                    _Metric(
-                      icon: Icons.visibility_outlined,
-                      value: discussion.views,
-                    ),
-                  ],
+                        Expanded(
+                          child: Text(
+                            discussion.author?.displayName ?? '未知用户',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                        // 板块靠右：这一行宽度有限，只放一枚，默认主版
+                        // （没有主版时才退到子版）；完整两级留给「标题上方」。
+                        if (showTags &&
+                            tagPosition == CardTagPosition.afterAuthor &&
+                            boardOrChild != null) ...[
+                          const SizedBox(width: 6),
+                          ConstrainedBox(
+                            constraints: BoxConstraints(maxWidth: chipMax),
+                            child: TagChip(
+                              tag: boardOrChild,
+                              compact: true,
+                              onTap: () {
+                                if (onTagTap != null) onTagTap!(boardOrChild);
+                              },
+                            ),
+                          ),
+                        ],
+                        // AI 生成：机器人图标。
+                        if (showTags && aiTag != null) ...[
+                          const SizedBox(width: 4),
+                          TagChip(
+                            tag: aiTag,
+                            compact: true,
+                            onTap: onTagTap == null
+                                ? null
+                                : () => onTagTap!(aiTag!),
+                          ),
+                        ],
+                        const SizedBox(width: 6),
+                        // 回复数、浏览量固定收在行末。
+                        _Metric(
+                          icon: Icons.chat_bubble_outlined,
+                          value: discussion.commentCount,
+                        ),
+                        const SizedBox(width: 4),
+                        _Metric(
+                          icon: Icons.visibility_outlined,
+                          value: discussion.views,
+                        ),
+                      ],
+                    );
+                  },
                 ),
               ],
+            ),
+          ),
+          // 时间戳：落在右下角的底边距里，不跟底栏抢宽度。
+          Positioned(
+            right: 16,
+            bottom: 4,
+            child: Text(
+              timeAgo(discussion.lastPostedAt ?? discussion.createdAt),
+              key: const ValueKey('card-time'),
+              style: TextStyle(
+                fontSize: 10,
+                height: 1,
+                color: scheme.onSurfaceVariant.withOpacity(0.62),
+              ),
             ),
           ),
           // 置顶：左上角一枚图钉，取代原来的「置顶 / 板块置顶」文字胶囊。
@@ -219,10 +253,9 @@ class DiscussionCard extends StatelessWidget {
   }
 
   /// 全站 / 普通置顶用热红，板块置顶用橙，颜色即层级。
-  Color get _pinColor =>
-      (discussion.isStickiest || discussion.isSticky)
-          ? AppTokens.sticky
-          : AppTokens.tagSticky;
+  Color get _pinColor => (discussion.isStickiest || discussion.isSticky)
+      ? AppTokens.sticky
+      : AppTokens.tagSticky;
 
   List<Widget> _statusBadges() {
     final badges = <Widget>[];
@@ -234,6 +267,58 @@ class DiscussionCard extends StatelessWidget {
     }
     return badges;
   }
+}
+
+/// 「主版 › 子版」两级板块胶囊。
+///
+/// 帖子常挂在子版上（如「综合辅助工具 › 莫宁岛」）。只画主版会把子版名
+/// 整个丢掉，所以两级按顺序并排；只有一级时就只留一枚胶囊。用官方全名。
+class _BoardPath extends StatelessWidget {
+  const _BoardPath({
+    Key? key,
+    required this.parent,
+    required this.child,
+    this.onTap,
+  }) : super(key: key);
+
+  final Tag? parent;
+  final Tag? child;
+  final void Function(Tag tag)? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final first = parent ?? child;
+    if (first == null) return const SizedBox.shrink();
+    // 只挂子版时 first 就是子版，别把它再画第二遍。
+    final second = (child != null && child!.id != first.id) ? child : null;
+
+    return Wrap(
+      spacing: 4,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        _chip(first),
+        if (second != null) ...[
+          Text(
+            '›',
+            style: TextStyle(
+              fontSize: 12,
+              height: 1.1,
+              color: scheme.onSurfaceVariant.withOpacity(0.45),
+            ),
+          ),
+          _chip(second),
+        ],
+      ],
+    );
+  }
+
+  Widget _chip(Tag tag) => TagChip(
+        tag: tag,
+        compact: true,
+        onTap: onTap == null ? null : () => onTap!(tag),
+      );
 }
 
 /// 语义色状态胶囊：淡色底 + 同色文字，一眼可辨。
@@ -275,7 +360,7 @@ class _Metric extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
       decoration: BoxDecoration(
         color: scheme.surfaceVariant.withOpacity(0.5),
         borderRadius: BorderRadius.circular(7),

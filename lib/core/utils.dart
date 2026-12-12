@@ -235,9 +235,21 @@ class PostImage {
 
 /// 需要补预览卡的外链。
 class LinkPreviewInfo {
-  const LinkPreviewInfo({required this.url});
+  const LinkPreviewInfo({required this.url, this.label = ''});
 
   final String url;
+
+  /// 链接原来的文字（`问卷直达 >>>` 这种）。预览抓不到任何内容时，卡片会
+  /// 退化回这段文字，而不是在正文里凭空挖个洞。
+  final String label;
+
+  /// 退化用的显示文字：没抓到原文时用域名兜底。
+  String get displayLabel {
+    final text = label.trim();
+    if (text.isNotEmpty) return text;
+    final host = Uri.tryParse(url)?.host ?? '';
+    return host.isEmpty ? url : host;
+  }
 }
 
 /// 媒体嵌入的播放参数。
@@ -851,7 +863,10 @@ List<HtmlBlock> _cardifyLinks(
       ));
     } else {
       if (!budget.take(url)) continue;
-      card = HtmlBlock.link(LinkPreviewInfo(url: url));
+      card = HtmlBlock.link(LinkPreviewInfo(
+        url: url,
+        label: _anchorText(a.group(2) ?? ''),
+      ));
     }
 
     pushText(inner.substring(cursor, a.start));
@@ -863,6 +878,19 @@ List<HtmlBlock> _cardifyLinks(
   if (!carded) return [HtmlBlock.html(paragraph)];
   pushText(inner.substring(cursor));
   return out;
+}
+
+/// 取 `<a>` 里的文字（去掉内嵌标签），作为卡片抓不到内容时的退化显示。
+String _anchorText(String inner) {
+  return inner
+      .replaceAll(RegExp(r'<[^>]+>'), '')
+      .replaceAll('&nbsp;', ' ')
+      .replaceAll('&amp;', '&')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&quot;', '"')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
 }
 
 /// 段落里值得出卡的外链。
