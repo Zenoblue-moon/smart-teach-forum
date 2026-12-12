@@ -33,9 +33,9 @@ final RegExp _reCloudCardB = RegExp(
 );
 final RegExp _reCloudTitle =
     RegExp(r'cloud_title"[^>]*>([\s\S]*?)</div>', caseSensitive: false);
-final RegExp _reCloudPwd =
-    RegExp(r'<span class="cloud_text"></span>([\s\S]*?)</span>',
-        caseSensitive: false);
+final RegExp _reCloudPwd = RegExp(
+    r'<span class="cloud_text"></span>([\s\S]*?)</span>',
+    caseSensitive: false);
 final RegExp _reCloudType =
     RegExp(r'class="[^"]*imeepo_cloud\s+cloud_(\w+)', caseSensitive: false);
 
@@ -46,8 +46,9 @@ final RegExp _reS9eEmbed = RegExp(
   caseSensitive: false,
 );
 // 兜底的裸 iframe（无 s9e 包裹时）。
-final RegExp _reIframe =
-    RegExp(r'<iframe[^>]*\bsrc="([^"]+)"[^>]*>[\s\S]*?</iframe>', caseSensitive: false);
+final RegExp _reIframe = RegExp(
+    r'<iframe[^>]*\bsrc="([^"]+)"[^>]*>[\s\S]*?</iframe>',
+    caseSensitive: false);
 
 // ---- 板块标签（Flarum TagMention）----
 // 形如：<a href="…/t/announcement" data-id="17" class="TagMention TagMention--colored"
@@ -62,8 +63,7 @@ final RegExp _reTagMention = RegExp(
 final RegExp _reHrefAttr = RegExp(r'href="([^"]*)"', caseSensitive: false);
 final RegExp _reCssColorVar =
     RegExp(r'--color:\s*(#[0-9a-fA-F]{3,8})', caseSensitive: false);
-final RegExp _reFaClass =
-    RegExp(r'\bfa-([a-z0-9-]+)', caseSensitive: false);
+final RegExp _reFaClass = RegExp(r'\bfa-([a-z0-9-]+)', caseSensitive: false);
 final RegExp _reTagMentionText = RegExp(
   r'<span[^>]*class="[^"]*TagMention-text[^"]*"[^>]*>([\s\S]*?)</span>',
   caseSensitive: false,
@@ -90,14 +90,18 @@ final RegExp _reImageOnlyBlock = RegExp(
 );
 final RegExp _reImgTag = RegExp(r'<img\b[^>]*>', caseSensitive: false);
 final RegExp _reImgAltAttr = RegExp(r'\balt="([^"]*)"', caseSensitive: false);
-final RegExp _reAnchorHrefTag = RegExp(r'<a\b[^>]*href="([^"]*)"', caseSensitive: false);
+final RegExp _reAnchorHrefTag =
+    RegExp(r'<a\b[^>]*href="([^"]*)"', caseSensitive: false);
 
 // ---- 链接预览（datlechin-link-preview 扩展）----
 // 论坛网页版会把正文里的外链渲染成「缩略图 + 标题 + 描述 + 域名」的卡片，
 // 客户端只能拿到原始 <a>，不补这一步就只剩一行干瘪的蓝色文字。
-final RegExp _reParagraph = RegExp(r'<p\b[^>]*>[\s\S]*?</p>', caseSensitive: false);
-final RegExp _reAnchor = RegExp(r'<a\b([^>]*)>([\s\S]*?)</a>', caseSensitive: false);
-final RegExp _reHrefHttp = RegExp(r'href="(https?://[^"]+)"', caseSensitive: false);
+final RegExp _reParagraph =
+    RegExp(r'<p\b[^>]*>[\s\S]*?</p>', caseSensitive: false);
+final RegExp _reAnchor =
+    RegExp(r'<a\b([^>]*)>([\s\S]*?)</a>', caseSensitive: false);
+final RegExp _reHrefHttp =
+    RegExp(r'href="(https?://[^"]+)"', caseSensitive: false);
 final RegExp _reImageExt = RegExp(
   r'\.(png|jpe?g|gif|webp|bmp|avif|svg)(\?|#|$)',
   caseSensitive: false,
@@ -303,7 +307,9 @@ String _embedLandingUrl(String rawSrc) {
 String _embedPlatform(String hint, String url) {
   final h = hint.toLowerCase();
   final u = url.toLowerCase();
-  if (h.contains('bilibili') || u.contains('bilibili') || u.contains('b23.tv')) {
+  if (h.contains('bilibili') ||
+      u.contains('bilibili') ||
+      u.contains('b23.tv')) {
     return 'bilibili';
   }
   if (h.contains('netease') ||
@@ -421,7 +427,8 @@ String _cloudPlaceholder({
 }) {
   final href = url.replaceAll('&amp;', '&').trim();
   if (href.isEmpty) return '';
-  final title = stripHtml(_reCloudTitle.firstMatch(body)?.group(1) ?? '').trim();
+  final title =
+      stripHtml(_reCloudTitle.firstMatch(body)?.group(1) ?? '').trim();
   final pwd = stripHtml(_reCloudPwd.firstMatch(body)?.group(1) ?? '').trim();
   final type = _reCloudType.firstMatch(whole)?.group(1) ?? '';
   return '<span class="st-cloud"'
@@ -668,6 +675,18 @@ List<HtmlBlock> _splitLinkParagraphs(String html, _LinkPreviewBudget budget) {
     blocks.add(HtmlBlock.html(paragraph));
     for (final url in urls) {
       if (!budget.take(url)) break;
+      // GitHub 仓库链接不走去论坛抓预览：服务端抓 github.com 经常 5 秒
+      // 超时（仓库主页字节多），一超时就整段没卡。仓库信息本来就能直接
+      // 调 GitHub 接口拿，这里直接出仓库卡，release / 分支链接也归到仓库。
+      final repo = _parseGithubRepo(url);
+      if (repo != null) {
+        blocks.add(HtmlBlock.github(GithubInfo(
+          owner: repo[0],
+          repo: repo[1],
+          url: url,
+        )));
+        continue;
+      }
       blocks.add(HtmlBlock.link(LinkPreviewInfo(url: url)));
     }
     cursor = m.end;
@@ -778,9 +797,7 @@ String resolveHtmlAssets(String html) {
 
   // 3) <cite>（引用出处）本身就在 <blockquote> 里，转成 blockquote 会套两层
   //    边框；改成斜体落款，读起来更像「引用自谁」。
-  out = out
-      .replaceAll(_reCiteOpen, '<em')
-      .replaceAll(_reCiteClose, '</em>');
+  out = out.replaceAll(_reCiteOpen, '<em').replaceAll(_reCiteClose, '</em>');
 
   // 4) <input>（投票等扩展控件）在纯展示场景无意义，移除避免空白占位。
   out = out.replaceAll(_reInput, '');

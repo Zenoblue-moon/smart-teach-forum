@@ -36,6 +36,25 @@ void main() {
       expect(gh.repo, 'smart-teach-forum');
     });
 
+    test('没有 github-embed 标记的普通仓库链接也出卡', () {
+      // 帖子 3900：正文里是普通 <a>，论坛没输出 github-embed 标记，
+      // 而服务端抓 github.com 经常 5 秒超时，之前整段没有卡。
+      const post = '<p>Windows 10/11，MIT 开源。<br>\n'
+          '项目地址：<a href="https://github.com/love-code-yeyixiao/'
+          'ListeningIsNotLinger" rel="ugc noopener nofollow" target="_blank">'
+          'https://github.com/love-code-yeyixiao/ListeningIsNotLinger</a></p>'
+          '<p>发行版下载地址：<a href="https://github.com/love-code-yeyixiao/'
+          'ListeningIsNotLinger/releases/tag/v0.1.1">Release Alpha v0.1.1</a></p>';
+
+      final blocks = splitHtmlBlocks(resolveHtmlAssets(post));
+      final repos = blocks.where((b) => b.isGithub).toList();
+      expect(repos.length, 2);
+      expect(repos.every((b) => b.github!.repo == 'ListeningIsNotLinger'), isTrue);
+      expect(blocks.any((b) => b.isLink), isFalse);
+      // 段落文字不能被吞掉
+      expect(blocks.any((b) => b.isHtml && b.html.contains('MIT 开源')), isTrue);
+    });
+
     testWidgets('渲染成仓库卡而不是一行斜体名字', (tester) async {
       await tester.pumpWidget(
         const MaterialApp(
