@@ -1015,6 +1015,27 @@ class _DiscussionPageState extends State<DiscussionPage> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: badges,
             ),
+          // 帖子详情里的板块标识固定放在标题上方，不跟首页的显示位置设置走。
+          if (tags.isNotEmpty) ...[
+            if (badges.isNotEmpty) const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                for (final t in tags.take(2))
+                  TagChip(
+                    tag: t,
+                    compact: true,
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => TagDiscussionsPage(tag: t),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: 12),
           Text(
             _title,
@@ -1066,19 +1087,6 @@ class _DiscussionPageState extends State<DiscussionPage> {
                                       fontSize: 8.5,
                                       fontWeight: FontWeight.w700,
                                       color: AppTokens.orange)),
-                            ),
-                          ],
-                          // 板块标识紧跟在作者名后面，点开即该板块的帖子列表。
-                          for (final t in tags.take(2)) ...[
-                            const SizedBox(width: 6),
-                            TagChip(
-                              tag: t,
-                              compact: true,
-                              onTap: () => Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => TagDiscussionsPage(tag: t),
-                                ),
-                              ),
                             ),
                           ],
                         ],
