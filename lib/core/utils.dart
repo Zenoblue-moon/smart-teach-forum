@@ -1,31 +1,372 @@
 import 'package:flutter/material.dart';
 
 import 'config.dart';
+import 'text_format.dart';
 
-/// 去掉 HTML 标签，得到纯文本摘要。
-String stripHtml(String html) {
-  if (html.isEmpty) return '';
-  var text = html
-      .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
-      .replaceAll(RegExp(r'</p>', caseSensitive: false), '\n')
-      .replaceAll(RegExp(r'<[^>]+>'), '')
-      .replaceAll(RegExp(r'&nbsp;'), ' ')
-      .replaceAll(RegExp(r'&amp;'), '&')
-      .replaceAll(RegExp(r'&lt;'), '<')
-      .replaceAll(RegExp(r'&gt;'), '>')
-      .replaceAll(RegExp(r'&quot;'), '"')
-      .replaceAll(RegExp(r'&#39;'), "'");
-  // 折叠连续换行
-  text = text.replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
-  return text;
+export 'text_format.dart';
+
+/// 预编译的正则常量。
+///
+/// Dart 中在方法体内直接写 RegExp(r'...') 会在每次调用时新建一个正则对象，
+/// 列表滚动时逐卡片解析 HTML 会造成明显的 GC 压力与卡顿。集中提为顶层
+/// final，全局复用。
+// ---- 正文 HTML 预处理（BBCode 扩展 / 网盘卡片等）----
+final RegExp _reScriptBlock =
+    RegExp(r'<script\b[^>]*>[\s\S]*?</script>', caseSensitive: false);
+final RegExp _reCloudBtn =
+    RegExp(r'<cloudbtn\b([^>]*)>[\s\S]*?</cloudbtn>', caseSensitive: false);
+final RegExp _reCiteOpen = RegExp(r'<cite\b', caseSensitive: false);
+final RegExp _reCiteClose = RegExp(r'</cite>', caseSensitive: false);
+final RegExp _reInput = RegExp(r'<input\b[^>]*>', caseSensitive: false);
+
+// ---- 网盘卡片（imeepo 云盘扩展）----
+// 扩展有兩種输出形态，必须都认，否则其中一种会原样吐成「| 密码 + 空链接」：
+//   A) <div class="imeepo_cloud cloud_lz">…<cloudbtn href="…">…</cloudbtn></div>
+//   B) <div class="imeepo_cloud cloud_ty">…<a class="cloud_button" href="…">…</a></div>
+final RegExp _reCloudCardA = RegExp(
+  r'<div[^>]*class="[^"]*imeepo_cloud[^"]*"[^>]*>([\s\S]*?)<cloudbtn\b[^>]*href="([^"]*)"[^>]*>[\s\S]*?</cloudbtn>\s*</div>',
+  caseSensitive: false,
+);
+final RegExp _reCloudCardB = RegExp(
+  r'<div[^>]*class="[^"]*imeepo_cloud[^"]*"[^>]*>([\s\S]*?)<a\b([^>]*cloud_button[^>]*)>[\s\S]*?</div>',
+  caseSensitive: false,
+);
+final RegExp _reCloudTitle =
+    RegExp(r'cloud_title"[^>]*>([\s\S]*?)</div>', caseSensitive: false);
+final RegExp _reCloudPwd =
+    RegExp(r'<span class="cloud_text"></span>([\s\S]*?)</span>',
+        caseSensitive: false);
+final RegExp _reCloudType =
+    RegExp(r'class="[^"]*imeepo_cloud\s+cloud_(\w+)', caseSensitive: false);
+
+// ---- 媒体嵌入（s9e/mediaembed：B站、网易云等）----
+// 形如：<span data-s9e-mediaembed="bilibili" …><span …><iframe src="//…"></iframe></span></span>
+final RegExp _reS9eEmbed = RegExp(
+  r'<span[^>]*\bdata-s9e-mediaembed="([^"]+)"[^>]*>[\s\S]*?<iframe[^>]*\bsrc="([^"]+)"[\s\S]*?</iframe>[\s\S]*?</span>\s*</span>',
+  caseSensitive: false,
+);
+// 兜底的裸 iframe（无 s9e 包裹时）。
+final RegExp _reIframe =
+    RegExp(r'<iframe[^>]*\bsrc="([^"]+)"[^>]*>[\s\S]*?</iframe>', caseSensitive: false);
+
+// ---- 板块标签（Flarum TagMention）----
+// 形如：<a href="…/t/announcement" data-id="17" class="TagMention TagMention--colored"
+//        style="--color:#ea0bbe"><span class="TagMention-text">
+//        <i class="icon fas fa-bullhorn"></i>公告</span></a>
+// flutter_html 不认 `--color` 变量，`<i>` 也只是空占位，结果是一串灰字链接。
+// 转成占位节点，由渲染层画成「圆形色底 + 图标 + 名称」的 App 风格胶囊。
+final RegExp _reTagMention = RegExp(
+  r'<a\b([^>]*\bclass="[^"]*TagMention[^"]*"[^>]*)>([\s\S]*?)</a>',
+  caseSensitive: false,
+);
+final RegExp _reHrefAttr = RegExp(r'href="([^"]*)"', caseSensitive: false);
+final RegExp _reCssColorVar =
+    RegExp(r'--color:\s*(#[0-9a-fA-F]{3,8})', caseSensitive: false);
+final RegExp _reFaClass =
+    RegExp(r'\bfa-([a-z0-9-]+)', caseSensitive: false);
+final RegExp _reTagMentionText = RegExp(
+  r'<span[^>]*class="[^"]*TagMention-text[^"]*"[^>]*>([\s\S]*?)</span>',
+  caseSensitive: false,
+);
+
+// ---- 块级占位节点（渲染时必须脱离 RichText）----
+// flutter_html 2.x 的 customRender 会把返回的 Widget 一律包成 WidgetSpan，
+// 而 Android 的 PlatformView（WebView）在 WidgetSpan / RichText 里收不到
+// 触摸事件，表现为「B站窗口态点不动、网易云不出声」。所以这些节点在渲染层
+// 要按块切开，作为 Column 的兄弟节点参与正常布局。
+final RegExp _reBlockNode = RegExp(
+  r'<span class="st-(embed|cloud|img|github)"([^>]*)></span>',
+  caseSensitive: false,
+);
+
+// ---- 纯图片段落 ----
+// 论坛的图片基本都是 FancyBox 包裹的独立段落（`<p><a href="…png"><img></a></p>`）。
+// 图片留在 RichText 里会被 flutter_html 包成 WidgetSpan：行高按文字行计算，
+// 图片下方因此多出一条空白（正文 TextStyle 带 height 时更明显），大图宽度
+// 也不受控。这里把「整段只有图片」的段落换成占位节点，渲染层按普通图片布局。
+final RegExp _reImageOnlyBlock = RegExp(
+  r'<(p|div)\b[^>]*>((?:\s|<a\b[^>]*>|</a>|<img\b[^>]*>|<br\s*/?>)*)</\1>',
+  caseSensitive: false,
+);
+final RegExp _reImgTag = RegExp(r'<img\b[^>]*>', caseSensitive: false);
+final RegExp _reImgAltAttr = RegExp(r'\balt="([^"]*)"', caseSensitive: false);
+final RegExp _reAnchorHrefTag = RegExp(r'<a\b[^>]*href="([^"]*)"', caseSensitive: false);
+
+// ---- 链接预览（datlechin-link-preview 扩展）----
+// 论坛网页版会把正文里的外链渲染成「缩略图 + 标题 + 描述 + 域名」的卡片，
+// 客户端只能拿到原始 <a>，不补这一步就只剩一行干瘪的蓝色文字。
+final RegExp _reParagraph = RegExp(r'<p\b[^>]*>[\s\S]*?</p>', caseSensitive: false);
+final RegExp _reAnchor = RegExp(r'<a\b([^>]*)>([\s\S]*?)</a>', caseSensitive: false);
+final RegExp _reHrefHttp = RegExp(r'href="(https?://[^"]+)"', caseSensitive: false);
+final RegExp _reImageExt = RegExp(
+  r'\.(png|jpe?g|gif|webp|bmp|avif|svg)(\?|#|$)',
+  caseSensitive: false,
+);
+
+/// 一篇正文最多补几张预览卡：再多会把正文挤成「链接展览」。
+const int _maxLinkPreviews = 4;
+final RegExp _reBlockWrapperTag = RegExp(
+  r'</?(?:p|div|span|section|br)\b[^>]*>',
+  caseSensitive: false,
+);
+
+/// 正文切分后的一个渲染单元。
+///
+/// [html] 非空表示普通 HTML 片段，交给 flutter_html；[embed] / [cloud] 非空
+/// 表示该段要换成原生控件（WebView 播放器 / 网盘卡片），必须放在 RichText
+/// 之外，否则平台视图无法交互。
+class HtmlBlock {
+  const HtmlBlock.html(this.html)
+      : embed = null,
+        cloud = null,
+        link = null,
+        image = null,
+        github = null;
+
+  const HtmlBlock.embed(this.embed)
+      : html = '',
+        cloud = null,
+        link = null,
+        image = null,
+        github = null;
+
+  const HtmlBlock.cloud(this.cloud)
+      : html = '',
+        embed = null,
+        link = null,
+        image = null,
+        github = null;
+
+  const HtmlBlock.link(this.link)
+      : html = '',
+        embed = null,
+        cloud = null,
+        image = null,
+        github = null;
+
+  const HtmlBlock.image(this.image)
+      : html = '',
+        embed = null,
+        cloud = null,
+        link = null,
+        github = null;
+
+  const HtmlBlock.github(this.github)
+      : html = '',
+        embed = null,
+        cloud = null,
+        link = null,
+        image = null;
+
+  final String html;
+  final EmbedInfo? embed;
+  final CloudInfo? cloud;
+  final LinkPreviewInfo? link;
+  final ImageInfo? image;
+  final GithubInfo? github;
+
+  bool get isEmbed => embed != null;
+  bool get isCloud => cloud != null;
+  bool get isLink => link != null;
+  bool get isImage => image != null;
+  bool get isGithub => github != null;
+  bool get isHtml =>
+      embed == null &&
+      cloud == null &&
+      link == null &&
+      image == null &&
+      github == null;
 }
 
-/// 截取摘要（用于列表卡片）。
-String summarize(String html, {int maxLen = 120}) {
-  final text = stripHtml(html);
-  if (text.length <= maxLen) return text;
-  return '${text.substring(0, maxLen)}…';
+/// GitHub 仓库链接（`fof/github-embed` 扩展的输出）。
+class GithubInfo {
+  const GithubInfo({
+    required this.owner,
+    required this.repo,
+    required this.url,
+  });
+
+  final String owner;
+  final String repo;
+  final String url;
+
+  String get fullName => '$owner/$repo';
 }
+
+/// 独立成段的图片。
+class ImageInfo {
+  const ImageInfo({required this.url, this.href = '', this.alt = ''});
+
+  final String url;
+
+  /// 灯箱原图地址（FancyBox 的 `<a href>`），没有时为空。
+  final String href;
+
+  final String alt;
+}
+
+/// 需要补预览卡的外链。
+class LinkPreviewInfo {
+  const LinkPreviewInfo({required this.url});
+
+  final String url;
+}
+
+/// 媒体嵌入的播放参数。
+class EmbedInfo {
+  const EmbedInfo({
+    required this.src,
+    required this.landing,
+    required this.platform,
+    required this.fixedHeight,
+  });
+
+  /// 播放页地址（WebView 直接加载）。
+  final String src;
+
+  /// 视频 / 歌曲详情页（「浏览器打开」用）。
+  final String landing;
+
+  /// bilibili / netease / embed。
+  final String platform;
+
+  /// 超过 0 时使用固定高度（网易云播放条），否则按 16:9。
+  final double fixedHeight;
+}
+
+/// 网盘卡片的展示信息。
+class CloudInfo {
+  const CloudInfo({
+    required this.url,
+    required this.title,
+    required this.password,
+    required this.type,
+  });
+
+  final String url;
+  final String title;
+  final String password;
+  final String type;
+}
+
+/// 还原 HTML 实体（`&amp;` 可能被转义了不止一层，循环两次兜住）。
+String _decodeEntities(String value) {
+  var out = value;
+  for (var i = 0; i < 2; i++) {
+    out = out
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll('&amp;', '&');
+  }
+  return out;
+}
+
+/// 把 iframe 的播放地址转换为「用户更容易打开」的落地页。
+/// B站优先取 bvid / aid 生成视频页，网易云转歌曲 / 歌单详情页（outchain
+/// 播放页在系统浏览器里会被重定向到 `/m/outchain/…`，那个页面播不了）。
+String _embedLandingUrl(String rawSrc) {
+  var src = _decodeEntities(rawSrc.trim());
+  if (src.startsWith('//')) src = 'https:$src';
+  final lower = src.toLowerCase();
+  if (lower.contains('player.bilibili.com')) {
+    final bvid = RegExp(r'bvid=([A-Za-z0-9]+)').firstMatch(src)?.group(1) ?? '';
+    if (bvid.isNotEmpty) {
+      return 'https://www.bilibili.com/video/$bvid';
+    }
+    final aid = RegExp(r'aid=(\d+)').firstMatch(src)?.group(1) ?? '';
+    if (aid.isNotEmpty) {
+      return 'https://www.bilibili.com/video/av$aid';
+    }
+  }
+  if (lower.contains('music.163.com')) {
+    final id = RegExp(r'[?&]id=(\d+)').firstMatch(src)?.group(1) ?? '';
+    final type = RegExp(r'[?&]type=(\d+)').firstMatch(src)?.group(1) ?? '2';
+    if (id.isNotEmpty) {
+      switch (type) {
+        case '0': // 歌单
+          return 'https://music.163.com/#/playlist?id=$id';
+        case '1': // 专辑
+          return 'https://music.163.com/#/album?id=$id';
+        case '3': // 电台
+          return 'https://music.163.com/#/djradio?id=$id';
+        default: // 单曲
+          return 'https://music.163.com/#/song?id=$id';
+      }
+    }
+  }
+  return src;
+}
+
+/// 根据宿主域给出平台短名，用于卡片文案。
+String _embedPlatform(String hint, String url) {
+  final h = hint.toLowerCase();
+  final u = url.toLowerCase();
+  if (h.contains('bilibili') || u.contains('bilibili') || u.contains('b23.tv')) {
+    return 'bilibili';
+  }
+  if (h.contains('netease') ||
+      h.contains('163') ||
+      u.contains('music.163') ||
+      u.contains('163.com')) {
+    return 'netease';
+  }
+  return 'embed';
+}
+
+/// 生成渲染层识别的播放器占位节点。
+///
+/// 不直接留 `<iframe>`：flutter_html 2.x 不渲染 iframe，只会留白；
+/// 也不换成 `<div>`：这些嵌入常嵌在 `<p>` 里，div 会被 HTML 解析器挪动结构。
+/// 用 `<span class="st-embed" data-…>` 包住播放地址，渲染层再换成 WebView。
+String _embedPlaceholder(String hint, String rawSrc) {
+  final src = _embedPlayerUrl(rawSrc);
+  final landing = _embedLandingUrl(rawSrc);
+  if (src.isEmpty || landing.isEmpty) return '';
+  final platform = _embedPlatform(hint, src);
+  final height = _embedFixedHeight(src, platform);
+  return '<span class="st-embed" data-platform="$platform"'
+      ' data-src="${_attrEscape(src)}"'
+      ' data-landing="${_attrEscape(landing)}"'
+      ' data-h="${height.toStringAsFixed(0)}"></span>';
+}
+
+/// 规范化播放地址：还原实体字符、补全协议（论坛里写作 `//player…`）。
+///
+/// 另外把网易云的 `/m/outchain/` 换成 `/outchain/`：移动版播放页只为唤起
+/// App 设计，在 WebView / 手机浏览器里既不渲染播放条也发不出声音。
+String _embedPlayerUrl(String rawSrc) {
+  var src = _decodeEntities(rawSrc.trim());
+  if (src.startsWith('//')) src = 'https:$src';
+  final lower = src.toLowerCase();
+  if (lower.contains('music.163.com/m/outchain/')) {
+    src = src.replaceFirst(
+      RegExp(r'music\.163\.com/m/outchain/', caseSensitive: false),
+      'music.163.com/outchain/',
+    );
+  }
+  return src;
+}
+
+/// 网易云 outchain 播放器在地址里带高度（单曲 66 / 歌单 330 …），
+/// 其余平台按 16:9 计算。返回 0 表示由渲染层按比例算。
+double _embedFixedHeight(String src, String platform) {
+  if (platform != 'netease') return 0;
+  final raw = RegExp(r'[?&]height=(\d+)').firstMatch(src)?.group(1);
+  final h = raw == null ? null : int.tryParse(raw);
+  // 单曲条页面自带 12px 外边距，内容实际要 90 逻辑像素：按 66 给高度时
+  // 进度条与时长会被裁掉一条，界面上看就是「框太小」。统一抬到 96。
+  if (h == null || h <= 0 || h <= 90) return 96;
+  return h.toDouble();
+}
+
+/// 写进 HTML 属性前的转义（先还原再转义，避免 `&amp;` 二次编码）。
+String _attrEscape(String value) => value
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
 
 /// 相对时间（如「3 分钟前」）。
 String timeAgo(String? iso, {DateTime? now}) {
@@ -72,9 +413,393 @@ String resolveAssetUrl(String? url) {
   return '${AppConfig.baseUrl}$url';
 }
 
-/// 处理正文 HTML 中的图片相对路径，转绝对路径。
+/// 生成网盘卡片的占位节点（两种扩展形态共用）。
+String _cloudPlaceholder({
+  required String body,
+  required String url,
+  required String whole,
+}) {
+  final href = url.replaceAll('&amp;', '&').trim();
+  if (href.isEmpty) return '';
+  final title = stripHtml(_reCloudTitle.firstMatch(body)?.group(1) ?? '').trim();
+  final pwd = stripHtml(_reCloudPwd.firstMatch(body)?.group(1) ?? '').trim();
+  final type = _reCloudType.firstMatch(whole)?.group(1) ?? '';
+  return '<span class="st-cloud"'
+      ' data-title="${_attrEscape(title)}"'
+      ' data-pwd="${_attrEscape(pwd)}"'
+      ' data-type="${_attrEscape(type)}"'
+      ' data-url="${_attrEscape(href)}"></span>';
+}
+
+/// 生成板块标签的占位节点（带官网色与 FontAwesome 图标名）。
+String _tagMentionPlaceholder(String attrs, String body) {
+  final href = _reHrefAttr.firstMatch(attrs)?.group(1) ?? '';
+  final color = _reCssColorVar.firstMatch(attrs)?.group(1) ?? '';
+  final icon = _reFaClass.firstMatch(body)?.group(1) ?? '';
+  final nameHtml = _reTagMentionText.firstMatch(body)?.group(1) ?? body;
+  final name = stripHtml(nameHtml).trim();
+  if (name.isEmpty) return '';
+  return '<span class="st-tagxb"'
+      ' data-name="${_attrEscape(name)}"'
+      ' data-color="${_attrEscape(color)}"'
+      ' data-icon="${_attrEscape(icon)}"'
+      ' data-url="${_attrEscape(href)}"></span>';
+}
+
+/// 取 `<img>` 的真实地址：src 为空时回退到懒加载属性。
+String _imgSrcOf(String tag) {
+  for (final key in const ['src', 'data-lazy-src', 'data-src']) {
+    final m = RegExp('\\b$key="([^"]*)"', caseSensitive: false).firstMatch(tag);
+    final value = (m?.group(1) ?? '').trim();
+    if (value.isNotEmpty) return value;
+  }
+  return '';
+}
+
+/// 纯图片段落 → 块级占位节点；图文混排返回空串（交给 flutter_html 原样渲染）。
+String _imageBlockPlaceholder(String block) {
+  final imgs = _reImgTag.allMatches(block).toList();
+  if (imgs.isEmpty) return '';
+
+  // 剥掉图片、灯箱链接与包裹标签后仍有文字，说明这段是图文混排，
+  // 直接切块会把文字和图片拆成两段，观感反而更差。
+  final residual = block
+      .replaceAll(_reImgTag, '')
+      .replaceAll(RegExp(r'</?a\b[^>]*>', caseSensitive: false), '')
+      .replaceAll(RegExp(r'</?(p|div)\b[^>]*>', caseSensitive: false), '')
+      .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '')
+      .replaceAll('&nbsp;', ' ')
+      .trim();
+  if (residual.isNotEmpty) return '';
+
+  final href = _reAnchorHrefTag.firstMatch(block)?.group(1) ?? '';
+  final buffer = StringBuffer();
+  for (final m in imgs) {
+    final tag = m.group(0) ?? '';
+    final src = _imgSrcOf(tag);
+    if (src.isEmpty) continue;
+    final alt = _reImgAltAttr.firstMatch(tag)?.group(1) ?? '';
+    // 同一段里的多张图各占一个块，避免又挤进同一行。
+    buffer.write('<span class="st-img"'
+        ' data-src="${_attrEscape(src)}"'
+        ' data-href="${_attrEscape(href)}"'
+        ' data-alt="${_attrEscape(alt)}"></span>');
+  }
+  return buffer.toString();
+}
+
+/// 解析 GitHub 仓库地址，返回 `[owner, repo]`。
+List<String>? _parseGithubRepo(String url) {
+  final uri = Uri.tryParse(url.trim());
+  if (uri == null) return null;
+  final host = uri.host.toLowerCase();
+  if (host != 'github.com' && host != 'www.github.com') return null;
+  final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+  if (segments.length < 2) return null;
+  var repo = segments[1];
+  if (repo.toLowerCase().endsWith('.git')) {
+    repo = repo.substring(0, repo.length - 4);
+  }
+  if (segments[0].isEmpty || repo.isEmpty) return null;
+  return <String>[segments[0], repo];
+}
+
+/// GitHub 仓库链接 → 块级占位节点。
+///
+/// 论坛的 `fof/github-embed` 扩展输出
+/// `<a class="Github-embed github-repo-link"><i class="fab fa-github"></i>owner/repo</a>`：
+/// 客户端既没有 FontAwesome 字体（图标变空），也拿不到仓库信息，正文里只剩
+/// 一行光秃秃的名字。换成占位节点，由渲染层画成统一的仓库卡。
+String _githubPlaceholder(String href) {
+  final repo = _parseGithubRepo(href);
+  if (repo == null) return '';
+  return '<span class="st-github"'
+      ' data-owner="${_attrEscape(repo[0])}"'
+      ' data-repo="${_attrEscape(repo[1])}"'
+      ' data-url="${_attrEscape(href)}"></span>';
+}
+
+/// 把段落里的 GitHub 仓库链接提到段落外面。
+///
+/// 卡片是整块布局，留在 `<p>` 里会被拆出半个标签；这里连同包裹的段落一起
+/// 重建：剩下的文字仍是段落，仓库卡紧跟其后。
+String _extractGithubEmbeds(String html) {
+  if (!html.toLowerCase().contains('github-embed')) return html;
+
+  final replaced = html.replaceAllMapped(_reParagraph, (m) {
+    final paragraph = m.group(0) ?? '';
+    if (!paragraph.toLowerCase().contains('github-embed')) return paragraph;
+
+    final spans = <String>[];
+    final cleaned = paragraph.replaceAllMapped(_reAnchor, (a) {
+      final attrs = a.group(1) ?? '';
+      if (!attrs.toLowerCase().contains('github-embed')) {
+        return a.group(0) ?? '';
+      }
+      final href = _reHrefAttr.firstMatch(attrs)?.group(1) ?? '';
+      final span = _githubPlaceholder(href);
+      if (span.isEmpty) return a.group(0) ?? '';
+      spans.add(span);
+      return '';
+    });
+    if (spans.isEmpty) return paragraph;
+
+    final body = cleaned
+        .replaceAll(RegExp(r'</?p\b[^>]*>', caseSensitive: false), '')
+        .trim();
+    final buffer = StringBuffer();
+    if (body.replaceAll(RegExp(r'<[^>]+>'), '').trim().isNotEmpty) {
+      buffer.write('<p>$body</p>');
+    }
+    buffer.write(spans.join());
+    return buffer.toString();
+  });
+
+  // 兜底：不在 <p> 里的 github-embed（例如扩展自己套了 div）。
+  return replaced.replaceAllMapped(_reAnchor, (a) {
+    final attrs = a.group(1) ?? '';
+    if (!attrs.toLowerCase().contains('github-embed')) return a.group(0) ?? '';
+    final href = _reHrefAttr.firstMatch(attrs)?.group(1) ?? '';
+    final span = _githubPlaceholder(href);
+    return span.isEmpty ? (a.group(0) ?? '') : span;
+  });
+}
+
+/// 把预处理后的正文切成「HTML 片段 / 原生控件」交替的渲染单元。
+///
+/// 为什么必须切：flutter_html 2.x 的 customRender 会把返回值统一包成
+/// WidgetSpan，而 Android 的 PlatformView（WebView）在 RichText 里既收不到
+/// 触摸事件、也无法正常播放媒体——这正是「B站窗口态点不动、网易云不出声」
+/// 的根因。切成块之后，播放器变成 Column 的普通孩子，布局与手势都正常。
+///
+/// 没有 embed / cloud / 外链时返回单个 HTML 块，不产生额外解析开销。
+List<HtmlBlock> splitHtmlBlocks(String html) {
+  final previews = _LinkPreviewBudget();
+  final matches = _reBlockNode.allMatches(html);
+  if (matches.isEmpty) return _splitLinkParagraphs(html, previews);
+
+  final blocks = <HtmlBlock>[];
+  var cursor = 0;
+  void pushHtml(String fragment) {
+    if (!_hasVisibleContent(fragment)) return;
+    blocks.addAll(_splitLinkParagraphs(fragment, previews));
+  }
+
+  for (final m in matches) {
+    pushHtml(html.substring(cursor, m.start));
+
+    final kind = (m.group(1) ?? '').toLowerCase();
+    final attrs = _parseAttrs(m.group(2) ?? '');
+    if (kind == 'embed') {
+      final src = attrs['data-src'] ?? '';
+      if (src.isNotEmpty) {
+        blocks.add(HtmlBlock.embed(EmbedInfo(
+          src: src,
+          landing: attrs['data-landing'] ?? src,
+          platform: attrs['data-platform'] ?? 'embed',
+          fixedHeight: double.tryParse(attrs['data-h'] ?? '') ?? 0,
+        )));
+      }
+    } else if (kind == 'img') {
+      final src = attrs['data-src'] ?? '';
+      if (src.isNotEmpty) {
+        blocks.add(HtmlBlock.image(ImageInfo(
+          url: src,
+          href: attrs['data-href'] ?? '',
+          alt: attrs['data-alt'] ?? '',
+        )));
+      }
+    } else if (kind == 'github') {
+      final owner = attrs['data-owner'] ?? '';
+      final repo = attrs['data-repo'] ?? '';
+      if (owner.isNotEmpty && repo.isNotEmpty) {
+        blocks.add(HtmlBlock.github(GithubInfo(
+          owner: owner,
+          repo: repo,
+          url: attrs['data-url'] ?? 'https://github.com/$owner/$repo',
+        )));
+      }
+    } else {
+      final url = attrs['data-url'] ?? '';
+      if (url.isNotEmpty) {
+        blocks.add(HtmlBlock.cloud(CloudInfo(
+          url: url,
+          title: attrs['data-title'] ?? '',
+          password: attrs['data-pwd'] ?? '',
+          type: attrs['data-type'] ?? '',
+        )));
+      }
+    }
+    cursor = m.end;
+  }
+  pushHtml(html.substring(cursor));
+  if (blocks.isEmpty) return [HtmlBlock.html(html)];
+  return blocks;
+}
+
+/// 一篇正文的预览卡配额（同一个链接只补一次）。
+class _LinkPreviewBudget {
+  final Set<String> _seen = <String>{};
+
+  bool take(String url) {
+    if (_seen.length >= _maxLinkPreviews) return false;
+    return _seen.add(url);
+  }
+}
+
+/// 在「含外链的段落」后面补预览卡。
+///
+/// 卡片必须落在段落之后、而不是行内：预览卡是整块布局，塞进 WidgetSpan
+/// 会挤在文字中间，宽度与换行都不受控；同时这里按段落切，保证同一段里
+/// 的正文不会被拆散。
+List<HtmlBlock> _splitLinkParagraphs(String html, _LinkPreviewBudget budget) {
+  final paragraphs = _reParagraph.allMatches(html);
+  if (paragraphs.isEmpty) return [HtmlBlock.html(html)];
+
+  final blocks = <HtmlBlock>[];
+  var cursor = 0;
+  for (final m in paragraphs) {
+    final paragraph = m.group(0) ?? '';
+    final urls = _linkPreviewUrls(paragraph);
+    if (urls.isEmpty) continue;
+
+    final before = html.substring(cursor, m.start);
+    if (_hasVisibleContent(before)) blocks.add(HtmlBlock.html(before));
+    blocks.add(HtmlBlock.html(paragraph));
+    for (final url in urls) {
+      if (!budget.take(url)) break;
+      blocks.add(HtmlBlock.link(LinkPreviewInfo(url: url)));
+    }
+    cursor = m.end;
+  }
+  if (blocks.isEmpty) return [HtmlBlock.html(html)];
+  final tail = html.substring(cursor);
+  if (_hasVisibleContent(tail)) blocks.add(HtmlBlock.html(tail));
+  return blocks;
+}
+
+/// 段落里值得出卡的外链。
+///
+/// 排除站内跳转（帖子 / 用户 / 板块）、网盘按钮、图片灯箱，这些都有自己的
+/// 交互；同一个 URL 在段内只留一次。
+List<String> _linkPreviewUrls(String paragraph) {
+  if (paragraph.contains('st-embed') || paragraph.contains('st-cloud')) {
+    return const [];
+  }
+  final urls = <String>[];
+  for (final m in _reAnchor.allMatches(paragraph)) {
+    final rawAttrs = m.group(1) ?? '';
+    final attrs = rawAttrs.toLowerCase();
+    if (attrs.contains('cloud_button') ||
+        attrs.contains('github-embed') ||
+        attrs.contains('tagmention') ||
+        attrs.contains('postmention') ||
+        attrs.contains('usermention') ||
+        attrs.contains('fancybox')) {
+      continue;
+    }
+    final href = _reHrefHttp.firstMatch(rawAttrs)?.group(1) ?? '';
+    if (href.isEmpty) continue;
+    final url = href.replaceAll('&amp;', '&');
+    final lower = url.toLowerCase();
+    if (lower.contains('forum.smart-teach.cn')) continue;
+    if (_reImageExt.hasMatch(lower)) continue;
+    if (urls.contains(url)) continue;
+    urls.add(url);
+  }
+  return urls;
+}
+
+final RegExp _reAttrPair = RegExp(r'([\w-]+)="([^"]*)"');
+
+Map<String, String> _parseAttrs(String raw) {
+  final map = <String, String>{};
+  for (final m in _reAttrPair.allMatches(raw)) {
+    // 占位节点里的地址是 `_attrEscape` 转义过的，这里必须还原：否则
+    // `…?type=2&amp;id=123` 会把 `amp;id` 当成参数名，播放器读不到歌曲 id。
+    map[m.group(1) ?? ''] = _decodeEntities(m.group(2) ?? '');
+  }
+  return map;
+}
+
+/// 片段里是否还有实际内容（去掉只有 `<p>` / `</p>` 这类空壳）。
+bool _hasVisibleContent(String fragment) {
+  final stripped = fragment.replaceAll(_reBlockWrapperTag, '').trim();
+  return stripped.isNotEmpty;
+}
+
+/// 处理正文 HTML 中的图片相对路径，转绝对路径，并清理论坛扩展的
+/// 非标准标签（BBCode 扩展 / 网盘卡片等），让 flutter_html 能正常渲染。
 String resolveHtmlAssets(String html) {
-  return html
+  var out = html;
+
+  // 1) 剥掉 <script>…</script>：s9e 及部分扩展会在正文里注入脚本，
+  //    flutter_html 不执行脚本却会把源码当文本吐出来，必须移除。
+  out = out.replaceAll(_reScriptBlock, '');
+
+  // 2) 网盘卡片（imeepo 云盘扩展）：原结构把标题、密码、按钮拆成三层 div，
+  //    flutter_html 渲染出来是「| 密码」加一个孤立链接。整块换成占位节点，
+  //    由渲染层画成一张带密码与打开按钮的卡片。
+  //    扩展有两种输出形态（cloudbtn / a.cloud_button），必须都消费掉。
+  out = out.replaceAllMapped(_reCloudCardA, (m) {
+    return _cloudPlaceholder(
+      body: m.group(1) ?? '',
+      url: m.group(2) ?? '',
+      whole: m.group(0) ?? '',
+    );
+  });
+  out = out.replaceAllMapped(_reCloudCardB, (m) {
+    final attrs = m.group(2) ?? '';
+    final url = _reHrefAttr.firstMatch(attrs)?.group(1) ?? '';
+    return _cloudPlaceholder(
+      body: m.group(1) ?? '',
+      url: url,
+      whole: m.group(0) ?? '',
+    );
+  });
+
+  // 2.1) 兜底：没有被整块消费掉的 <cloudbtn>（例如扩展其它形态），
+  //      仍转成普通链接，避免标签消失。
+  out = out.replaceAllMapped(_reCloudBtn, (m) {
+    final attrs = m.group(1) ?? '';
+    final href = RegExp(r'href="([^"]*)"', caseSensitive: false)
+            .firstMatch(attrs)
+            ?.group(1) ??
+        '';
+    if (href.isEmpty) return '';
+    return '<a href="$href">⬇ 下载 / 打开网盘</a>';
+  });
+
+  // 2.2) 板块标签（TagMention）：正文里的 `[#板块]` 输出。
+  //      原样渲染只是一串灰字链接，颜色和图标都丢了。
+  out = out.replaceAllMapped(_reTagMention, (m) {
+    return _tagMentionPlaceholder(m.group(1) ?? '', m.group(2) ?? '');
+  });
+
+  // 3) <cite>（引用出处）本身就在 <blockquote> 里，转成 blockquote 会套两层
+  //    边框；改成斜体落款，读起来更像「引用自谁」。
+  out = out
+      .replaceAll(_reCiteOpen, '<em')
+      .replaceAll(_reCiteClose, '</em>');
+
+  // 4) <input>（投票等扩展控件）在纯展示场景无意义，移除避免空白占位。
+  out = out.replaceAll(_reInput, '');
+
+  // 5) 媒体嵌入（B站 / 网易云 / 其他 iframe）：flutter_html 不渲染 iframe，
+  //    原样保留只会留白。这里换成占位节点，由渲染层用 WebView 在帖内直接播放。
+  out = out.replaceAllMapped(_reS9eEmbed, (m) {
+    return _embedPlaceholder(m.group(1) ?? '', m.group(2) ?? '');
+  });
+  // 兜底：仍残留的裸 iframe 同样处理（hint 取播放地址本身）。
+  out = out.replaceAllMapped(_reIframe, (m) {
+    return _embedPlaceholder('', m.group(1) ?? '');
+  });
+
+  // 5) GitHub 仓库链接（github-embed 扩展）→ 块级仓库卡占位节点。
+  out = _extractGithubEmbeds(out);
+
+  // 6) 相对路径资源转绝对路径（图片懒加载属性 + 普通 src）。
+  out = out
       .replaceAllMapped(
         RegExp(r'(data-lazy-src|data-src|src)="(/[^"]+)"',
             caseSensitive: false),
@@ -84,6 +809,13 @@ String resolveHtmlAssets(String html) {
         RegExp(r'href="(/[^"]+)"', caseSensitive: false),
         (m) => 'href="${AppConfig.baseUrl}${m.group(1)}"',
       );
+
+  // 7) 纯图片段落 → 块级占位节点（必须放在路径转换之后，占位节点里存绝对地址）。
+  out = out.replaceAllMapped(_reImageOnlyBlock, (m) {
+    final placeholder = _imageBlockPlaceholder(m.group(0) ?? '');
+    return placeholder.isEmpty ? (m.group(0) ?? '') : placeholder;
+  });
+  return out;
 }
 
 /// 提取正文中的图片地址列表（用于全屏预览）。
