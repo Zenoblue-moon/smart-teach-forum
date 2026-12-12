@@ -91,8 +91,7 @@ class DiscussionCard extends StatelessWidget {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontFamily: AppTokens.serifFont,
-                    fontSize: 17,
+                                  fontSize: 17,
                     fontWeight: FontWeight.w700,
                     height: 1.35,
                     letterSpacing: -0.2,

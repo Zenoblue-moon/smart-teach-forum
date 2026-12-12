@@ -213,8 +213,7 @@ class _TagGroup extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                            fontFamily: AppTokens.serifFont,
-                            fontSize: 15.5,
+                                                  fontSize: 15.5,
                             fontWeight: FontWeight.w700,
                             color: Colors.white,
                           ),

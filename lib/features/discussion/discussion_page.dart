@@ -1033,8 +1033,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
           Text(
             _title,
             style: TextStyle(
-              fontFamily: AppTokens.serifFont,
-              fontSize: 22,
+                      fontSize: 22,
               fontWeight: FontWeight.w700,
               height: 1.35,
               letterSpacing: -0.4,

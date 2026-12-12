@@ -74,18 +74,6 @@ class SmartTeachApp extends StatelessWidget {
         .black
         .apply(bodyColor: scheme.onSurface, displayColor: scheme.onSurface);
 
-    // 标题用衬线字体，正文保持无衬线，形成提案里的「衬线标题 + 精致正文」。
-    final serifTitle = baseText.titleLarge?.copyWith(
-      fontFamily: AppTokens.serifFont,
-      fontWeight: FontWeight.w700,
-      letterSpacing: -0.3,
-    );
-    final serifHeadline = baseText.headlineSmall?.copyWith(
-      fontFamily: AppTokens.serifFont,
-      fontWeight: FontWeight.w700,
-      letterSpacing: -0.5,
-    );
-
     return ThemeData(
       useMaterial3: true,
       brightness: brightness,
@@ -108,7 +96,6 @@ class SmartTeachApp extends StatelessWidget {
         centerTitle: false,
         scrolledUnderElevation: 0,
         titleTextStyle: (baseText.titleMedium ?? const TextStyle()).copyWith(
-          fontFamily: AppTokens.serifFont,
           fontWeight: FontWeight.w700,
           fontSize: 17,
           color: scheme.onSurface,
@@ -147,10 +134,8 @@ class SmartTeachApp extends StatelessWidget {
         selectedItemColor: scheme.primary,
         unselectedItemColor: scheme.onSurfaceVariant,
       ),
-      textTheme: baseText.copyWith(
-        titleLarge: serifTitle,
-        headlineSmall: serifHeadline,
-      ),
+      // 字体恢复原版：直接用 Material 默认字族与字号，不再叠加衬线/字距。
+      textTheme: baseText,
     );
   }
 
