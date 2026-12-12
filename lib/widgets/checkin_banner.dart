@@ -197,8 +197,7 @@ class _CheckinBannerState extends State<CheckinBanner> {
                 Text(
                   '${_greeting()}，',
                   style: TextStyle(
-                    fontFamily: AppTokens.serifFont,
-                    fontSize: 17,
+                                  fontSize: 17,
                     fontWeight: FontWeight.w700,
                     color: onPrimary,
                   ),
@@ -209,8 +208,7 @@ class _CheckinBannerState extends State<CheckinBanner> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontFamily: AppTokens.serifFont,
-                      fontSize: 17,
+                                      fontSize: 17,
                       fontWeight: FontWeight.w700,
                       color: onPrimary,
                     ),
