@@ -1,5 +1,8 @@
 import 'dart:convert';
 
+import 'text_format.dart';
+import 'utils.dart';
+
 /// 安全地把动态值转为 int（缺失或非数字返回 0）。
 int _int(dynamic v) {
   if (v is num) return v.toInt();
@@ -188,6 +191,10 @@ class Tag {
   String get slug => (attributes['slug'] ?? '').toString();
   String get description => (attributes['description'] ?? '').toString();
 
+  /// AI 生成板块：调用方据此渲染成机器人图标，而不是文字胶囊。
+  bool get isAiTag =>
+      slug == 'ai-generate' || name == 'AI生成' || name == 'AI 生成';
+
   /// 颜色（十六进制，如 #00bfff）。
   String? get color => attributes['color'] as String?;
   String get icon => (attributes['icon'] ?? '').toString();
@@ -267,6 +274,22 @@ class Discussion {
   final ApiDocument _doc;
   final Map<String, dynamic> _json;
 
+  // ---- 派生对象缓存 ----
+  // Flarum 的 relationships 每次解引用都要新建对象；列表滚动时每张卡片都会
+  // 反复读取 author/tags/firstPost，不缓存会造成大量瞬时对象与 GC 抖动。
+  ForumUser? _author;
+  bool _authorResolved = false;
+  ForumUser? _lastPostedUser;
+  bool _lastPostedUserResolved = false;
+  Post? _firstPost;
+  bool _firstPostResolved = false;
+  List<Tag>? _tags;
+  String? _summary;
+
+  /// 列表摘要（去 HTML + 折叠空白），只计算一次。
+  String get summary =>
+      _summary ??= summarizeForCard(firstPost?.contentHtml ?? '');
+
   String get title => (attributes['title'] ?? '').toString();
   String get slug => (attributes['slug'] ?? '').toString();
   int get commentCount => _int(attributes['commentCount']);
@@ -294,34 +317,45 @@ class Discussion {
   }
 
   ForumUser? get author {
-    final rel = _json['relationships'];
-    if (rel is Map) {
-      final u = _doc.ref(rel['user']);
-      if (u != null) return ForumUser.fromJson(u);
+    if (!_authorResolved) {
+      final rel = _json['relationships'];
+      if (rel is Map) {
+        final u = _doc.ref(rel['user']);
+        if (u != null) _author = ForumUser.fromJson(u);
+      }
+      _authorResolved = true;
     }
-    return null;
+    return _author;
   }
 
   ForumUser? get lastPostedUser {
-    final rel = _json['relationships'];
-    if (rel is Map) {
-      final u = _doc.ref(rel['lastPostedUser']);
-      if (u != null) return ForumUser.fromJson(u);
+    if (!_lastPostedUserResolved) {
+      final rel = _json['relationships'];
+      if (rel is Map) {
+        final u = _doc.ref(rel['lastPostedUser']);
+        if (u != null) _lastPostedUser = ForumUser.fromJson(u);
+      }
+      _lastPostedUserResolved = true;
     }
-    return null;
+    return _lastPostedUser;
   }
 
   /// 首帖（用于列表页摘要）。
   Post? get firstPost {
-    final rel = _json['relationships'];
-    if (rel is Map) {
-      final p = _doc.ref(rel['firstPost']);
-      if (p != null) return Post.fromJson(p, _doc);
+    if (!_firstPostResolved) {
+      final rel = _json['relationships'];
+      if (rel is Map) {
+        final p = _doc.ref(rel['firstPost']);
+        if (p != null) _firstPost = Post.fromJson(p, _doc);
+      }
+      _firstPostResolved = true;
     }
-    return null;
+    return _firstPost;
   }
 
   List<Tag> get tags {
+    final cached = _tags;
+    if (cached != null) return cached;
     final rel = _json['relationships'];
     final list = <Tag>[];
     if (rel is Map) {
@@ -333,6 +367,7 @@ class Discussion {
         }
       }
     }
+    _tags = list;
     return list;
   }
 }
