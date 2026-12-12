@@ -1301,7 +1301,7 @@ class _LinkPreviewCardState extends State<_LinkPreviewCard> {
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Container(
         width: widget.width,
-        height: 78,
+        height: 104,
         decoration: BoxDecoration(
           color: scheme.surfaceVariant.withOpacity(0.28),
           borderRadius: BorderRadius.circular(11),
@@ -1310,7 +1310,7 @@ class _LinkPreviewCardState extends State<_LinkPreviewCard> {
         child: Row(
           children: [
             Container(
-              width: 78,
+              width: 104,
               decoration: BoxDecoration(
                 color: scheme.onSurface.withOpacity(0.05),
                 borderRadius: const BorderRadius.horizontal(
@@ -1375,6 +1375,9 @@ class _LinkPreviewCardState extends State<_LinkPreviewCard> {
           onLongPress: () => _openExternal(data.url),
           child: Container(
             width: widget.width,
+            // 卡片本身给一个下限：只有一行标题（没有描述、没有缩略图）时
+            // 原来会缩成一条窄条，和上面的正文粘在一起；104 高才有「一张卡」的分量。
+            constraints: const BoxConstraints(minHeight: 104),
             clipBehavior: Clip.antiAlias,
             decoration: BoxDecoration(
               color: scheme.surfaceVariant.withOpacity(0.45),
@@ -1391,7 +1394,7 @@ class _LinkPreviewCardState extends State<_LinkPreviewCard> {
                     _linkMark(scheme),
                   Expanded(
                     child: Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1466,7 +1469,7 @@ class _LinkPreviewCardState extends State<_LinkPreviewCard> {
   /// 加个图标至少明确「这是一条链接」。
   Widget _linkMark(ColorScheme scheme) {
     return SizedBox(
-      width: 54,
+      width: 64,
       child: Container(
         alignment: Alignment.center,
         decoration: BoxDecoration(
@@ -1485,7 +1488,7 @@ class _LinkPreviewCardState extends State<_LinkPreviewCard> {
 
   Widget _thumb(ColorScheme scheme, String image) {
     return SizedBox(
-      width: 86,
+      width: 100,
       child: CachedNetworkImage(
         // 少数站点给的是站内相对路径，统一转绝对地址，避免整块缩略图裂掉。
         imageUrl: resolveAssetUrl(image),

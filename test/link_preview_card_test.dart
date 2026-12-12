@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_teach_client/core/services/link_preview_service.dart';
+import 'package:smart_teach_client/core/utils.dart';
 import 'package:smart_teach_client/widgets/html_content.dart';
 
 void main() {
@@ -35,13 +36,43 @@ void main() {
     expect(find.text('Argus'), findsOneWidget);
   });
 
+  test('卡片顶替链接，前后文字各自成段', () {
+    const html = '<p>项目地址：<a href="https://argustask.com/">官网</a>'
+        '，开源免费。</p>';
+
+    final blocks = splitHtmlBlocks(resolveHtmlAssets(html));
+    final cards = blocks.where((b) => b.isLink).toList();
+    expect(cards.length, 1);
+
+    // 链接文字不再重复出现在正文里
+    final texts = blocks.where((b) => b.isHtml).map((b) => b.html).toList();
+    expect(texts.any((t) => t.contains('官网')), isFalse);
+    expect(texts.any((t) => t.contains('项目地址')), isTrue);
+    expect(texts.any((t) => t.contains('开源免费')), isTrue);
+
+    // 卡片夹在前后两段文字中间，且前后各是一段
+    final i = blocks.indexOf(cards.first);
+    expect(blocks[i - 1].isHtml, isTrue);
+    expect(blocks[i + 1].isHtml, isTrue);
+  });
+
+  test('整段只有一条链接时只留卡片', () {
+    const html = '<p><a href="https://argustask.com/">'
+        'https://argustask.com/</a></p>';
+
+    final blocks = splitHtmlBlocks(resolveHtmlAssets(html));
+    expect(blocks.where((b) => b.isLink).length, 1);
+    expect(blocks.where((b) => b.isHtml), isEmpty);
+  });
+
   testWidgets('站内链接不出预览卡', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
         home: Scaffold(
           body: SingleChildScrollView(
             child: HtmlContent(
-              html: '<p><a href="https://forum.smart-teach.cn/d/27">编辑指南</a></p>',
+              html:
+                  '<p><a href="https://forum.smart-teach.cn/d/27">编辑指南</a></p>',
             ),
           ),
         ),

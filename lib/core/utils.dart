@@ -96,9 +96,6 @@ final RegExp _reAnchorHrefTag =
 // ---- 链接预览（datlechin-link-preview 扩展）----
 // 论坛网页版会把正文里的外链渲染成「缩略图 + 标题 + 描述 + 域名」的卡片，
 // 客户端只能拿到原始 <a>，不补这一步就只剩一行干瘪的蓝色文字。
-final RegExp _reParagraph =
-    RegExp(r'<p\b[^>]*>[\s\S]*?</p>', caseSensitive: false);
-
 /// 可能单独承载一个外链的块：段落，以及 `h1`~`h6` 标题。
 ///
 /// 帖子 3832 的「立即体验 >>> https://…」写在 `<h2>` 里，只扫 `<p>` 会整段
@@ -584,32 +581,39 @@ String _githubPlaceholder(String href) {
 String _extractGithubEmbeds(String html) {
   if (!html.toLowerCase().contains('github-embed')) return html;
 
-  final replaced = html.replaceAllMapped(_reParagraph, (m) {
+  final replaced = html.replaceAllMapped(_reLinkContainer, (m) {
     final paragraph = m.group(0) ?? '';
     if (!paragraph.toLowerCase().contains('github-embed')) return paragraph;
 
-    final spans = <String>[];
-    final cleaned = paragraph.replaceAllMapped(_reAnchor, (a) {
+    final tag = _containerTag(paragraph);
+    final head = StringBuffer();
+    final inner = _innerOf(paragraph, tag, head);
+    final open = head.toString();
+
+    final buffer = StringBuffer();
+    var cursor = 0;
+    var found = false;
+    void pushText(String text) {
+      final t = text.trim();
+      if (t.isEmpty || _isBlankHtml(t)) return;
+      buffer.write('$open$t</$tag>');
+    }
+
+    for (final a in _reAnchor.allMatches(inner)) {
       final attrs = a.group(1) ?? '';
-      if (!attrs.toLowerCase().contains('github-embed')) {
-        return a.group(0) ?? '';
-      }
+      if (!attrs.toLowerCase().contains('github-embed')) continue;
       final href = _reHrefAttr.firstMatch(attrs)?.group(1) ?? '';
       final span = _githubPlaceholder(href);
-      if (span.isEmpty) return a.group(0) ?? '';
-      spans.add(span);
-      return '';
-    });
-    if (spans.isEmpty) return paragraph;
-
-    final body = cleaned
-        .replaceAll(RegExp(r'</?p\b[^>]*>', caseSensitive: false), '')
-        .trim();
-    final buffer = StringBuffer();
-    if (body.replaceAll(RegExp(r'<[^>]+>'), '').trim().isNotEmpty) {
-      buffer.write('<p>$body</p>');
+      if (span.isEmpty) continue;
+      // 卡片放在链接原来的位置：前面的文字自成一（几）段，后面的接着排，
+      // 不再把整段文字并成一块、把卡统一堆到段尾。
+      pushText(inner.substring(cursor, a.start));
+      buffer.write(span);
+      cursor = a.end;
+      found = true;
     }
-    buffer.write(spans.join());
+    if (!found) return paragraph;
+    pushText(inner.substring(cursor));
     return buffer.toString();
   });
 
@@ -738,11 +742,11 @@ class _LinkPreviewBudget {
   }
 }
 
-/// 在「含外链的段落」后面补预览卡。
+/// 在「含外链的段落」里把链接就地换成预览卡。
 ///
-/// 卡片必须落在段落之后、而不是行内：预览卡是整块布局，塞进 WidgetSpan
-/// 会挤在文字中间，宽度与换行都不受控；同时这里按段落切，保证同一段里
-/// 的正文不会被拆散。
+/// 卡片是整块布局，留在行内会被塞进 WidgetSpan，宽度与换行都不受控；
+/// 所以按段落切开：链接**前面的文字一段、卡片、后面的文字一段**，卡片直接
+/// 顶替链接本身，正文里不再重复出现一遍链接文字。
 List<HtmlBlock> _splitLinkParagraphs(String html, _LinkPreviewBudget budget) {
   final paragraphs = _reLinkContainer.allMatches(html);
   if (paragraphs.isEmpty) return [HtmlBlock.html(html)];
@@ -758,33 +762,107 @@ List<HtmlBlock> _splitLinkParagraphs(String html, _LinkPreviewBudget budget) {
 
     final before = html.substring(cursor, m.start);
     if (_hasVisibleContent(before)) blocks.add(HtmlBlock.html(before));
-    blocks.add(HtmlBlock.html(paragraph));
-    for (final url in urls) {
-      // GitHub 单独处理：仓库链接不走去论坛抓预览（服务端抓 github.com 经常
-      // 5 秒超时），直接出仓库卡；issue / PR / 用户页干脆不出卡，也不占配额，
-      // 否则一篇发布日志光这些引用就能把 4 个配额吃满。
-      if (_isGithubUrl(url)) {
-        final repo = _parseGithubRepo(url);
-        if (repo == null) continue;
-        final key = '${repo[0]}/${repo[1]}'.toLowerCase();
-        if (!seenRepos.add(key)) continue;
-        if (!budget.take(url)) break;
-        blocks.add(HtmlBlock.github(GithubInfo(
-          owner: repo[0],
-          repo: repo[1],
-          url: url,
-        )));
-        continue;
-      }
-      if (!budget.take(url)) break;
-      blocks.add(HtmlBlock.link(LinkPreviewInfo(url: url)));
-    }
+    blocks.addAll(_cardifyLinks(paragraph, urls, budget, seenRepos));
     cursor = m.end;
   }
   if (blocks.isEmpty) return [HtmlBlock.html(html)];
   final tail = html.substring(cursor);
   if (_hasVisibleContent(tail)) blocks.add(HtmlBlock.html(tail));
   return blocks;
+}
+
+/// 段落的外层标签名（`p`、`h2`…），认不出时按段落处理。
+String _containerTag(String block) {
+  final m = RegExp(r'^<\s*([a-zA-Z][a-zA-Z0-9]*)').firstMatch(block);
+  return (m?.group(1) ?? 'p').toLowerCase();
+}
+
+/// 去掉块级标签后的内容，以及可以直接复用的开标签。
+String _innerOf(String block, String tag, StringBuffer head) {
+  final open = RegExp('^<$tag\\b[^>]*>', caseSensitive: false);
+  final close = RegExp('</$tag\\s*>\\s*\$', caseSensitive: false);
+  head.write(open.firstMatch(block)?.group(0) ?? '<$tag>');
+  return block.replaceFirst(open, '').replaceFirst(close, '');
+}
+
+/// 片段里有没有「看得见的东西」：只有 `<br>`、`&nbsp;` 的空行不算。
+bool _isBlankHtml(String text) {
+  final visible = text
+      .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '')
+      .replaceAll(RegExp(r'<[^>]+>'), '')
+      .replaceAll('&nbsp;', ' ')
+      .trim();
+  return visible.isEmpty;
+}
+
+/// 把段落里的外链就地换成卡片，链接两侧的文字各自成段（各占一行）。
+List<HtmlBlock> _cardifyLinks(
+  String paragraph,
+  List<String> urls,
+  _LinkPreviewBudget budget,
+  Set<String> seenRepos,
+) {
+  final tag = _containerTag(paragraph);
+  final head = StringBuffer();
+  final inner = _innerOf(paragraph, tag, head);
+  final open = head.toString();
+
+  final out = <HtmlBlock>[];
+  final used = <String>{};
+  var cursor = 0;
+  var carded = false;
+
+  void pushText(String text) {
+    final t = text.trim();
+    if (t.isEmpty || _isBlankHtml(t)) return;
+    out.add(HtmlBlock.html('$open$t</$tag>'));
+  }
+
+  for (final a in _reAnchor.allMatches(inner)) {
+    final rawAttrs = a.group(1) ?? '';
+    final attrs = rawAttrs.toLowerCase();
+    if (attrs.contains('cloud_button') ||
+        attrs.contains('github-embed') ||
+        attrs.contains('tagmention') ||
+        attrs.contains('postmention') ||
+        attrs.contains('usermention') ||
+        attrs.contains('fancybox')) {
+      continue;
+    }
+    final href = _reHrefHttp.firstMatch(rawAttrs)?.group(1) ?? '';
+    if (href.isEmpty) continue;
+    final url = href.replaceAll('&amp;', '&');
+    if (!urls.contains(url) || !used.add(url)) continue;
+
+    HtmlBlock? card;
+    if (_isGithubUrl(url)) {
+      // 仓库链接不走去论坛抓预览（服务端抓 github.com 经常 5 秒超时）；
+      // issue / PR / 用户页干脆不出卡，也不占配额，否则一篇发布日志光这些
+      // 引用就能把 4 个配额吃满。
+      final repo = _parseGithubRepo(url);
+      if (repo == null) continue;
+      final key = '${repo[0]}/${repo[1]}'.toLowerCase();
+      if (!seenRepos.add(key)) continue;
+      if (!budget.take(url)) continue;
+      card = HtmlBlock.github(GithubInfo(
+        owner: repo[0],
+        repo: repo[1],
+        url: url,
+      ));
+    } else {
+      if (!budget.take(url)) continue;
+      card = HtmlBlock.link(LinkPreviewInfo(url: url));
+    }
+
+    pushText(inner.substring(cursor, a.start));
+    out.add(card);
+    cursor = a.end;
+    carded = true;
+  }
+
+  if (!carded) return [HtmlBlock.html(paragraph)];
+  pushText(inner.substring(cursor));
+  return out;
 }
 
 /// 段落里值得出卡的外链。
