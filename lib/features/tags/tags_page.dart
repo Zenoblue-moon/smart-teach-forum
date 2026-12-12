@@ -164,7 +164,12 @@ class _TagGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // 主板渐变：保留官网色相，末端再压暗一档制造体积感。
-    final base = boardColor(parent);
+    // 深色主题里整块再压暗三成：大面积亮色块在暗背景上非常刺眼，
+    // 压暗后白字对比反而更高，色相仍然认得出是哪个板块。
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final base = isDark
+        ? Color.lerp(boardColor(parent), Colors.black, 0.32)!
+        : boardColor(parent);
     final deep = Color.lerp(base, Colors.black, 0.18)!;
     final count = children.length;
 
@@ -272,10 +277,20 @@ class _ChildTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 子版卡不做纯白：用主板色的浅色调（约 32% 混白）继承分组色，
-    // 配同色系细边框，既融入主板色块又能保证深色文字清晰。
-    final cardTint = Color.lerp(Colors.white, accent, 0.32)!;
-    final cardBorder = accent.withOpacity(0.34);
+    // 浅色主题：主板色混白 32%，浅卡 + 深字；
+    // 深色主题：卡片色混主板色 26%，深卡 + 亮字，避免暗界面里一片浅色格子。
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final cardSurface =
+        Theme.of(context).cardTheme.color ?? Theme.of(context).cardColor;
+    final cardTint = isDark
+        ? Color.lerp(cardSurface, accent, 0.26)!
+        : Color.lerp(Colors.white, accent, 0.32)!;
+    final cardBorder = accent.withOpacity(isDark ? 0.46 : 0.34);
+    final titleColor =
+        isDark ? const Color(0xFFEAEFEA) : const Color(0xFF26332B);
+    final iconTint = isDark
+        ? Color.lerp(cardSurface, accent, 0.52)!
+        : Color.lerp(Colors.white, accent, 0.52)!;
     return Material(
       color: cardTint,
       shape: RoundedRectangleBorder(
@@ -287,31 +302,33 @@ class _ChildTile extends StatelessWidget {
         borderRadius: BorderRadius.circular(11),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-          // 只留图标 + 名称：数量交给板块页顶部，格子本身按居中排版，
-          // 短名字（「问题求助」）不会因为左侧图标而显得偏。
+          // 图标固定在最左一列（26 宽 + 7 间距），所有格子的文字起点一致；
+          // 名称跟在图标后面左对齐，长名字按剩余宽度省略。
           child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Container(
                 width: 26,
                 height: 26,
                 decoration: BoxDecoration(
-                  color: Color.lerp(Colors.white, accent, 0.52),
+                  color: iconTint,
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: _ChildIcon(tag: tag, accent: accent),
+                // 无 logo 的板块回退成 Material 图标，深色卡上要用提亮后的色。
+                child: _ChildIcon(
+                  tag: tag,
+                  accent: AppTokens.readableOn(accent, iconTint),
+                ),
               ),
               const SizedBox(width: 7),
-              Flexible(
+              Expanded(
                 child: Text(
                   tag.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
-                    color: Color(0xFF26332B),
+                    color: titleColor,
                   ),
                 ),
               ),
