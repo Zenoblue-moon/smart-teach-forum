@@ -98,6 +98,15 @@ final RegExp _reAnchorHrefTag =
 // 客户端只能拿到原始 <a>，不补这一步就只剩一行干瘪的蓝色文字。
 final RegExp _reParagraph =
     RegExp(r'<p\b[^>]*>[\s\S]*?</p>', caseSensitive: false);
+
+/// 可能单独承载一个外链的块：段落，以及 `h1`~`h6` 标题。
+///
+/// 帖子 3832 的「立即体验 >>> https://…」写在 `<h2>` 里，只扫 `<p>` 会整段
+/// 漏掉，链接就一直没有预览卡。
+final RegExp _reLinkContainer = RegExp(
+  r'<(?:p|h[1-6])\b[^>]*>[\s\S]*?</(?:p|h[1-6])>',
+  caseSensitive: false,
+);
 final RegExp _reAnchor =
     RegExp(r'<a\b([^>]*)>([\s\S]*?)</a>', caseSensitive: false);
 final RegExp _reHrefHttp =
@@ -711,7 +720,7 @@ class _LinkPreviewBudget {
 /// 会挤在文字中间，宽度与换行都不受控；同时这里按段落切，保证同一段里
 /// 的正文不会被拆散。
 List<HtmlBlock> _splitLinkParagraphs(String html, _LinkPreviewBudget budget) {
-  final paragraphs = _reParagraph.allMatches(html);
+  final paragraphs = _reLinkContainer.allMatches(html);
   if (paragraphs.isEmpty) return [HtmlBlock.html(html)];
 
   final blocks = <HtmlBlock>[];

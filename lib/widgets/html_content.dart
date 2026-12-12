@@ -1385,7 +1385,10 @@ class _LinkPreviewCardState extends State<_LinkPreviewCard> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (data.image.startsWith('http')) _thumb(scheme, data.image),
+                  if (data.image.startsWith('http'))
+                    _thumb(scheme, data.image)
+                  else
+                    _linkMark(scheme),
                   Expanded(
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
@@ -1452,6 +1455,29 @@ class _LinkPreviewCardState extends State<_LinkPreviewCard> {
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  /// 没有缩略图时的占位：一枚链接图标。
+  ///
+  /// 抓不到标题的站点会退化成「域名卡」，只有一行字会显得像加载失败；
+  /// 加个图标至少明确「这是一条链接」。
+  Widget _linkMark(ColorScheme scheme) {
+    return SizedBox(
+      width: 54,
+      child: Container(
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: scheme.onSurface.withOpacity(0.05),
+          borderRadius:
+              const BorderRadius.horizontal(left: Radius.circular(10)),
+        ),
+        child: Icon(
+          Icons.link_rounded,
+          size: 22,
+          color: scheme.onSurfaceVariant,
         ),
       ),
     );

@@ -49,7 +49,8 @@ void main() {
       final blocks = splitHtmlBlocks(resolveHtmlAssets(post));
       final repos = blocks.where((b) => b.isGithub).toList();
       expect(repos.length, 2);
-      expect(repos.every((b) => b.github!.repo == 'ListeningIsNotLinger'), isTrue);
+      expect(
+          repos.every((b) => b.github!.repo == 'ListeningIsNotLinger'), isTrue);
       expect(blocks.any((b) => b.isLink), isFalse);
       // 段落文字不能被吞掉
       expect(blocks.any((b) => b.isHtml && b.html.contains('MIT 开源')), isTrue);
@@ -71,6 +72,21 @@ void main() {
   });
 
   group('普通外链预览', () {
+    test('标题里的外链也切成预览卡（帖子 3832）', () {
+      const html = '<h2>立即体验&gt;&gt;&gt; '
+          '<a href="https://mornheisland.heycrab.xyz/?utm_source=stcn" '
+          'rel="ugc noopener nofollow" target="_blank">'
+          'https://mornheisland.heycrab.xyz/?utm_source=stcn</a></h2>';
+
+      final blocks = splitHtmlBlocks(resolveHtmlAssets(html));
+      final links = blocks.where((b) => b.isLink).toList();
+      expect(links.length, 1);
+      expect(links.first.link!.url,
+          'https://mornheisland.heycrab.xyz/?utm_source=stcn');
+      // 标题本身不能被吞掉
+      expect(blocks.any((b) => b.isHtml && b.html.contains('立即体验')), isTrue);
+    });
+
     test('标题只是域名、又没有描述和图时不出卡', () {
       expect(
         LinkPreviewService.isBareTitle(
