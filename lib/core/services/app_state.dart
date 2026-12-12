@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api_client.dart';
+import '../card_prefs.dart';
 import '../config.dart';
 import '../theme_presets.dart';
 import 'forum_service.dart';
@@ -149,6 +150,8 @@ class SettingsState extends ChangeNotifier {
   bool _haptics = true;
   bool _autoCheckUpdate = true;
   bool _showDiscussionTags = true;
+  CardTagPosition _cardTagPosition = CardTagPosition.afterAuthor;
+  bool _showCardExcerpt = true;
   List<String> _recentSearches = [];
 
   ThemeMode get themeMode => _themeMode;
@@ -162,6 +165,8 @@ class SettingsState extends ChangeNotifier {
   bool get hapticsEnabled => _haptics;
   bool get autoCheckUpdate => _autoCheckUpdate;
   bool get showDiscussionTags => _showDiscussionTags;
+  CardTagPosition get cardTagPosition => _cardTagPosition;
+  bool get showCardExcerpt => _showCardExcerpt;
   List<String> get recentSearches => List.unmodifiable(_recentSearches);
 
   Future<void> load() async {
@@ -184,6 +189,12 @@ class SettingsState extends ChangeNotifier {
     _haptics = prefs.getBool(AppConfig.kHaptics) ?? true;
     _autoCheckUpdate = prefs.getBool(AppConfig.kAutoCheckUpdate) ?? true;
     _showDiscussionTags = prefs.getBool(AppConfig.kShowDiscussionTags) ?? true;
+    final tagPos = prefs.getString(AppConfig.kCardTagPosition);
+    _cardTagPosition = CardTagPosition.values.firstWhere(
+      (e) => e.name == tagPos,
+      orElse: () => CardTagPosition.afterAuthor,
+    );
+    _showCardExcerpt = prefs.getBool(AppConfig.kShowCardExcerpt) ?? true;
     _recentSearches = prefs.getStringList(AppConfig.kRecentSearches) ?? [];
     notifyListeners();
   }
@@ -243,6 +254,20 @@ class SettingsState extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(AppConfig.kShowDiscussionTags, value);
+  }
+
+  Future<void> setCardTagPosition(CardTagPosition position) async {
+    _cardTagPosition = position;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(AppConfig.kCardTagPosition, position.name);
+  }
+
+  Future<void> setShowCardExcerpt(bool value) async {
+    _showCardExcerpt = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(AppConfig.kShowCardExcerpt, value);
   }
 
   Future<void> addRecentSearch(String query) async {
