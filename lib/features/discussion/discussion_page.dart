@@ -116,24 +116,6 @@ class _DiscussionPageState extends State<DiscussionPage> {
   double _lastMaxExtent = 0;
   int _lastPostCount = 0;
 
-  /// 滚动位置的「内容锚点」：视口顶部附近的那一楼，以及它当时的屏幕 Y。
-  ///
-  /// 列表高度是惰性估算出来的，未构建的楼层被滑过时才用真实高度替换，
-  /// 总量一变，同一个 pixels 就指向了别的内容。与其去堵每一处高度变化，
-  /// 不如记住「屏幕上正对着的是哪一楼」，一旦发现它跑偏就拉回来。
-  int? _anchorFloor;
-  double _anchorOffset = 0;
-  double _anchorPixels = 0;
-  bool _restoringAnchor = false;
-
-  /// 上次纠正的时间点。给纠偏上频率闸门：ListView 一帧能滚几百像素，
-  /// 没有闸门时惯性滑动会每帧触发一次 jumpTo，把手势按住。
-  DateTime _lastAnchorFix = DateTime.fromMillisecondsSinceEpoch(0);
-
-  /// 锚点楼的像素高度。高度没变说明这一楼自身没变高变矮，
-  /// 屏幕位置却偏了，才可能是别处插入内容把它顶走。
-  double _anchorExtent = 0;
-
   @override
   void initState() {
     super.initState();
@@ -275,8 +257,6 @@ class _DiscussionPageState extends State<DiscussionPage> {
     _lastMaxExtent = maxExtent;
     _lastPostCount = _posts.length;
 
-    _trackAnchor(position);
-
     if (pixels >= position.maxScrollExtent - 400) {
       _loadMore();
     }
@@ -293,105 +273,6 @@ class _DiscussionPageState extends State<DiscussionPage> {
       setState(() => _showAppBarTitle = shouldShow);
     }
     _updateCurrentFloor();
-  }
-
-  /// 记录「视口顶部正对着哪一楼」，并在列表高度变化后把它拉回原位。
-  ///
-  /// 这是对「复位」最直接的兜底：不管高度是被懒构建重算、图片撑开还是
-  /// 分页补偿弄乱的，只要用户正在看的那一楼还在，就把它放回原来的屏幕
-  /// 位置。用户手指按着的时候只更新基准、不动位置，避免和手势抢。
-  void _trackAnchor(ScrollPosition position) {
-    if (_restoringAnchor) return;
-    final dragging =
-        position.activity.runtimeType.toString() == 'DragScrollActivity';
-
-    final viewportBox =
-        position.context.storageContext.findRenderObject() as RenderBox?;
-    if (viewportBox == null || !viewportBox.attached) return;
-    final viewportTop = viewportBox.localToGlobal(Offset.zero).dy;
-
-    // 取「顶部已经越过视口上沿的最后一楼」，它才是此刻贴着视口顶部的那层。
-    int? found;
-    double foundTop = 0;
-    for (final n in _sortedFloors) {
-      final ctx = _keys[n]?.currentContext;
-      if (ctx == null) continue;
-      final box = ctx.findRenderObject() as RenderBox?;
-      if (box == null || !box.attached || !box.hasSize) continue;
-      final top = box.localToGlobal(Offset.zero).dy;
-      if (top <= viewportTop + 1) {
-        found = n;
-        foundTop = top;
-      }
-    }
-    if (found == null) return;
-    final offset = foundTop - viewportTop;
-
-    if (dragging) {
-      _anchorFloor = found;
-      _anchorOffset = offset;
-      _anchorPixels = position.pixels;
-      _anchorExtent = _anchorHeightOf(found);
-      return;
-    }
-
-    final prev = _anchorFloor;
-    final prevOffset = _anchorOffset;
-    final prevPixels = _anchorPixels;
-    final prevExtent = _anchorExtent;
-    final extentNow = _anchorHeightOf(found);
-    _anchorFloor = found;
-    _anchorOffset = offset;
-    _anchorPixels = position.pixels;
-    _anchorExtent = extentNow;
-
-    // 只有「同一楼、自身高度没变、却在屏幕上挪了位置」才值得纠偏。
-    //
-    // 上一版判据是 pixelsMoved < 1，回弹时 pixels 必然会变，条件永远为假，
-    // 等于从来没生效过；反过来写成 > 1 又会把惯性滑动当成复位——fling 时
-    // 顶楼能在同一楼里停留十几帧、每帧 pixels 都在变，那样会每帧把用户
-    // 的手势拽回来。所以这里换成语义更准的三重判据：
-    //
-    //   1. 锚点楼没变（还在看同一层）；
-    //   2. 这一楼自身高度没变（不是它膨胀/收缩把别处顶走）；
-    //   3. 它在屏幕上的位置偏了超过 8px。
-    //
-    // 正常滑动时顶楼会不停切换，第 1 条就不成立，不会误判。
-    if (prev != found) return;
-    if (prevExtent <= 0 || (extentNow - prevExtent).abs() > 1) return;
-    if ((DateTime.now().difference(_lastAnchorFix)).inMilliseconds < 300) {
-      return;
-    }
-    final drift = offset - prevOffset;
-    if (drift.abs() < 8) return;
-    // 偏得比一整屏还多，多半是用户刚跳转或手势还没结算，别硬拽。
-    final viewportHeight = position.viewportDimension;
-    if (drift.abs() > viewportHeight) return;
-
-    _restoringAnchor = true;
-    _expectingJump = true;
-    _lastAnchorFix = DateTime.now();
-    position.jumpTo(
-      (position.pixels + drift).clamp(0.0, position.maxScrollExtent),
-    );
-    AppLogger.instance.i(
-      'scroll',
-      '锚点纠偏 ${drift.toStringAsFixed(0)}px',
-      detail: 'floor=$found offset=${offset.toStringAsFixed(0)} '
-          'pixelsMoved=${(position.pixels - prevPixels).abs().toStringAsFixed(0)}',
-    );
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _restoringAnchor = false;
-    });
-  }
-
-  /// 取某一楼当前的布局高度，取不到时返回 0。
-  double _anchorHeightOf(int number) {
-    final ctx = _keys[number]?.currentContext;
-    if (ctx == null) return 0;
-    final box = ctx.findRenderObject() as RenderBox?;
-    if (box == null || !box.attached || !box.hasSize) return 0;
-    return box.size.height;
   }
 
   /// 楼层号升序缓存，key 数量变化（翻页）时才重排。
