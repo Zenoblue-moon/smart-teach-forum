@@ -1122,7 +1122,7 @@ class _LazyMountState extends State<_LazyMount> {
   }
 }
 
-class _HtmlImage extends StatelessWidget {
+class _HtmlImage extends StatefulWidget {
   const _HtmlImage({Key? key, required this.url, required this.onTap})
       : super(key: key);
 
@@ -1130,39 +1130,98 @@ class _HtmlImage extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  State<_HtmlImage> createState() => _HtmlImageState();
+}
+
+class _HtmlImageState extends State<_HtmlImage> {
+  /// 图片宽高比（w / h）。解码后从全局 [_imageRatioCache] 拿到；比例未知
+  /// 前为 null，高度先用 galleryContentHeight 兜底（与懒挂载占位一致）。
+  double? _ratio;
+  bool _probing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final cached = _imageRatioCache[widget.url];
+    if (cached != null) _ratio = cached;
+  }
+
+  /// 比例未知时触发一次解码，拿到宽高比写进全局缓存并更新高度。
+  ///
+  /// 用与显示一致的 maxWidth 解码，磁盘缓存键相同，不会重复下载。
+  void _ensureRatio(double w) {
+    if (_ratio != null || _probing) return;
+    _probing = true;
+    final decodeWidth = (w * 2).round().clamp(480, 1600);
+    final stream = CachedNetworkImageProvider(
+      widget.url,
+      maxWidth: decodeWidth,
+      cacheManager: AppImageCache.manager,
+    ).resolve(const ImageConfiguration());
+    var done = false;
+    late final ImageStreamListener listener;
+    listener = ImageStreamListener(
+      (info, _) {
+        if (done) return;
+        done = true;
+        stream.removeListener(listener);
+        final iw = info.image.width.toDouble();
+        final ih = info.image.height.toDouble();
+        if (iw <= 0 || ih <= 0) return;
+        final r = iw / ih;
+        _imageRatioCache[widget.url] = r;
+        if (mounted) setState(() => _ratio = r);
+      },
+      onError: (_, __) {
+        if (done) return;
+        done = true;
+        stream.removeListener(listener);
+      },
+    );
+    stream.addListener(listener);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: GestureDetector(
-        onTap: onTap,
+        onTap: widget.onTap,
         onLongPress: () => _saveImage(context),
         behavior: HitTestBehavior.opaque,
         child: ClipRRect(
           borderRadius: BorderRadius.circular(8),
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final w =
-                  constraints.maxWidth.isFinite && constraints.maxWidth > 0
-                      ? constraints.maxWidth
-                      : MediaQuery.of(context).size.width;
-              // 高度固定为 galleryContentHeight：和外面懒挂载占位、图库块
-              // 完全同一个纯函数。图片加载前后高度恒等，列表回收重建也不跳。
-              final fixedH = galleryContentHeight(w);
+              final w = constraints.maxWidth.isFinite && constraints.maxWidth > 0
+                  ? constraints.maxWidth
+                  : MediaQuery.of(context).size.width;
+              _ensureRatio(w);
+              // 高度按图片真实比例撑开：横图不再上下留白，竖图自然撑满居中。
+              // 比例未知前用 galleryContentHeight 兜底，和懒挂载占位一致。
+              final double h;
+              if (_ratio == null) {
+                h = galleryContentHeight(w);
+              } else {
+                final r = _ratio!.clamp(0.4, 2.5);
+                h = (w / r).clamp(60.0, 1200.0);
+              }
               return ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: w),
                 child: SizedBox(
-                  height: fixedH,
+                  width: w,
+                  height: h,
                   child: CachedNetworkImage(
-                    imageUrl: url,
+                    imageUrl: widget.url,
                     cacheManager: AppImageCache.manager,
                     maxWidthDiskCache: (w * 2).round().clamp(480, 1600),
                     memCacheWidth: (w * 2).round().clamp(480, 1600),
                     fit: BoxFit.contain,
-                    alignment: Alignment.centerLeft,
+                    alignment: Alignment.center,
                     placeholder: (_, __) => Container(
                       width: w,
-                      height: fixedH,
+                      height: h,
                       color: scheme.onSurface.withOpacity(0.06),
                       alignment: Alignment.center,
                       child: const SizedBox(
@@ -1173,7 +1232,7 @@ class _HtmlImage extends StatelessWidget {
                     ),
                     errorWidget: (_, __, ___) => Container(
                       width: w,
-                      height: fixedH,
+                      height: h,
                       color: scheme.onSurface.withOpacity(0.06),
                       alignment: Alignment.center,
                       child: Icon(Icons.broken_image_outlined,
@@ -1198,7 +1257,7 @@ class _HtmlImage extends StatelessWidget {
         duration: Duration(seconds: 1),
       ),
     );
-    final ok = await ImageSaver.saveFromUrl(url);
+    final ok = await ImageSaver.saveFromUrl(widget.url);
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(
       SnackBar(content: Text(ok ? '已保存到相册' : '保存失败，请检查存储权限')),

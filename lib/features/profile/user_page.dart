@@ -158,7 +158,9 @@ class _UserPageState extends State<UserPage>
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                // 顶部留白拉大，标题「关注 xxx」不再顶死面板上边缘，
+                // 与下方选项的留白对称，给标题呼吸空间。
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
                 child: Text(
                   '关注 ${_user.displayName}',
                   style: const TextStyle(
@@ -277,7 +279,7 @@ class _UserPageState extends State<UserPage>
                 expandedHeight: 440,
                 elevation: innerBoxIsScrolled ? 4 : 0,
                 backgroundColor: scheme.primary,
-                foregroundColor: Colors.white,
+                foregroundColor: scheme.onPrimary,
                 title: AnimatedOpacity(
                   opacity: innerBoxIsScrolled ? 1 : 0,
                   duration: const Duration(milliseconds: 200),
@@ -303,7 +305,7 @@ class _UserPageState extends State<UserPage>
                     IconButton(
                       icon: Icon(
                         ignored ? Icons.person_add_alt_1 : Icons.block,
-                        color: Colors.white,
+                        color: scheme.onPrimary,
                       ),
                       tooltip: ignored ? '取消屏蔽' : '屏蔽此用户',
                       onPressed: () => _toggleIgnore(u, ignored),
@@ -365,10 +367,10 @@ class _UserPageState extends State<UserPage>
                   // 右侧留出等量空白，不再额外往右偏。
                   padding: const EdgeInsets.only(left: 4, right: 4),
                   labelPadding:
-                      const EdgeInsets.symmetric(horizontal: 10),
-                  labelColor: Colors.white,
-                  unselectedLabelColor: Colors.white70,
-                  indicatorColor: Colors.white,
+                      const EdgeInsets.symmetric(horizontal: 16),
+                  labelColor: scheme.onPrimary,
+                  unselectedLabelColor: scheme.onPrimary.withOpacity(0.7),
+                  indicatorColor: scheme.onPrimary,
                   tabs: const [
                     Tab(text: '回复'),
                     Tab(text: '主题'),
@@ -611,7 +613,7 @@ class _UserPageState extends State<UserPage>
             height: 14,
             child: CircularProgressIndicator(
               strokeWidth: 2,
-              color: active ? scheme.onSurfaceVariant : Colors.white,
+              color: active ? scheme.onSurfaceVariant : scheme.onPrimary,
             ),
           )
         : Text(
