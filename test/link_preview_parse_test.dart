@@ -14,6 +14,18 @@ void main() {
       expect(blocks.where((b) => b.isHtml).length, 1);
     });
 
+    test('列表项外链不切块，保留完整列表给渲染层画卡片', () {
+      const html = '<ul>'
+          '<li><p>项目地址：<a href="https://github.com/svenstaro/genact">'
+          'svenstaro/genact</a></p></li>'
+          '<li><p>开发者：Sven-Hendrik Haase</p></li>'
+          '</ul>';
+      final blocks = splitHtmlBlocks(html);
+      expect(blocks.length, 1);
+      expect(blocks.single.isHtml, isTrue);
+      expect(blocks.single.html, html);
+    });
+
     test('站内跳转 / 图片 / 网盘按钮不出卡', () {
       const html = '<p><a href="https://forum.smart-teach.cn/d/27">帖子</a></p>'
           '<p><a href="https://example.com/a.png">截图</a></p>'

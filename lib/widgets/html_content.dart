@@ -285,9 +285,26 @@ class _HtmlContentState extends State<HtmlContent> {
         'a': (RenderContext context, Widget parsedChild) {
           final tree = context.tree;
 
+          final href = tree.attributes['href'] ?? '';
+          // 列表里的外链仍显示预览卡，但不能由块级切块处理：必须在完整的
+          // <ul>/<ol> 中渲染，否则项目符号与后续列表项都会错位。
+          if (_isListPreviewLink(tree, href)) {
+            final depth = _listDepth(tree.element);
+            final label = (tree.element?.text ?? '').trim();
+            return WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: _LinkPreviewCard(
+                info: LinkPreviewInfo(url: href, label: label),
+                width: (MediaQuery.of(context.buildContext).size.width -
+                        64 -
+                        depth * 20)
+                    .clamp(180.0, 520.0),
+              ),
+            );
+          }
+
           if (!tree.elementClasses.contains('PostMention')) return null;
 
-          final href = tree.attributes['href'] ?? '';
           final name = (tree.element?.text ?? '').trim();
 
           return WidgetSpan(
@@ -453,8 +470,16 @@ class _HtmlContentState extends State<HtmlContent> {
           backgroundColor: scheme.primary.withOpacity(0.08),
           fontWeight: FontWeight.bold,
         ),
-        'ul': Style(margin: const EdgeInsets.only(left: 18, top: 4, bottom: 8)),
-        'ol': Style(margin: const EdgeInsets.only(left: 18, top: 4, bottom: 8)),
+        'ul': Style(
+          margin: const EdgeInsets.only(left: 18, top: 4, bottom: 8),
+          padding: EdgeInsets.zero,
+        ),
+        'ol': Style(
+          margin: const EdgeInsets.only(left: 18, top: 4, bottom: 8),
+          padding: EdgeInsets.zero,
+        ),
+        // 项目符号放在首行内，避免列表项含卡片/多段内容时外侧符号垂直居中。
+        'li': Style(listStylePosition: ListStylePosition.INSIDE),
         'h1': Style(fontSize: const FontSize(22), fontWeight: FontWeight.bold),
         'h2': Style(fontSize: const FontSize(20), fontWeight: FontWeight.bold),
         'h3': Style(fontSize: const FontSize(18), fontWeight: FontWeight.bold),
@@ -2075,6 +2100,35 @@ class _GithubRepoCardState extends State<_GithubRepoCard> {
       ),
     );
   }
+}
+
+/// 链接祖先链上的列表项数量，用于给列表内卡片预留缩进宽度。
+int _listDepth(dynamic element) {
+  var depth = 0;
+  dynamic node = element;
+  while (node != null) {
+    final name = node.localName?.toString().toLowerCase();
+    if (name == 'li') depth++;
+    node = node.parent;
+  }
+  return depth;
+}
+
+/// 只给列表中的普通外链使用行内卡片；站内跳转、图片、嵌入与特殊链接除外。
+bool _isListPreviewLink(StyledElement tree, String href) {
+  if (_listDepth(tree.element) == 0 || !href.startsWith('http')) return false;
+  if (href.toLowerCase().contains('forum.smart-teach.cn')) return false;
+  if (RegExp(r'\.(png|jpe?g|gif|webp|bmp|avif|svg)(\?|#|$)',
+          caseSensitive: false)
+      .hasMatch(href)) {
+    return false;
+  }
+  return !tree.elementClasses.any((c) =>
+      c == 'PostMention' ||
+      c == 'UserMention' ||
+      c == 'TagMention' ||
+      c == 'github-embed' ||
+      c == 'cloud_button');
 }
 
 class _LinkPreviewCard extends StatefulWidget {

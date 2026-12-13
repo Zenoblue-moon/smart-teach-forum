@@ -1221,7 +1221,9 @@ List<HtmlBlock> _splitLinkParagraphs(String html, _LinkPreviewBudget budget) {
   for (final m in paragraphs) {
     final paragraph = m.group(0) ?? '';
     final urls = _linkPreviewUrls(paragraph);
-    if (urls.isEmpty) continue;
+    // 列表项里的链接由渲染层在完整的 <ul>/<li> 中直接画卡片。这里若再
+    // 切成块，会把列表上下文切断，造成项目符号错位、后续列表项丢失缩进。
+    if (urls.isEmpty || _insideList(html, m.start)) continue;
 
     final before = html.substring(cursor, m.start);
     if (_hasVisibleContent(before)) blocks.add(HtmlBlock.html(before));
@@ -1232,6 +1234,16 @@ List<HtmlBlock> _splitLinkParagraphs(String html, _LinkPreviewBudget budget) {
   final tail = html.substring(cursor);
   if (_hasVisibleContent(tail)) blocks.add(HtmlBlock.html(tail));
   return blocks;
+}
+
+/// 段落是否位于 ul/ol 内。只统计标签，不解析正文，避免重复 DOM 开销。
+bool _insideList(String html, int position) {
+  var depth = 0;
+  final tags = RegExp(r'<(/?)(ul|ol)\b[^>]*>', caseSensitive: false);
+  for (final m in tags.allMatches(html.substring(0, position))) {
+    depth += m.group(1) == '/' ? -1 : 1;
+  }
+  return depth > 0;
 }
 
 /// 段落的外层标签名（`p`、`h2`…），认不出时按段落处理。
