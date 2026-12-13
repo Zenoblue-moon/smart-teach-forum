@@ -1727,7 +1727,10 @@ class PostTile extends StatelessWidget {
                       style: TextStyle(
                           fontSize: 13, color: scheme.onSurfaceVariant),
                     ),
-                    if (onEditHistory != null || onDelete != null)
+                    if (onEdit != null ||
+                        onEditHistory != null ||
+                        onDelete != null ||
+                        onReport != null)
                       _floorMenu(scheme),
                   ],
                 ),
@@ -1849,7 +1852,7 @@ class PostTile extends StatelessWidget {
     }
   }
 
-  /// 楼层右上角的「更多」菜单：编辑记录 / 删除。
+  /// 楼层右上角的「更多」菜单：编辑 / 编辑记录 / 举报 / 删除。
   Widget _floorMenu(ColorScheme scheme) {
     return PopupMenuButton<String>(
       icon: Icon(Icons.more_horiz, size: 18, color: scheme.onSurfaceVariant),
