@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -28,8 +26,9 @@ class _CheckinBannerState extends State<CheckinBanner> {
   bool _loading = true;
   bool _checking = false;
   bool _justCheckedIn = false;
-  bool _hidden = false;
-  Timer? _hideTimer;
+
+  /// 上一次 build 看到的登录状态：用来发现「刚登录 / 刚退出」。
+  bool? _lastLoggedIn;
 
   @override
   void initState() {
@@ -37,15 +36,11 @@ class _CheckinBannerState extends State<CheckinBanner> {
     _load();
   }
 
-  @override
-  void dispose() {
-    _hideTimer?.cancel();
-    super.dispose();
-  }
-
   Future<void> _load() async {
     final auth = context.read<AuthState>();
-    if (!auth.isLoggedIn || auth.userId == null) {
+    // 不卡本地 userId：WebView 登录偶尔只落了 cookie，没有 userId，
+    // 但会话本身是好的，照样能问到当前用户。
+    if (!auth.isLoggedIn) {
       if (mounted) setState(() => _loading = false);
       return;
     }
@@ -64,11 +59,12 @@ class _CheckinBannerState extends State<CheckinBanner> {
   Future<void> _checkIn() async {
     final auth = context.read<AuthState>();
     final user = _user;
-    if (user == null || auth.userId == null || _checking) return;
+    final userId = auth.userId ?? user?.id;
+    if (user == null || userId == null || _checking) return;
     setState(() => _checking = true);
     try {
       final updated = await ForumService.instance.checkIn(
-        auth.userId!,
+        userId,
         continuous: user.canCheckinContinuous,
         currentContinuous: user.totalContinuousCheckIn,
       );
@@ -77,9 +73,6 @@ class _CheckinBannerState extends State<CheckinBanner> {
         _user = updated;
         _checking = false;
         _justCheckedIn = true;
-      });
-      _hideTimer = Timer(const Duration(seconds: 5), () {
-        if (mounted) setState(() => _hidden = true);
       });
     } catch (e) {
       if (!mounted) return;
@@ -104,18 +97,36 @@ class _CheckinBannerState extends State<CheckinBanner> {
     final auth = context.watch<AuthState>();
     final user = _user;
     final canCheckin = user?.canCheckin ?? false;
+    final continuous = user?.totalContinuousCheckIn ?? 0;
 
-    final visible = !_hidden &&
-        !_loading &&
-        auth.isLoggedIn &&
-        (canCheckin || _justCheckedIn);
+    // 登录状态变了（刚在 WebView 里登录回来 / 退出登录）就重新拉一次。
+    // initState 只拉一次，之后不重试的话，登录后横幅要等冷启动才出现。
+    final logged = auth.isLoggedIn;
+    if (_lastLoggedIn != null && _lastLoggedIn != logged) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        setState(() {
+          _user = null;
+          _loading = true;
+          _justCheckedIn = false;
+        });
+        _load();
+      });
+    }
+    _lastLoggedIn = logged;
+
+    // 今日已签到（或刚签完）也给一行紧凑状态条：功能得让人看得见，
+    // 而且连续天数本身也是信息。从没签到过且扩展没开时不占位。
+    final checkedIn = !canCheckin && (_justCheckedIn || continuous > 0);
+    final visible =
+        !_loading && auth.isLoggedIn && user != null && (canCheckin || checkedIn);
 
     return AnimatedSize(
       duration: const Duration(milliseconds: 450),
       curve: Curves.easeOutCubic,
       alignment: Alignment.topCenter,
-      child: visible && user != null
-          ? _buildCard(context, auth, user, _justCheckedIn)
+      child: visible
+          ? _buildCard(context, auth, user, !canCheckin)
           : const SizedBox(width: double.infinity, height: 0),
     );
   }
@@ -190,6 +201,8 @@ class _CheckinBannerState extends State<CheckinBanner> {
           ),
         ),
         Column(
+          // 高度跟着内容走：放进 Column / Expanded 时也不会把整屏撑满。
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(

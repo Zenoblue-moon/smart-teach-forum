@@ -121,19 +121,39 @@ class DiscussionCard extends StatelessWidget {
                 // 时间不在这条线上，它挪到了卡片右下角（Stack 里的 Positioned）。
                 LayoutBuilder(
                   builder: (context, constraints) {
-                    // 这一行除了名字和板块，还有头像、两枚数据块及它们之间的
-                    // 间距。先把这些固定占用扣掉，剩下的都留给板块——板块用
-                    // 官方全名（「问题求助专区」不再缩成「问题求助」），名字
-                    // 再分剩下的；只有超长板块名才会内部省略。
+                    // 这一行要分给：头像、名字、板块胶囊、AI 图标、两枚数据块
+                    // 以及它们之间的间距。以前这些是按 130 / 34 拍脑袋估的，
+                    // 带 AI 标的帖子在 360 宽屏上只剩 60px 给板块，「综合辅助
+                    // 工具」被截成「综合辅…」。现在按实际字号量一遍：数字宽度、
+                    // 图标宽度都算准，剩下的全给板块，只有名字真的放不下
+                    // （< 48px）才让板块让位。
+                    final scale = MediaQuery.textScaleFactorOf(context);
+                    // 测量用的字体必须和真正渲染的一致（测试环境默认 Ahem，
+                    // 不显式带上 family 会量出完全不同的宽度）。
+                    final family =
+                        DefaultTextStyle.of(context).style.fontFamily;
+                    final hasTag = showTags &&
+                        tagPosition == CardTagPosition.afterAuthor &&
+                        (boardTag ?? childTag) != null;
+                    final hasAi = showTags && aiTag != null;
+
                     final leading = discussion.author != null ? 32.0 : 0.0;
-                    final metrics = 130.0 +
-                        (showTags && aiTag != null ? 34.0 : 0.0);
-                    const minNameWidth = 72.0;
-                    final chipMax = (constraints.maxWidth -
-                            leading -
-                            metrics -
-                            minNameWidth)
-                        .clamp(60.0, constraints.maxWidth);
+                    final metricsW =
+                        _metricWidth(discussion.commentCount, scale, family) +
+                            4 +
+                            _metricWidth(discussion.views, scale, family);
+                    final fixed = leading +
+                        (hasTag ? 6.0 : 0.0) +
+                        (hasAi ? 4.0 + _aiChipWidth : 0.0) +
+                        6.0 +
+                        metricsW;
+
+                    const minNameWidth = 48.0;
+                    // 板块最多占这一行的 60%：名字再长也要留出能认出人的
+                    // 开头；超长英文板名（InkCanvasForClass …）在这里兜底。
+                    final tagCap = constraints.maxWidth * 0.6;
+                    final raw = constraints.maxWidth - fixed - minNameWidth;
+                    final chipMax = raw.clamp(36.0, tagCap);
                     final boardOrChild = boardTag ?? childTag;
 
                     return Row(
@@ -372,7 +392,7 @@ class _Metric extends StatelessWidget {
               size: 13, color: scheme.onSurfaceVariant.withOpacity(0.75)),
           const SizedBox(width: 4),
           Text(
-            value > 999 ? '${(value / 1000).toStringAsFixed(1)}k' : '$value',
+            _metricText(value),
             style: TextStyle(
               fontSize: 11.5,
               fontWeight: FontWeight.w600,
@@ -384,3 +404,43 @@ class _Metric extends StatelessWidget {
     );
   }
 }
+
+
+/// 数据 chip 里那串数字（4 位以上缩成 1.2k）。
+String _metricText(int value) =>
+    value > 999 ? '${(value / 1000).toStringAsFixed(1)}k' : '$value';
+
+/// 按实际字号量一段文字的单行宽度，用于底栏的宽度分配。
+double _measureText(
+  String text,
+  TextStyle style,
+  double textScaleFactor,
+  String? fontFamily,
+) {
+  final painter = TextPainter(
+    text: TextSpan(
+      text: text,
+      style: fontFamily == null ? style : style.copyWith(fontFamily: fontFamily),
+    ),
+    maxLines: 1,
+    textDirection: TextDirection.ltr,
+    textScaleFactor: textScaleFactor,
+  )..layout();
+  return painter.width;
+}
+
+/// 一枚数据 chip 的宽度：左右各 6 内边距 + 13 图标 + 4 间隙 + 数字。
+double _metricWidth(int value, double textScaleFactor, String? fontFamily) {
+  return 12.0 +
+      13.0 +
+      4.0 +
+      _measureText(
+        _metricText(value),
+        const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+        textScaleFactor,
+        fontFamily,
+      );
+}
+
+/// AI 胶囊只画一个图标：6 + 6 内边距 + 12 图标 + 0.8 描边（两侧）。
+const double _aiChipWidth = 25.6;

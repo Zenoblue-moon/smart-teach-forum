@@ -281,27 +281,61 @@ class ApiClient {
     }
   }
 
+  /// 当前登录用户对象（`/api` 里的 `data.attributes.actor`）。
+  ///
+  /// Flarum 把当前用户放在 **attributes** 里的内嵌 users 资源里，不是
+  /// `relationships.actor`。以前只读 relationships，未登录时那次抓包看着
+  /// 一切正常（actor 本来就是 null），登录后却永远拿不到用户——首页的
+  /// 签到横幅因此从不出现。
+  static Map<String, dynamic>? _actorOf(Map<String, dynamic> raw) {
+    final data = raw['data'];
+    if (data is! Map) return null;
+    final attrs = data['attributes'];
+    if (attrs is! Map) return null;
+    final actor = attrs['actor'];
+    return actor is Map ? Map<String, dynamic>.from(actor) : null;
+  }
+
+  /// 当前登录用户的 id：优先 attributes.actor，兼容 relationships.actor。
+  static String? _actorIdOf(Map<String, dynamic> raw) {
+    final actor = _actorOf(raw);
+    final fromAttr = actor?['id']?.toString();
+    if (fromAttr != null && fromAttr.isNotEmpty) return fromAttr;
+
+    final data = raw['data'];
+    if (data is! Map) return null;
+    final rel = data['relationships'];
+    if (rel is! Map) return null;
+    final actorRel = rel['actor'];
+    if (actorRel is! Map) return null;
+    final ident = actorRel['data'];
+    if (ident is! Map) return null;
+    final id = ident['id']?.toString();
+    return (id == null || id.isEmpty) ? null : id;
+  }
+
   /// 通过当前会话获取登录用户（含签到等仅本人可见属性）。
   ///
-  /// 读取 `/api` 的 `data.relationships.actor`，并从 `included` 中取出完整
-  /// 用户对象；未登录或请求失败返回 null。
+  /// 优先用 `included` 里那份（字段最全，含 groups），拿不到再用
+  /// `attributes.actor` 自身；未登录或请求失败返回 null。
   Future<ForumUser?> fetchSessionUser() async {
     try {
       final doc = await get('');
-      final data = doc.data;
-      final actor = data?['relationships']?['actor']?['data'];
-      final userId = (actor is Map) ? actor['id']?.toString() : null;
-      if (userId == null || userId.isEmpty) return null;
+      final userId = _actorIdOf(doc.raw);
+      if (userId == null) return null;
+
       final included = doc.raw['included'];
       if (included is List) {
         for (final inc in included) {
           if (inc is Map &&
               inc['type'] == 'users' &&
-              inc['id'].toString() == userId) {
+              inc['id']?.toString() == userId) {
             return ForumUser.fromJson(Map<String, dynamic>.from(inc));
           }
         }
       }
+      final actor = _actorOf(doc.raw);
+      if (actor != null) return ForumUser.fromJson(actor);
     } catch (_) {
       // ignore
     }
@@ -312,8 +346,8 @@ class ApiClient {
   ///
   /// FoF Passport 的 SSO 回调页是「关闭弹窗」脚本（白屏），
   /// 不含 `flarum-json-payload`，因此这里直接读 `/api` 的
-  /// `data.relationships.actor` 与 `included` 来兜底获取用户信息。
-  /// 返回 null 表示会话无效或请求失败。
+  /// `data.attributes.actor`（兼容 relationships.actor）与 `included`
+  /// 来兜底获取用户信息。返回 null 表示会话无效或请求失败。
   Future<Map<String, String>?> fetchSessionInfo(String cookie) async {
     try {
       final res = await _client.get(
@@ -327,10 +361,8 @@ class ApiClient {
       final csrf = res.headers['x-csrf-token'] ?? '';
       final json =
           jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
-      final data = json['data'] as Map<String, dynamic>?;
-      final actor = data?['relationships']?['actor']?['data'];
-      final userId = (actor is Map) ? actor['id']?.toString() : null;
-      if (userId == null || userId.isEmpty) return null;
+      final userId = _actorIdOf(json);
+      if (userId == null) return null;
 
       var username = '';
       var displayName = '';
@@ -340,13 +372,21 @@ class ApiClient {
         for (final inc in included) {
           if (inc is Map &&
               inc['type'] == 'users' &&
-              inc['id'].toString() == userId) {
+              inc['id']?.toString() == userId) {
             final a = inc['attributes'] as Map<String, dynamic>?;
             username = a?['username']?.toString() ?? '';
             displayName = a?['displayName']?.toString() ?? '';
             avatarUrl = a?['avatarUrl']?.toString() ?? '';
             break;
           }
+        }
+      }
+      if (username.isEmpty) {
+        final actorAttrs = _actorOf(json)?['attributes'];
+        if (actorAttrs is Map) {
+          username = actorAttrs['username']?.toString() ?? '';
+          displayName = actorAttrs['displayName']?.toString() ?? '';
+          avatarUrl = actorAttrs['avatarUrl']?.toString() ?? '';
         }
       }
 
