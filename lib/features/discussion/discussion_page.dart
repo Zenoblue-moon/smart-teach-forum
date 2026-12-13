@@ -104,6 +104,14 @@ class _DiscussionPageState extends State<DiscussionPage> {
   /// 程序自己主动定位（jumpTo）时置位，避免把主动跳转误记成异常位移。
   bool _expectingJump = false;
 
+  /// `_load()` 是否已经成功跑过至少一次。
+  ///
+  /// 不能用 `_posts.isEmpty` 判断「是不是首次加载」——`_ensureFloorLoaded`
+  /// 换页时会先 clear() 再 addAll()，中间那一瞬 `_posts` 是空的；如果此时
+  /// 恰好有刷新进来，就会误判成首次加载，把用户正在看的一整段楼层换成
+  /// 另一段（日志里「楼层 1-21」18 秒后变成「楼层 148-187」就是这么来的）。
+  bool _loadDone = false;
+
   /// 上一帧的列表总高度与楼层数，用来发现「数据没变但内容被顶走」。
   double _lastMaxExtent = 0;
   int _lastPostCount = 0;
@@ -337,7 +345,8 @@ class _DiscussionPageState extends State<DiscussionPage> {
     // 滚动位置随之清零。回复完成返回、下拉刷新等场景都会走 _load()，于是
     // 用户看到的就是「滑到中间、回了条消息、回来又被扔回第一楼」。
     // 已有内容时改为后台静默刷新，列表保持挂载，位置自然不动。
-    final firstLoad = _posts.isEmpty;
+    // 用「跑过没有」而不是「列表空不空」判断：换页过程中列表会瞬时为空。
+    final firstLoad = !_loadDone;
     if (firstLoad) {
       setState(() {
         _loading = true;
@@ -409,6 +418,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
           _hasMoreAfter = total > 0 ? lastN < total : raw.length >= 20;
           _loading = false;
         });
+        _loadDone = true;
       } else {
         // 静默刷新：原地更新，不重建列表。
         //
@@ -721,6 +731,15 @@ class _DiscussionPageState extends State<DiscussionPage> {
               total > 0 ? (visible.last.number ?? total) < total : true;
         });
         await WidgetsBinding.instance.endOfFrame;
+        // 换了一整段楼层，旧的滚动偏移已经没有意义：它指向的是上一段
+        // 内容里的某个位置，落到新段上就是随机位置（日志里 pixels 从
+        // 8069 直接撞上 first=139 的新段）。这里回到顶部，由调用方
+        // 随后用 _scrollToPost 精确对齐到目标楼层。
+        if (mounted && _scroll.hasClients && _scroll.position.pixels > 0) {
+          _expectingJump = true;
+          _scroll.jumpTo(0);
+          await WidgetsBinding.instance.endOfFrame;
+        }
       } catch (e, s) {
         AppLogger.instance.swallow('discussion_page', '_ensureFloorLoaded', e, s);
         // 失败时回退到顺序加载。
