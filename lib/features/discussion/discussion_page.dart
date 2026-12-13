@@ -68,6 +68,15 @@ class _DiscussionPageState extends State<DiscussionPage> {
   /// 上次持久化阅读进度的时间（节流用）。
   DateTime? _lastProgressSave;
 
+  /// 上次追踪视口楼层的时刻。
+  ///
+  /// `_updateCurrentFloor` 要对每个已渲染楼层做一次全局坐标换算，长贴里
+  /// 有几百层，跟着每个滚动事件跑就是白白吃帧；150ms 一次足够定位进度。
+  DateTime _lastFloorCheck = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// 楼层号升序缓存。滚动事件里每次 `keys.toList()..sort()` 是纯浪费。
+  List<int>? _floorOrder;
+
   @override
   void initState() {
     super.initState();
@@ -146,9 +155,23 @@ class _DiscussionPageState extends State<DiscussionPage> {
     _updateCurrentFloor();
   }
 
+  /// 楼层号升序缓存，key 数量变化（翻页）时才重排。
+  List<int> get _sortedFloors {
+    final cached = _floorOrder;
+    if (cached != null &&
+        cached.length == _keys.length &&
+        (cached.isEmpty || _keys.containsKey(cached.first))) {
+      return cached;
+    }
+    return _floorOrder = _keys.keys.toList()..sort();
+  }
+
   /// 追踪当前视口顶部的楼层号（用于快速跳转面板显示 x / y 条）。
   void _updateCurrentFloor() {
     if (!_scroll.hasClients || !mounted) return;
+    final now = DateTime.now();
+    if (now.difference(_lastFloorCheck).inMilliseconds < 150) return;
+    _lastFloorCheck = now;
     final position = _scroll.position;
     final viewportDim = position.viewportDimension;
     final viewportCtx = position.context.storageContext;
@@ -158,7 +181,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
         viewportBox.localToGlobal(Offset.zero).dy + viewportDim;
 
     int? current;
-    final numbers = _keys.keys.toList()..sort();
+    final numbers = _sortedFloors;
     for (final n in numbers) {
       final ctx = _keys[n]?.currentContext;
       if (ctx == null) continue;
@@ -171,9 +194,10 @@ class _DiscussionPageState extends State<DiscussionPage> {
       }
     }
     if (current != null && current != _currentFloor) {
-      final floor = current;
-      setState(() => _currentFloor = floor);
-      _persistProgress(floor);
+      // 只记录位置，不 setState：楼层变化在滚动时非常频繁，重建整页会让
+      // 每个可见楼层把正文 HTML 重新解析一遍，这正是长文滚动卡顿的来源。
+      _currentFloor = current;
+      _persistProgress(current);
     }
   }
 

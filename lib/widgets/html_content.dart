@@ -22,7 +22,7 @@ import '../core/utils.dart';
 /// 特殊处理：
 /// - 楼层引用（PostMention）渲染为「回复图标 + 昵称」，点击跳转到对应楼层；
 /// - 普通链接、图片等按默认行为处理。
-class HtmlContent extends StatelessWidget {
+class HtmlContent extends StatefulWidget {
   const HtmlContent({
     Key? key,
     required this.html,
@@ -44,22 +44,75 @@ class HtmlContent extends StatelessWidget {
   /// 正文基础字号。紧凑场景（如楼层上的站务警告条）可以调小。
   final double baseFontSize;
 
+  @override
+  State<HtmlContent> createState() => _HtmlContentState();
+}
+
+class _HtmlContentState extends State<HtmlContent> {
+  // 这些 getter 让下面的渲染代码保持原样，同时保证「被缓存的 Html 控件」
+  // 里的闭包每次执行时读到的都是最新的回调，而不是创建那一刻的旧引用。
+  String get html => widget.html;
+  void Function(List<String> urls, int index)? get onImageTap =>
+      widget.onImageTap;
+  void Function(String, int)? get onFloorLink => widget.onFloorLink;
+  void Function(String)? get onUserLink => widget.onUserLink;
+  void Function(String, String, String)? get onTagTap => widget.onTagTap;
+  double get baseFontSize => widget.baseFontSize;
+
+  /// 正文预处理结果（块切分 + 图片列表）。
+  ///
+  /// 纯字符串运算，但一篇长文要跑十几趟正则，随父级 setState 反复执行
+  /// 就是白烧 CPU：PostTile 在点赞、表情、楼层变化时都会重建。
+  String? _preparedFor;
+  List<HtmlBlock> _blocks = const [];
+  List<String> _imageUrls = const [];
+
+  /// 缓存每段 HTML 的渲染控件：输入不变时返回同一个实例，Element 会直接
+  /// 命中 `child.widget == newWidget` 的短路，flutter_html 不再重新解析。
+  String _renderKey = '';
+  final Map<String, Widget> _htmlCache = {};
+
+  void _prepare() {
+    if (_preparedFor == widget.html) return;
+    _preparedFor = widget.html;
+    _imageUrls = extractImageUrls(widget.html);
+    _blocks = splitHtmlBlocks(resolveHtmlAssets(widget.html));
+    _htmlCache.clear();
+  }
+
+  /// 影响样式的外部参数（主题色、深浅色、字号、宽度、文字缩放、方向）。
+  /// 任一变化都必须让缓存失效，否则会留下上一套配色的旧控件。
+  String _signature(BuildContext context, double width) {
+    final scheme = Theme.of(context).colorScheme;
+    final mq = MediaQuery.of(context);
+    return '${scheme.brightness.index}/${scheme.primary.value}/'
+        '${scheme.onSurface.value}/${scheme.surface.value}/'
+        '${scheme.onSurfaceVariant.value}/${scheme.error.value}/'
+        '${scheme.outline.value}/${baseFontSize}/${width.round()}/'
+        '${mq.textScaleFactor}/${Directionality.of(context).index}';
+  }
+
   static final RegExp _floorRe = RegExp(r'/d/(\d+)(?:/(\d+))?');
   static final RegExp _userRe = RegExp(r'/u/([^/?#]+)');
   static final RegExp _tagRe = RegExp(r'/t/([^/?#]+)');
 
   @override
   Widget build(BuildContext context) {
-    // 图片地址只解析一次：原先每个 img 的 customRender 都全量正则扫描
-    // 整篇正文（多图帖子为 O(n²)），这里提取一次供所有图片复用。
-    final imageUrls = extractImageUrls(html);
-    final blocks = splitHtmlBlocks(resolveHtmlAssets(html));
+    _prepare();
+    final imageUrls = _imageUrls;
+    final blocks = _blocks;
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth.isFinite && constraints.maxWidth > 0
             ? constraints.maxWidth
             : MediaQuery.of(context).size.width - 32;
+
+        final signature = _signature(context, width);
+        if (signature != _renderKey) {
+          _renderKey = signature;
+          _htmlCache.clear();
+        }
 
         final children = <Widget>[];
         for (var i = 0; i < blocks.length; i++) {
@@ -136,7 +189,7 @@ class HtmlContent extends StatelessWidget {
               width: width,
             ));
           } else if (block.html.trim().isNotEmpty) {
-            children.add(_buildHtml(context, block.html, imageUrls));
+            children.addAll(_textBlocks(context, block.html, imageUrls, width));
           }
         }
 
@@ -151,6 +204,52 @@ class HtmlContent extends StatelessWidget {
         );
       },
     );
+  }
+
+  /// 普通 HTML 段：超过阈值就按顶层块级元素切开，首段立即渲染，
+  /// 其余滚到屏幕附近再解析。
+  ///
+  /// 两三万字的长文一次性丢给 flutter_html，首屏必须等整篇解析完才画得出
+  /// 第一行；切开之后首屏只解析前面几段，后面跟着滚动进度逐段补齐。
+  List<Widget> _textBlocks(
+    BuildContext context,
+    String segment,
+    List<String> imageUrls,
+    double width,
+  ) {
+    final chunks = splitLongHtml(segment);
+    if (chunks.length == 1) {
+      return [_htmlWidget(context, chunks.first, imageUrls)];
+    }
+    return [
+      _htmlWidget(context, chunks.first, imageUrls),
+      for (var i = 1; i < chunks.length; i++)
+        _LazyMount(
+          estimatedHeight: _estimateTextHeight(chunks[i], width),
+          child: _htmlWidget(context, chunks[i], imageUrls),
+        ),
+    ];
+  }
+
+  Widget _htmlWidget(
+    BuildContext context,
+    String segment,
+    List<String> imageUrls,
+  ) {
+    return _htmlCache.putIfAbsent(
+      segment,
+      () => _buildHtml(context, segment, imageUrls),
+    );
+  }
+
+  /// 懒挂载占位高度：按去标签后的字数估算行数。
+  ///
+  /// 只是给滚动条一个近似值——真正的误差由 [_LazyMount] 提前一屏挂载吸收。
+  double _estimateTextHeight(String chunk, double width) {
+    final text = chunk.replaceAll(RegExp(r'<[^>]*>'), '');
+    final perLine = (width / (baseFontSize * 0.56)).clamp(8.0, 200.0);
+    final lines = (text.length / perLine).ceil();
+    return (lines * baseFontSize * 1.6 + 20).clamp(80.0, 4000.0);
   }
 
   /// 渲染一段普通 HTML。

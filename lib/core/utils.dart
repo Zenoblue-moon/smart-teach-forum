@@ -1012,6 +1012,67 @@ List<HtmlBlock> splitHtmlBlocks(String html) {
   return _mergeImageRuns(blocks);
 }
 
+/// 顶层块级容器：内部出现切点会破坏结构，所以只在配平深度为 0 时下刀。
+const Set<String> _kHtmlContainers = {
+  'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th',
+  'blockquote', 'pre', 'div', 'section', 'article', 'figure', 'figcaption',
+  'dl', 'dt', 'dd', 'details', 'summary', 'math',
+};
+
+/// 可以安全下刀的顶层块级结束标签。
+const Set<String> _kHtmlCutTags = {
+  'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'pre', 'blockquote',
+  'table', 'figure', 'div', 'section', 'article', 'dl', 'details',
+};
+
+/// 空元素 / 自闭合标签，不参与深度计算。
+const Set<String> _kHtmlVoidTags = {
+  'br', 'img', 'hr', 'input', 'meta', 'link', 'source', 'wbr', 'col', 'area',
+  'base', 'embed', 'param', 'track',
+};
+
+/// 把超长正文按「顶层块级元素边界」切成若干段。
+///
+/// 目的：两三万字的帖子整块交给 flutter_html，首屏要等全篇解析完才画得出
+/// 第一行；切开之后首屏只解析第一段，其余随滚动逐段挂载。
+///
+/// 只在标签配平、切点位于顶层两个块级元素之间时才切：遇到畸形 HTML
+/// （深度变负、收尾仍未闭合、或根本切不出两段）就原样返回，宁可慢一点，
+/// 也不能把列表、引用、代码块从中间劈开。
+List<String> splitLongHtml(String html, {int chunkSize = 2400}) {
+  if (html.length <= chunkSize) return [html];
+
+  final tagRe = RegExp(r'<(/)?([a-zA-Z][\w:-]*)([^>]*?)(/)?>');
+  final chunks = <String>[];
+  var depth = 0;
+  var lastCut = 0;
+
+  for (final m in tagRe.allMatches(html)) {
+    final closing = m.group(1) == '/';
+    final name = (m.group(2) ?? '').toLowerCase();
+    final selfClosing =
+        (m.group(4) ?? '') == '/' || _kHtmlVoidTags.contains(name);
+
+    if (!selfClosing && _kHtmlContainers.contains(name)) {
+      depth += closing ? -1 : 1;
+      if (depth < 0) return [html];
+    }
+
+    if (closing && depth == 0 && _kHtmlCutTags.contains(name)) {
+      if (m.end - lastCut >= chunkSize) {
+        chunks.add(html.substring(lastCut, m.end));
+        lastCut = m.end;
+      }
+    }
+  }
+
+  if (depth != 0 || lastCut == 0) return [html];
+
+  final tail = html.substring(lastCut);
+  if (_hasVisibleContent(tail)) chunks.add(tail);
+  return chunks.length > 1 ? chunks : [html];
+}
+
 /// 把相邻的图片块合并成一组。
 ///
 /// 论坛里「连发多张图」很常见（一次贴六七张截图），一张一张竖着排会把正文
