@@ -30,6 +30,7 @@ class HtmlContent extends StatelessWidget {
     this.onFloorLink,
     this.onUserLink,
     this.onTagTap,
+    this.baseFontSize = 15,
   }) : super(key: key);
 
   final String html;
@@ -39,6 +40,9 @@ class HtmlContent extends StatelessWidget {
 
   /// 点正文里的板块胶囊：slug、显示名、官网色（可能为空）。
   final void Function(String slug, String name, String color)? onTagTap;
+
+  /// 正文基础字号。紧凑场景（如楼层上的站务警告条）可以调小。
+  final double baseFontSize;
 
   static final RegExp _floorRe = RegExp(r'/d/(\d+)(?:/(\d+))?');
   static final RegExp _userRe = RegExp(r'/u/([^/?#]+)');
@@ -263,7 +267,7 @@ class HtmlContent extends StatelessWidget {
         'body': Style(
           margin: EdgeInsets.zero,
           padding: EdgeInsets.zero,
-          fontSize: const FontSize(15),
+          fontSize: FontSize(baseFontSize),
           lineHeight: const LineHeight(1.6),
           color: scheme.onSurface,
         ),

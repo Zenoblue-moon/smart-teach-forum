@@ -555,6 +555,43 @@ class Post {
   bool? get canEdit => (attributes['canEdit'] ?? false) == true;
   bool? get canDelete => (attributes['canDelete'] ?? false) == true;
 
+  // --- the-turk/flarum-diff：编辑历史 ---
+
+  /// 该楼层的编辑次数（0 表示从未编辑，1 表示只有初始版本）。
+  int get revisionCount => _int(attributes['revisionCount']);
+
+  /// 当前用户是否有权查看编辑历史（未登录或权限不足时为 false）。
+  bool get canViewEditHistory =>
+      (attributes['canViewEditHistory'] ?? false) == true;
+
+  /// 当前用户是否有权删除某条编辑记录（管理员）。
+  bool get canDeleteEditHistory =>
+      (attributes['canDeleteEditHistory'] ?? false) == true;
+
+  // --- askvortsov/flarum-moderator-warnings：站务警告 ---
+
+  /// 该楼层关联的站务警告。
+  ///
+  /// 服务端只对「作者本人」或具备 `user.viewWarnings` 权限的登录用户
+  /// 输出 `warnings` 关系，因此未登录时这里恒为空 —— 天然满足
+  /// 「站务警告仅登录可见」。
+  List<WarningItem> get warnings {
+    final rel = _json['relationships'];
+    final out = <WarningItem>[];
+    if (rel is Map) {
+      final w = rel['warnings'];
+      if (w is Map && w['data'] is List) {
+        for (final ref in (w['data'] as List)) {
+          final full = _doc.ref(ref);
+          if (full == null) continue;
+          final item = WarningItem.fromJson(full, _doc);
+          if (!item.isHidden) out.add(item);
+        }
+      }
+    }
+    return out;
+  }
+
   /// 点赞数（若站点启用 likes 扩展）。
   int? get likesCount {
     final rel = _json['relationships'];
@@ -630,6 +667,98 @@ class Post {
       }
     }
     return list;
+  }
+}
+
+/// 站务警告（askvortsov/flarum-moderator-warnings）。
+///
+/// `public_comment` 为 HTML 片段，`private_comment` 仅管理组可见。
+class WarningItem {
+  WarningItem.fromJson(Map<String, dynamic> json, ApiDocument doc)
+      : id = json['id']?.toString() ?? '',
+        attributes = (json['attributes'] ?? const {}) as Map,
+        _doc = doc,
+        _json = json;
+
+  final String id;
+  final Map attributes;
+  final ApiDocument _doc;
+  final Map<String, dynamic> _json;
+
+  int get strikes => _int(attributes['strikes']);
+
+  /// 公开说明（HTML）。
+  String get publicComment =>
+      (attributes['public_comment'] ?? '').toString();
+
+  /// 仅管理组可见的内部说明（普通用户为 null）。
+  String? get privateComment => attributes['private_comment'] as String?;
+
+  String? get createdAt => attributes['createdAt'] as String?;
+
+  /// 是否已被撤销（撤销后不展示）。
+  bool get isHidden => attributes['hiddenAt'] != null;
+
+  ForumUser? get addedByUser => _refUser('addedByUser');
+
+  ForumUser? get warnedUser => _refUser('warnedUser');
+
+  ForumUser? _refUser(String name) {
+    final rel = _json['relationships'];
+    if (rel is! Map) return null;
+    final full = _doc.ref(rel[name]);
+    return full == null ? null : ForumUser.fromJson(full);
+  }
+}
+
+/// 单条编辑记录（the-turk/flarum-diff）。
+class PostRevision {
+  PostRevision.fromJson(Map<String, dynamic> json, ApiDocument doc)
+      : id = json['id']?.toString() ?? '',
+        attributes = (json['attributes'] ?? const {}) as Map,
+        _doc = doc,
+        _json = json;
+
+  final String id;
+  final Map attributes;
+  final ApiDocument _doc;
+  final Map<String, dynamic> _json;
+
+  /// 版本号：0 为初始内容，1..N 为第几次编辑。
+  int get revision => _int(attributes['revision']);
+
+  String? get createdAt => attributes['createdAt'] as String?;
+  String? get deletedAt => attributes['deletedAt'] as String?;
+  String? get rollbackedAt => attributes['rollbackedAt'] as String?;
+
+  /// 该版本所在楼层号（部分版本会返回）。
+  int? get postNumber {
+    final v = attributes['postNumber'];
+    return v is num ? v.toInt() : null;
+  }
+
+  /// 该版本的内容（HTML），用于预览「这一版长什么样」。
+  String get previewHtml => (attributes['previewHtml'] ?? '').toString();
+
+  /// 合并视图 diff（HTML，含增删标记）。
+  String get combinedHtml => (attributes['combinedHtml'] ?? '').toString();
+
+  /// 并排视图 diff（HTML）。
+  String get sideBySideHtml =>
+      (attributes['sideBySideHtml'] ?? '').toString();
+
+  bool get isDeleted => deletedAt != null;
+  bool get isRollbacked => rollbackedAt != null;
+
+  ForumUser? get actor => _refUser('actor');
+  ForumUser? get deletedUser => _refUser('deletedUser');
+  ForumUser? get rollbackedUser => _refUser('rollbackedUser');
+
+  ForumUser? _refUser(String name) {
+    final rel = _json['relationships'];
+    if (rel is! Map) return null;
+    final full = _doc.ref(rel[name]);
+    return full == null ? null : ForumUser.fromJson(full);
   }
 }
 

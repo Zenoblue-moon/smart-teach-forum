@@ -16,6 +16,7 @@ import '../../widgets/user_avatar.dart';
 import '../compose/reply_page.dart';
 import '../profile/user_page.dart';
 import '../tags/tag_discussions_page.dart';
+import 'edit_history_page.dart';
 import 'image_viewer_page.dart';
 
 /// 帖子详情页：标题 + 楼层列表。
@@ -59,6 +60,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
   List<Reaction> _reactions = const [];
   final Set<String> _pendingVote = {};
   final Set<String> _pendingReact = {};
+  final Set<String> _pendingDelete = {};
 
   /// 是否已完成首次进入时的阅读进度恢复（避免回复后刷新时又跳走）。
   bool _didInitialRestore = false;
@@ -632,6 +634,80 @@ class _DiscussionPageState extends State<DiscussionPage> {
     }
   }
 
+  /// 打开某个楼层的编辑记录。
+  void _openEditHistory(Post post) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => EditHistoryPage(
+          postId: post.id,
+          postNumber: post.number,
+          authorName: post.author?.displayName,
+        ),
+      ),
+    );
+  }
+
+  /// 删除回复（软删除）。首帖删除会连带删除整个主题，需要额外确认。
+  Future<void> _confirmDelete(Post post) async {
+    if (!_loggedIn) return _requireLogin();
+    if (_pendingDelete.contains(post.id)) return;
+    final number = post.number ?? 0;
+    final isFirst = number <= 1;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(isFirst ? '删除主题？' : '删除这条回复？'),
+        content: Text(
+          isFirst
+              ? '这是主题的首帖，删除后整个主题（含全部回复）都会消失，且无法在 App 内恢复。'
+              : '删除后该回复将从帖子中移除。管理员仍可在后台恢复。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: TextButton.styleFrom(
+              primary: Theme.of(ctx).colorScheme.error,
+            ),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+
+    setState(() => _pendingDelete.add(post.id));
+    try {
+      await ForumService.instance.deletePost(post.id);
+      if (!mounted) return;
+      if (isFirst) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('主题已删除')),
+        );
+        Navigator.of(context).pop();
+        return;
+      }
+      setState(() {
+        _posts.removeWhere((p) => p.id == post.id);
+        _keys.remove(number);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('回复已删除')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString())),
+      );
+    } finally {
+      if (mounted) setState(() => _pendingDelete.remove(post.id));
+    }
+  }
+
   bool get _loggedIn => context.read<AuthState>().isLoggedIn;
 
   /// 当前登录用户是否为该帖作者（自己的回复不显示表情按钮）。
@@ -935,6 +1011,11 @@ class _DiscussionPageState extends State<DiscussionPage> {
                   ),
           onReply: () => _openReply(quote: post),
           onCopyLink: () => _copyLink(postNumber: number),
+          onEditHistory:
+              post.canViewEditHistory && post.revisionCount > 0
+                  ? () => _openEditHistory(post)
+                  : null,
+          onDelete: post.canDelete == true ? () => _confirmDelete(post) : null,
           onVote: (up, down) => _onVote(post, upvote: up, downvote: down),
           onReact: () => _showReactions(post),
           currentReactionEmoji: _reactionEmoji(post.userReactionIdentifier),
@@ -1284,6 +1365,8 @@ class PostTile extends StatelessWidget {
     required this.onCopyLink,
     required this.onVote,
     required this.onReact,
+    this.onEditHistory,
+    this.onDelete,
     this.currentReactionEmoji,
     this.reactionEmojis = const {},
     this.isOwnPost = false,
@@ -1299,6 +1382,12 @@ class PostTile extends StatelessWidget {
   final VoidCallback onCopyLink;
   final void Function(bool upvote, bool downvote) onVote;
   final VoidCallback onReact;
+
+  /// 查看编辑记录（无权限或没有编辑过时为 null）。
+  final VoidCallback? onEditHistory;
+
+  /// 删除该回复（无权限时为 null）。
+  final VoidCallback? onDelete;
 
   /// 当前用户所选表情的 Emoji（用于在按钮上显示）。
   final String? currentReactionEmoji;
@@ -1344,10 +1433,46 @@ class PostTile extends StatelessWidget {
                                   fontSize: 14, fontWeight: FontWeight.w600),
                             ),
                           ),
-                          Text(
-                            '${formatDateTime(post.createdAt)}${post.editedAt != null ? ' · 已编辑' : ''}',
-                            style: const TextStyle(
-                                fontSize: 12, color: Colors.grey),
+                          Wrap(
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                formatDateTime(post.createdAt),
+                                style: const TextStyle(
+                                    fontSize: 12, color: Colors.grey),
+                              ),
+                              if (post.editedAt != null) ...[
+                                const Text(' · ',
+                                    style: TextStyle(
+                                        fontSize: 12, color: Colors.grey)),
+                                if (onEditHistory != null)
+                                  InkWell(
+                                    onTap: onEditHistory,
+                                    borderRadius: BorderRadius.circular(4),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 1, vertical: 2),
+                                      child: Text(
+                                        post.revisionCount > 1
+                                            ? '已编辑 ${post.revisionCount} 次'
+                                            : '已编辑',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: scheme.primary,
+                                          decoration:
+                                              TextDecoration.underline,
+                                          decorationColor:
+                                              scheme.primary.withOpacity(0.5),
+                                        ),
+                                      ),
+                                    ),
+                                  )
+                                else
+                                  const Text('已编辑',
+                                      style: TextStyle(
+                                          fontSize: 12, color: Colors.grey)),
+                              ],
+                            ],
                           ),
                         ],
                       ),
@@ -1357,8 +1482,14 @@ class PostTile extends StatelessWidget {
                       style: TextStyle(
                           fontSize: 13, color: scheme.onSurfaceVariant),
                     ),
+                    if (onEditHistory != null || onDelete != null)
+                      _floorMenu(scheme),
                   ],
                 ),
+                if (post.warnings.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  _WarningBanner(warnings: post.warnings),
+                ],
                 const SizedBox(height: 12),
                 HtmlContent(
                   html: post.contentHtml,
@@ -1473,6 +1604,44 @@ class PostTile extends StatelessWidget {
     }
   }
 
+  /// 楼层右上角的「更多」菜单：编辑记录 / 删除。
+  Widget _floorMenu(ColorScheme scheme) {
+    return PopupMenuButton<String>(
+      icon: Icon(Icons.more_horiz, size: 18, color: scheme.onSurfaceVariant),
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+      tooltip: '楼层操作',
+      onSelected: (v) {
+        if (v == 'history') onEditHistory?.call();
+        if (v == 'delete') onDelete?.call();
+      },
+      itemBuilder: (_) => [
+        if (onEditHistory != null)
+          PopupMenuItem<String>(
+            value: 'history',
+            child: Row(
+              children: const [
+                Icon(Icons.history, size: 19),
+                SizedBox(width: 10),
+                Text('编辑记录'),
+              ],
+            ),
+          ),
+        if (onDelete != null)
+          PopupMenuItem<String>(
+            value: 'delete',
+            child: Row(
+              children: [
+                Icon(Icons.delete_outline, size: 19, color: scheme.error),
+                const SizedBox(width: 10),
+                Text('删除回复', style: TextStyle(color: scheme.error)),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
   Widget _voteButton(BuildContext context, {required bool up}) {
     final scheme = Theme.of(context).colorScheme;
     final selected = up ? post.hasUpvoted : post.hasDownvoted;
@@ -1529,6 +1698,101 @@ class PostTile extends StatelessWidget {
         primary: (ownReacted || hasAny) ? scheme.primary : scheme.onSurfaceVariant,
         visualDensity: VisualDensity.compact,
         padding: const EdgeInsets.symmetric(horizontal: 8),
+      ),
+    );
+  }
+}
+
+/// 楼层上的站务警告条（askvortsov/flarum-moderator-warnings）。
+///
+/// 数据来自 `posts.warnings`，服务端只对作者本人或有
+/// `user.viewWarnings` 权限的登录用户返回，因此未登录时不会出现。
+class _WarningBanner extends StatelessWidget {
+  const _WarningBanner({Key? key, required this.warnings}) : super(key: key);
+
+  final List<WarningItem> warnings;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final totalStrikes =
+        warnings.fold<int>(0, (sum, w) => sum + w.strikes);
+    final shown = warnings.take(2).toList();
+    final rest = warnings.length - shown.length;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: scheme.errorContainer.withOpacity(0.32),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: scheme.error.withOpacity(0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.gpp_maybe_outlined, size: 17, color: scheme.error),
+              const SizedBox(width: 6),
+              Text(
+                '站务警告',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.error,
+                ),
+              ),
+              if (totalStrikes > 0) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: scheme.error.withOpacity(0.14),
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                  child: Text(
+                    '记 $totalStrikes 点',
+                    style: TextStyle(fontSize: 10, color: scheme.error),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          for (final w in shown) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                if (w.addedByUser != null)
+                  UserAvatar(user: w.addedByUser!, radius: 9),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    '${w.addedByUser?.displayName ?? '管理员'} · ${formatDateTime(w.createdAt)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (w.publicComment.trim().isNotEmpty) ...[
+              const SizedBox(height: 3),
+              HtmlContent(html: w.publicComment, baseFontSize: 12.5),
+            ],
+          ],
+          if (rest > 0) ...[
+            const SizedBox(height: 6),
+            Text(
+              '另有 $rest 条警告',
+              style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+            ),
+          ],
+        ],
       ),
     );
   }

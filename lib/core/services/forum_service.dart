@@ -111,6 +111,13 @@ class ForumService {
     return Discussion.fromJson(doc.data!, doc);
   }
 
+  /// 帖子列表统一 include：
+  /// - `user`：作者；
+  /// - `warnings.*`：askvortsov/flarum-moderator-warnings 的站务警告，
+  ///   服务端只在登录且有权限时返回，未登录自然为空。
+  static const String _postIncludes =
+      'user,warnings,warnings.warnedUser,warnings.addedByUser';
+
   /// 讨论的楼层列表（按楼层号排序、分页）。
   Future<PageResult<Post>> getPosts(
     String discussionId, {
@@ -118,7 +125,7 @@ class ForumService {
     int limit = AppConfig.pageSize,
   }) async {
     final doc = await _api.get('/posts', query: {
-      'include': 'user',
+      'include': _postIncludes,
       'filter[discussion]': discussionId,
       'sort': 'number',
       'page[offset]': '$offset',
@@ -141,7 +148,7 @@ class ForumService {
     int limit = 40,
   }) async {
     final doc = await _api.get('/posts', query: {
-      'include': 'user',
+      'include': _postIncludes,
       'filter[discussion]': discussionId,
       'page[near]': '$number',
       'page[limit]': '$limit',
@@ -450,6 +457,55 @@ class ForumService {
     } catch (_) {
       return null;
     }
+  }
+
+  // ---------------------------------------------------------------------
+  // 帖子：编辑记录 / 删除
+  // ---------------------------------------------------------------------
+
+  /// 某个楼层的编辑记录（the-turk/flarum-diff）。
+  ///
+  /// 端点：`GET /api/diff?id={postId}`，服务端要求 `viewEditHistory`
+  /// 权限（帖子上的 `canViewEditHistory`），默认按 revision 倒序。
+  /// 返回按版本号从新到旧排列。
+  ///
+  /// 不同版本的扩展对分页参数支持略有差异，这里按「带分页 → 不带」
+  /// 逐级降级，避免某一版扩展返回 400 就完全看不到记录。
+  Future<List<PostRevision>> getEditHistory(
+    String postId, {
+    int offset = 0,
+    int limit = 20,
+  }) async {
+    final base = <String, String>{'id': postId};
+    final attempts = <Map<String, String>>[
+      {...base, 'page[offset]': '$offset', 'page[limit]': '$limit'},
+      base,
+    ];
+
+    ApiDocument? doc;
+    Object? lastError;
+    for (final q in attempts) {
+      try {
+        doc = await _api.get('/diff', query: q);
+        break;
+      } catch (e) {
+        lastError = e;
+        // 只有参数类错误（400）才降级；403/401 等直接抛出，
+        // 让页面显示「没有权限」而不是重复请求。
+        final code = e is ApiException ? e.statusCode : null;
+        if (code != 400) rethrow;
+      }
+    }
+    if (doc == null) throw lastError!;
+    final result = doc;
+    return result.dataList
+        .map((e) => PostRevision.fromJson(e as Map<String, dynamic>, result))
+        .toList();
+  }
+
+  /// 删除帖子（软删除，服务端按 `canDelete` 校验）。
+  Future<void> deletePost(String postId) async {
+    await _api.delete('/posts/$postId');
   }
 
   /// 用户的徽章列表（含徽章定义与佩戴信息）。
