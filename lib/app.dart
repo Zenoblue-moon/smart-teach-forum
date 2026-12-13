@@ -83,11 +83,7 @@ class SmartTeachApp extends StatelessWidget {
       tabBarTheme: TabBarTheme(
         labelColor: tabLabel,
         unselectedLabelColor: scheme.onSurfaceVariant,
-        labelStyle: const TextStyle(fontWeight: FontWeight.w700),
-        unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w600),
-        indicator: UnderlineTabIndicator(
-          borderSide: BorderSide(color: scheme.primary, width: 2.5),
-        ),
+        labelStyle: const TextStyle(fontWeight: FontWeight.w600),
       ),
       appBarTheme: AppBarTheme(
         backgroundColor: isDark ? const Color(0xFF1A1D1A) : Colors.white,

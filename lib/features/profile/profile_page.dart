@@ -10,7 +10,6 @@ import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
 import '../../core/services/update_checker.dart';
 import '../../core/theme_presets.dart';
-import '../../core/user_group_cache.dart';
 import '../../widgets/user_avatar.dart';
 import '../auth/web_login_page.dart';
 import 'about_page.dart';
@@ -41,7 +40,6 @@ class _ProfilePageState extends State<ProfilePage> {
     final auth = context.read<AuthState>();
     if (!auth.isLoggedIn || auth.userId == null) return;
     final user = await ForumService.instance.getUser(auth.userId!);
-    if (user != null) UserGroupCache.instance.remember(user);
     if (mounted) setState(() => _me = user);
   }
 

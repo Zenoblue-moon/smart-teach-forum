@@ -403,7 +403,7 @@ class _ForumOverviewCardState extends State<ForumOverviewCard> {
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => UserPage(user: user)),
       ),
-      child: UserAvatar(user: user, radius: radius, showGroupBadge: true),
+      child: UserAvatar(user: user, radius: radius),
     );
   }
 
@@ -431,7 +431,7 @@ class _ForumOverviewCardState extends State<ForumOverviewCard> {
             Stack(
               clipBehavior: Clip.none,
               children: [
-                UserAvatar(user: user, radius: 17, showGroupBadge: false),
+                UserAvatar(user: user, radius: 17),
                 if (rank != null)
                   Positioned(
                     left: -6,

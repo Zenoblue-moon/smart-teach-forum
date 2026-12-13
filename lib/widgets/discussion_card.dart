@@ -57,9 +57,6 @@ class DiscussionCard extends StatelessWidget {
         boardTag ??= t;
       }
     }
-    // 作者行右侧只放一枚板块胶囊，默认主版，没有主版才退到子版。
-    final boardOrChild = boardTag ?? childTag;
-
     return InkWell(
       onTap: onTap,
       child: Stack(
@@ -80,8 +77,10 @@ class DiscussionCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 10),
                 ],
-                // 作者行置顶：头像 + 名字 + 时间，右侧收板块胶囊与 AI 标。
-                _authorRow(scheme, boardOrChild, aiTag),
+                // 作者行置顶：头像 + 名字 + 时间。
+                _authorRow(scheme, boardTag, childTag, aiTag),
+                // 标题与头像之间留白拉大。
+                const SizedBox(height: 14),
                 if (showTags &&
                     tagPosition == CardTagPosition.aboveTitle &&
                     (boardTag != null || childTag != null)) ...[
@@ -105,7 +104,8 @@ class DiscussionCard extends StatelessWidget {
                   ),
                 ),
                 if (showSummary && summary.isNotEmpty) ...[
-                  const SizedBox(height: 7),
+                  // 标题与正文摘要间距拉小。
+                  const SizedBox(height: 4),
                   Text(
                     summary,
                     maxLines: 2,
@@ -118,9 +118,8 @@ class DiscussionCard extends StatelessWidget {
                   ),
                 ],
                 const SizedBox(height: 12),
-                // 底部互动数据：回复数、浏览量。点赞数列表接口不返回，
-                // 参考图的「赞数 + 热评」不做，避免额外请求拖慢列表。
-                _footerMetrics(),
+                // 底部行：左侧回复数/浏览量，右下角收全部板块标签。
+                _footerRow(scheme, boardTag, childTag, aiTag),
               ],
             ),
           ),
@@ -170,93 +169,110 @@ class DiscussionCard extends StatelessWidget {
     return badges;
   }
 
-  /// 顶部作者行：头像 +（名字 / 时间），右侧收板块胶囊与 AI 标。
+  /// 顶部作者行：头像 +（名字 / 时间）。
   ///
-  /// 照社区 App 的帖子卡片，作者信息放到卡片最上方，标题摘要在其下方。
-  Widget _authorRow(ColorScheme scheme, Tag? boardOrChild, Tag? aiTag) {
+  /// 仅在「名字后方」位置时右侧才收一枚板块胶囊 + AI 标；其余位置标签由
+  /// 标题上方 / 右下角承载。
+  Widget _authorRow(
+    ColorScheme scheme,
+    Tag? boardTag,
+    Tag? childTag,
+    Tag? aiTag,
+  ) {
     final author = discussion.author;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        // 板块胶囊最多占作者行四成宽度，超长板名省略号收尾。
-        final chipMax = (constraints.maxWidth * 0.4).clamp(60.0, 140.0);
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            if (author != null) ...[
-              InkWell(
-                onTap: onAuthorTap,
-                borderRadius: BorderRadius.circular(AppTokens.radiusPill),
-                child: UserAvatar(
-                  user: author,
-                  radius: 20,
-                  // 卡片空间紧，身份角标交给用户主页展示。
-                  showGroupBadge: false,
-                ),
-              ),
-              const SizedBox(width: 10),
-            ],
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    author?.displayName ?? '未知用户',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w700,
-                      color: scheme.onSurface,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    timeAgo(discussion.lastPostedAt ?? discussion.createdAt),
-                    key: const ValueKey('card-time'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      height: 1.2,
-                      color: scheme.onSurfaceVariant.withOpacity(0.7),
-                    ),
-                  ),
-                ],
-              ),
+    final boardOrChild = boardTag ?? childTag;
+    final showAfterAuthor =
+        showTags && tagPosition == CardTagPosition.afterAuthor;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        if (author != null) ...[
+          InkWell(
+            onTap: onAuthorTap,
+            borderRadius: BorderRadius.circular(AppTokens.radiusPill),
+            child: UserAvatar(
+              user: author,
+              radius: 20,
             ),
-            if (showTags &&
-                tagPosition == CardTagPosition.afterAuthor &&
-                boardOrChild != null) ...[
-              const SizedBox(width: 8),
-              ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: chipMax),
-                child: TagChip(
-                  tag: boardOrChild,
-                  compact: true,
-                  onTap: () {
-                    if (onTagTap != null) onTagTap!(boardOrChild);
-                  },
+          ),
+          const SizedBox(width: 10),
+        ],
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                author?.displayName ?? '未知用户',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w700,
+                  color: scheme.onSurface,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                timeAgo(discussion.lastPostedAt ?? discussion.createdAt),
+                key: const ValueKey('card-time'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  height: 1.2,
+                  color: scheme.onSurfaceVariant.withOpacity(0.7),
                 ),
               ),
             ],
-            if (showTags && aiTag != null) ...[
-              const SizedBox(width: 4),
-              TagChip(
-                tag: aiTag,
-                compact: true,
-                onTap: onTagTap == null ? null : () => onTagTap!(aiTag),
-              ),
-            ],
-          ],
-        );
-      },
+          ),
+        ),
+        if (showAfterAuthor && boardOrChild != null) ...[
+          const SizedBox(width: 8),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 140),
+            child: TagChip(
+              tag: boardOrChild,
+              compact: true,
+              onTap: onTagTap == null ? null : () => onTagTap!(boardOrChild),
+            ),
+          ),
+        ],
+        if (showAfterAuthor && aiTag != null) ...[
+          const SizedBox(width: 4),
+          TagChip(
+            tag: aiTag,
+            compact: true,
+            onTap: onTagTap == null ? null : () => onTagTap!(aiTag),
+          ),
+        ],
+      ],
     );
   }
 
-  /// 底部互动数据行：回复数 + 浏览量，靠左排布。
-  Widget _footerMetrics() {
+  /// 底部行：左侧回复数 + 浏览量，右下角收全部板块标签（主版 + 子版 + AI）。
+  ///
+  /// 标签只在 `bottomRight` 位置出现；其余位置由标题上方 / 作者行承载。
+  Widget _footerRow(
+    ColorScheme scheme,
+    Tag? boardTag,
+    Tag? childTag,
+    Tag? aiTag,
+  ) {
+    final tags = <Tag>[];
+    if (boardTag != null) tags.add(boardTag);
+    if (childTag != null && childTag.id != boardTag?.id) {
+      tags.add(childTag);
+    }
+    if (aiTag != null && !tags.any((t) => t.id == aiTag.id)) {
+      tags.add(aiTag);
+    }
+
+    final showBottomTags =
+        showTags && tagPosition == CardTagPosition.bottomRight;
+
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         _Metric(
           icon: Icons.chat_bubble_outlined,
@@ -267,6 +283,24 @@ class DiscussionCard extends StatelessWidget {
           icon: Icons.visibility_outlined,
           value: discussion.views,
         ),
+        if (showBottomTags && tags.isNotEmpty) ...[
+          const SizedBox(width: 10),
+          Expanded(
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                for (final t in tags)
+                  TagChip(
+                    tag: t,
+                    compact: true,
+                    onTap: onTagTap == null ? null : () => onTagTap!(t),
+                  ),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }

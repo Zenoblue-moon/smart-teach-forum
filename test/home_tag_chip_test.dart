@@ -146,7 +146,7 @@ void main() {
     expect(find.byType(TagChip), findsNothing);
   });
 
-  testWidgets('挂子版的帖子：名字后放主版，标题上方放完整两级', (tester) async {
+  testWidgets('挂子版的帖子：右下角显示全部标签，标题上方放完整两级', (tester) async {
     final settings = SettingsState();
     await pumpHome(tester, settings);
 
@@ -156,13 +156,13 @@ void main() {
         .toList();
 
     // 3939 同时挂了「综合辅助工具」（主版）和「莫宁岛」（子版）。
-    // 名字后方那一行只容得下一枚，默认放主版，不折行、不溢出。
+    // 默认右下角：主版、子版两个胶囊都显示，不折叠、不丢子版。
     expect(labels(), contains('综合辅助工具'));
-    expect(labels(), isNot(contains('莫宁岛')));
+    expect(labels(), contains('莫宁岛'));
     expect(find.text('›'), findsNothing);
     expect(tester.takeException(), isNull);
 
-    // 切到标题上方：完整两级都在
+    // 切到标题上方：完整两级都在，中间用 › 分隔
     await settings.setCardTagPosition(CardTagPosition.aboveTitle);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));

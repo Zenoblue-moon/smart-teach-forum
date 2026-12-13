@@ -4,7 +4,6 @@ import 'package:provider/provider.dart';
 import '../core/models.dart';
 import '../core/services/app_state.dart';
 import '../core/services/forum_service.dart';
-import '../core/user_group_cache.dart';
 import '../features/discussion/discussion_page.dart';
 import '../features/profile/user_page.dart';
 import '../features/tags/tag_discussions_page.dart';
@@ -102,7 +101,6 @@ class _DiscussionListState extends State<DiscussionList>
         _hasMore = result.hasMore;
         _loading = false;
       });
-      UserGroupCache.instance.warmUp(_items.map((d) => d.author));
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -129,7 +127,6 @@ class _DiscussionListState extends State<DiscussionList>
         _hasMore = result.hasMore;
         _loadingMore = false;
       });
-      UserGroupCache.instance.warmUp(result.items.map((d) => d.author));
     } catch (_) {
       if (!mounted) return;
       setState(() => _loadingMore = false);

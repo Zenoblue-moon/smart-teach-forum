@@ -150,9 +150,9 @@ void main() {
     expect(user.followed, isTrue);
   });
 
-  testWidgets('头像框用主组色，无组时不画框', (tester) async {
+  testWidgets('无头像时用主组色背景+白色首字母', (tester) async {
     final doc = _doc();
-    final framed = ForumUser.fromJson(doc.data!, doc);
+    final admin = ForumUser.fromJson(doc.data!, doc);
     final plain = ForumUser.fromJson({
       'id': '2',
       'attributes': {'username': 'plain', 'displayName': 'Plain'},
@@ -162,7 +162,7 @@ void main() {
       home: Scaffold(
         body: Column(
           children: [
-            UserAvatar(user: framed, radius: 20),
+            UserAvatar(user: admin, radius: 20),
             UserAvatar(user: plain, radius: 20),
           ],
         ),
@@ -170,14 +170,19 @@ void main() {
     ));
     await tester.pump();
 
-    final boxes = tester
+    // 管理员（主组色 #B72A2A）无头像：圆形背景用组色，照网页版实现。
+    final circleColors = tester
         .widgetList<Container>(find.byType(Container))
-        .where((c) => c.decoration is BoxDecoration)
-        .map((c) => (c.decoration as BoxDecoration).color)
+        .map((c) => c.decoration)
+        .whereType<BoxDecoration>()
+        .where((d) => d.shape == BoxShape.circle)
+        .map((d) => d.color)
         .toList();
+    expect(circleColors, contains(const Color(0xFFB72A2A)));
 
-    expect(boxes, contains(const Color(0xFFB72A2A)));
-    expect(boxes, contains(null));
+    // 首字母（jiangyin14 → J）是白色。
+    final initial = tester.widget<Text>(find.text('J'));
+    expect(initial.style?.color, Colors.white);
   });
 
   testWidgets('他人主页有「关注」，未登录点击提示登录', (tester) async {
@@ -207,28 +212,6 @@ void main() {
     ));
     await tester.pump(const Duration(milliseconds: 300));
     expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('头像角标：有组时画在右下角，首页可关闭', (tester) async {
-    final doc = _doc();
-    final user = ForumUser.fromJson(doc.data!, doc);
-
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: Column(
-          children: [
-            UserAvatar(user: user, radius: 15),
-            UserAvatar(user: user, radius: 15, showGroupBadge: false),
-          ],
-        ),
-      ),
-    ));
-    await tester.pump();
-
-    // 两个头像只出现一枚角标：关掉的那个不画。
-    expect(find.byKey(const ValueKey('avatar-group-badge')), findsOneWidget);
-    // 主组是管理员（扳手）。
-    expect(find.byIcon(Icons.build_rounded), findsOneWidget);
   });
 
   testWidgets('用户主页同一身份只显示一次', (tester) async {
