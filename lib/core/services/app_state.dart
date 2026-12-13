@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../api_client.dart';
 import '../card_prefs.dart';
 import '../config.dart';
+import '../haptics.dart';
 import '../theme_presets.dart';
 import 'forum_service.dart';
 
@@ -174,6 +175,7 @@ class SettingsState extends ChangeNotifier {
   bool _dynamicColor = false;
   PageTransitionType _pageTransition = PageTransitionType.fadeUpwards;
   bool _haptics = true;
+  HapticsLevel _hapticsLevel = HapticsLevel.medium;
   bool _autoCheckUpdate = true;
   bool _showDiscussionTags = true;
   CardTagPosition _cardTagPosition = CardTagPosition.afterAuthor;
@@ -190,6 +192,7 @@ class SettingsState extends ChangeNotifier {
   bool get dynamicColor => _dynamicColor;
   PageTransitionType get pageTransition => _pageTransition;
   bool get hapticsEnabled => _haptics;
+  HapticsLevel get hapticsLevel => _hapticsLevel;
   bool get autoCheckUpdate => _autoCheckUpdate;
   bool get showDiscussionTags => _showDiscussionTags;
   CardTagPosition get cardTagPosition => _cardTagPosition;
@@ -215,6 +218,11 @@ class SettingsState extends ChangeNotifier {
       orElse: () => PageTransitionType.fadeUpwards,
     );
     _haptics = prefs.getBool(AppConfig.kHaptics) ?? true;
+    final hapticsLevel = prefs.getString(AppConfig.kHapticsLevel);
+    _hapticsLevel = HapticsLevel.values.firstWhere(
+      (e) => e.name == hapticsLevel,
+      orElse: () => HapticsLevel.medium,
+    );
     _autoCheckUpdate = prefs.getBool(AppConfig.kAutoCheckUpdate) ?? true;
     _showDiscussionTags = prefs.getBool(AppConfig.kShowDiscussionTags) ?? true;
     final tagPos = prefs.getString(AppConfig.kCardTagPosition);
@@ -270,6 +278,13 @@ class SettingsState extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(AppConfig.kHaptics, value);
+  }
+
+  Future<void> setHapticsLevel(HapticsLevel level) async {
+    _hapticsLevel = level;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(AppConfig.kHapticsLevel, level.name);
   }
 
   Future<void> setAutoCheckUpdate(bool value) async {

@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/haptics.dart';
 import '../../core/services/app_state.dart';
 import '../../core/services/update_checker.dart';
 import '../home/home_page.dart';
@@ -83,8 +83,12 @@ class _MainShellState extends State<MainShell> {
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: (i) {
-          if (i != _index && context.read<SettingsState>().hapticsEnabled) {
-            HapticFeedback.selectionClick();
+          if (i != _index) {
+            final settings = context.read<SettingsState>();
+            Haptics.play(
+              enabled: settings.hapticsEnabled,
+              level: settings.hapticsLevel,
+            );
           }
           setState(() => _index = i);
         },

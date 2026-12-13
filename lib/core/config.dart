@@ -43,6 +43,7 @@ class AppConfig {
   static const String kDynamicColor = 'dynamic_color';
   static const String kPageTransition = 'page_transition';
   static const String kHaptics = 'haptics_enabled';
+  static const String kHapticsLevel = 'haptics_level';
   static const String kRecentSearches = 'recent_searches';
   static const String kAutoCheckUpdate = 'auto_check_update';
   static const String kShowDiscussionTags = 'show_discussion_tags';
