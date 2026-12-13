@@ -36,10 +36,16 @@ class _HomePageState extends State<HomePage>
   @override
   Widget build(BuildContext context) {
     final settings = context.watch<SettingsState>();
+    // 签到横幅挂在每个 Tab 列表的顶部，而不是塞进 NestedScrollView 的头部：
+    // 头部里的固定标题栏滚动量为 0，紧跟其后的 sliver 会被布局到 0 位置，
+    // 横幅就压到标题栏上了（v1.8.1 的位置异常）。放进列表后它既能跟着内容
+    // 上滑，也只会被标题栏盖住。
+    final banner =
+        settings.showCheckinBanner ? const CheckinBanner() : null;
     return Scaffold(
-      // 标题栏与三个 Tab 固定，签到横幅夹在中间：往下翻时横幅跟着内容滚走，
-      // 不再永久占着首屏。NestedScrollView 让三个 Tab 共用同一段头部折叠，
-      // 切换 Tab 时位置不会跳。
+      // 标题栏与三个 Tab 固定在顶部：往下翻时只有列表（含顶部横幅）向上
+      // 滚走，不再是整段头部折叠。NestedScrollView 让三个 Tab 共用同一段
+      // 固定头部，切换 Tab 时位置不会跳。
       body: NestedScrollView(
         headerSliverBuilder: (context, innerScrolled) => [
           SliverOverlapAbsorber(
@@ -78,7 +84,6 @@ class _HomePageState extends State<HomePage>
               ),
             ),
           ),
-          const SliverToBoxAdapter(child: CheckinBanner()),
         ],
         body: TabBarView(
           controller: _tabController,
@@ -87,16 +92,19 @@ class _HomePageState extends State<HomePage>
                   sort: '-createdAt',
                   showTags: settings.showDiscussionTags,
                   overlapHandle: handle,
+                  header: banner,
                 )),
             _tab((handle) => DiscussionList(
                   sort: '-commentCount',
                   showTags: settings.showDiscussionTags,
                   overlapHandle: handle,
+                  header: banner,
                 )),
             _tab((handle) => DiscussionList(
                   sort: '-lastPostedAt',
                   showTags: settings.showDiscussionTags,
                   overlapHandle: handle,
+                  header: banner,
                 )),
           ],
         ),

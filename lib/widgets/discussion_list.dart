@@ -21,6 +21,7 @@ class DiscussionList extends StatefulWidget {
     this.author,
     this.overlapHandle,
     this.showTags = true,
+    this.header,
   }) : super(key: key);
 
   final String sort;
@@ -33,6 +34,12 @@ class DiscussionList extends StatefulWidget {
 
   /// 是否在帖子卡片上显示所属板块。
   final bool showTags;
+
+  /// 列表顶部的固定内容（如首页签到横幅）。
+  ///
+  /// 放在滚动视图内部而不是外层 Column：横幅要跟着列表一起向上滚走，
+  /// 并且在 NestedScrollView 下只会被固定的标题栏盖住，不会压住标题栏。
+  final Widget? header;
 
   @override
   State<DiscussionList> createState() => _DiscussionListState();
@@ -208,15 +215,46 @@ class _DiscussionListState extends State<DiscussionList>
       );
     }
 
+    final header = widget.header;
+
     if (handle == null) {
-      return ListView.separated(
+      if (header == null) {
+        return ListView.separated(
+          physics: const AlwaysScrollableScrollPhysics(),
+          cacheExtent: 600,
+          itemCount: itemCount,
+          separatorBuilder: (_, __) => Divider(
+              height: 1, indent: 16, endIndent: 16,
+              color: Theme.of(context).colorScheme.outline.withOpacity(0.12)),
+          itemBuilder: buildItem,
+        );
+      }
+
+      return CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         cacheExtent: 600,
-        itemCount: itemCount,
-        separatorBuilder: (_, __) => Divider(
-            height: 1, indent: 16, endIndent: 16,
-            color: Theme.of(context).colorScheme.outline.withOpacity(0.12)),
-        itemBuilder: buildItem,
+        slivers: [
+          SliverToBoxAdapter(child: header),
+          SliverList(
+            delegate: SliverChildBuilderDelegate(
+              (context, i) => Column(
+                children: [
+                  buildItem(context, i),
+                  if (i < itemCount - 1)
+                    Divider(
+                        height: 1,
+                        indent: 16,
+                        endIndent: 16,
+                        color: Theme.of(context)
+                            .colorScheme
+                            .outline
+                            .withOpacity(0.12)),
+                ],
+              ),
+              childCount: itemCount,
+            ),
+          ),
+        ],
       );
     }
 
@@ -225,6 +263,9 @@ class _DiscussionListState extends State<DiscussionList>
       cacheExtent: 600,
       slivers: [
         SliverOverlapInjector(handle: handle),
+        // 顶部内容放在注入器之后：位置正好在固定的标题栏下方，
+        // 上滑时被标题栏盖住，而不是压在标题栏上面。
+        if (header != null) SliverToBoxAdapter(child: header),
         SliverList(
           delegate: SliverChildBuilderDelegate(
             (context, i) {

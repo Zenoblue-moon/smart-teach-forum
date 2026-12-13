@@ -489,6 +489,18 @@ class _ProfilePageState extends State<ProfilePage> {
             },
           ),
           const Divider(height: 1),
+          SwitchListTile(
+            secondary: const Icon(Icons.event_available_outlined),
+            title: const Text('首页签到横幅'),
+            subtitle: const Text('在首页顶部显示签到卡；关闭后不再出现，也不占首屏',
+                maxLines: 2),
+            value: settings.showCheckinBanner,
+            onChanged: (v) {
+              settings.setShowCheckinBanner(v);
+              _haptic();
+            },
+          ),
+          const Divider(height: 1),
           ListTile(
             leading: const Icon(Icons.animation),
             title: const Text('页面过渡动画'),

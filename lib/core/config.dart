@@ -48,6 +48,7 @@ class AppConfig {
   static const String kShowDiscussionTags = 'show_discussion_tags';
   static const String kCardTagPosition = 'card_tag_position';
   static const String kShowCardExcerpt = 'show_card_excerpt';
+  static const String kShowCheckinBanner = 'show_checkin_banner';
   static const String kCheckinDates = 'checkin_dates';
 
   /// 签到横幅被手动关掉的日期（yyyy-MM-dd），当天不再出现，次日自动恢复。

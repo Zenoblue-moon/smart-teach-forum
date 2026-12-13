@@ -10,9 +10,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:smart_teach_client/core/api_client.dart';
 import 'package:smart_teach_client/core/services/app_state.dart';
 import 'package:smart_teach_client/features/home/home_page.dart';
+import 'package:smart_teach_client/widgets/checkin_banner.dart';
 import 'package:smart_teach_client/widgets/discussion_card.dart';
 
-/// 签到横幅不再是固定在标题栏下面的第二行：它应该跟着帖子列表一起滚走。
+/// 签到横幅的两个约束：
+/// 1. 位置在固定标题栏（标题 + Tab）下方，不能压到标题栏上；
+/// 2. 它属于列表内容，跟着帖子一起滚走，而不是钉在首屏。
 void main() {
   final fixture = File('test/fixtures/home_discussions.json')
       .readAsStringSync();
@@ -63,7 +66,7 @@ void main() {
     });
   });
 
-  testWidgets('签到横幅随列表滚动：上滑后让出屏幕，标题栏仍固定', (tester) async {
+  Future<SettingsState> pumpHome(WidgetTester tester) async {
     tester.binding.window.physicalSizeTestValue = const Size(390, 844);
     tester.binding.window.devicePixelRatioTestValue = 1.0;
     addTearDown(tester.binding.window.clearPhysicalSizeTestValue);
@@ -91,27 +94,49 @@ void main() {
     for (var i = 0; i < 16; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
+    return settings;
+  }
+
+  testWidgets('横幅在标题栏下方，且随列表内容滚走', (tester) async {
+    await pumpHome(tester);
 
     final bannerText = find.text('签到领积分 +5', skipOffstage: false);
     expect(bannerText, findsOneWidget);
     expect(find.byType(DiscussionCard), findsWidgets);
-    final before = tester.getTopLeft(bannerText).dy;
 
-    // 在真实列表上拖，而不是直接改控制器：走用户实际的滚动路径。
-    await tester.drag(
-      find.byType(DiscussionCard).first,
-      const Offset(0, -320),
-    );
+    final tabBar = tester.getRect(find.byType(TabBar));
+    final bannerTop = tester.getTopLeft(bannerText).dy;
+    expect(bannerTop, greaterThan(tabBar.bottom),
+        reason: '横幅必须在 Tab 栏下方，不能压在标题栏上（bannerTop=$bannerTop, '
+            'tabBarBottom=${tabBar.bottom}）');
+
+    // 横幅在列表内容里：把列表滚上去，横幅跟着一起滚。
+    final listScroll = tester.state<ScrollableState>(find
+        .descendant(
+            of: find.byType(CustomScrollView).first,
+            matching: find.byType(Scrollable))
+        .first);
+    final before = tester.getTopLeft(bannerText).dy;
+    // 夹具里的帖子不多，可滚距离有限；滚动量与横幅位移必须一致。
+    final target = listScroll.position.maxScrollExtent.clamp(0.0, 120.0);
+    expect(target, greaterThan(20), reason: '列表需要有可滚动空间才能验证跟随滚动');
+    listScroll.position.jumpTo(target);
     await tester.pumpAndSettle();
 
     final after = tester.getTopLeft(bannerText).dy;
-    expect(after, lessThan(before - 120),
-        reason: '横幅要跟着内容向上滚，而不是钉在标题栏下面');
-
-    // 标题栏仍然在顶部，没被一起滚走。
-    final title = tester.getTopLeft(find.text('智教联盟论坛'));
-    expect(title.dy, greaterThanOrEqualTo(0));
-    expect(title.dy, lessThan(80));
+    expect(before - after, closeTo(target, 2),
+        reason: '横幅应随列表一起上滚，而不是钉住不动');
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('设置里关掉开关后首页不再出现横幅', (tester) async {
+    final settings = await pumpHome(tester);
+    expect(find.byType(CheckinBanner), findsWidgets);
+
+    await settings.setShowCheckinBanner(false);
+    await tester.pumpAndSettle();
+
+    final bannerText = find.text('签到领积分 +5', skipOffstage: false);
+    expect(bannerText, findsNothing);
   });
 }

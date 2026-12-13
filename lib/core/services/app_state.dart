@@ -152,6 +152,7 @@ class SettingsState extends ChangeNotifier {
   bool _showDiscussionTags = true;
   CardTagPosition _cardTagPosition = CardTagPosition.afterAuthor;
   bool _showCardExcerpt = true;
+  bool _showCheckinBanner = true;
   List<String> _recentSearches = [];
 
   ThemeMode get themeMode => _themeMode;
@@ -167,6 +168,7 @@ class SettingsState extends ChangeNotifier {
   bool get showDiscussionTags => _showDiscussionTags;
   CardTagPosition get cardTagPosition => _cardTagPosition;
   bool get showCardExcerpt => _showCardExcerpt;
+  bool get showCheckinBanner => _showCheckinBanner;
   List<String> get recentSearches => List.unmodifiable(_recentSearches);
 
   Future<void> load() async {
@@ -195,6 +197,8 @@ class SettingsState extends ChangeNotifier {
       orElse: () => CardTagPosition.afterAuthor,
     );
     _showCardExcerpt = prefs.getBool(AppConfig.kShowCardExcerpt) ?? true;
+    _showCheckinBanner =
+        prefs.getBool(AppConfig.kShowCheckinBanner) ?? true;
     _recentSearches = prefs.getStringList(AppConfig.kRecentSearches) ?? [];
     notifyListeners();
   }
@@ -268,6 +272,13 @@ class SettingsState extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(AppConfig.kShowCardExcerpt, value);
+  }
+
+  Future<void> setShowCheckinBanner(bool value) async {
+    _showCheckinBanner = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(AppConfig.kShowCheckinBanner, value);
   }
 
   Future<void> addRecentSearch(String query) async {
