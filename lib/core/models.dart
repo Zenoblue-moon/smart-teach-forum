@@ -203,6 +203,29 @@ class Tag {
   bool get isHidden => (attributes['isHidden'] ?? false) == true;
   String? get lastPostedAt => attributes['lastPostedAt'] as String?;
 
+  /// 当前用户对该板块的关注状态（fof/follow-tags）。
+  ///
+  /// 取值 `follow` / `lurk` / `ignore` / `hide`，未关注时为 null
+  /// （服务端只对登录用户返回，游客拿到的始终是 null）。
+  String? get subscription => attributes['subscription'] as String?;
+
+  /// 是否在「全部讨论」里隐藏了这个板块。
+  bool get isHiding => subscription == 'hide';
+
+  /// 复制一份并替换关注状态，用于本地更新（避免为了一个字段整页重拉）。
+  ///
+  /// 父标签关系必须保留：板块页是按 `parentId` 分组的，丢了它子版会消失。
+  Tag copyWithSubscription(String? value) => Tag.fromJson({
+        'id': id,
+        'attributes': {...attributes, 'subscription': value},
+        if (parentId != null)
+          'relationships': {
+            'parent': {
+              'data': {'type': 'tags', 'id': parentId}
+            }
+          },
+      });
+
   /// 将 #rrggbb 转为 Color。
   static int? parseColor(String? hex) {
     if (hex == null || hex.isEmpty) return null;

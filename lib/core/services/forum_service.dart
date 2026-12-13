@@ -6,6 +6,7 @@ import 'package:http_parser/http_parser.dart';
 import '../api_client.dart';
 import '../config.dart';
 import '../models.dart';
+import '../tag_subscription.dart';
 
 /// 分页结果。
 class PageResult<T> {
@@ -40,6 +41,26 @@ class ForumService {
       if (t.name.isNotEmpty) tagNameCache[t.id] = t.name;
     }
     return list;
+  }
+
+  /// 设置板块关注状态（fof/follow-tags）。
+  ///
+  /// 端点：`POST /api/tags/{id}/subscription`，请求体是
+  /// `{"data":{"subscription":"follow"}}`（不是标准的 JSON:API attributes）。
+  /// 服务端只认 follow / lurk / ignore / hide，选「不关注」时传 null，
+  /// 记录会被删除。返回值带最新状态，拿不到时返回 null。
+  Future<Tag?> setTagSubscription(
+    String tagId,
+    TagSubscription subscription,
+  ) async {
+    final doc = await _api.post(
+      '/tags/$tagId/subscription',
+      body: {
+        'data': {'subscription': subscription.apiValue}
+      },
+    );
+    final data = doc.data;
+    return data == null ? null : Tag.fromJson(data);
   }
 
   /// 将标签组织为「父标签 -> 子标签列表」。

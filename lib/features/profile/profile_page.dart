@@ -206,10 +206,12 @@ class _ProfilePageState extends State<ProfilePage> {
           _menuTile(Icons.edit_outlined, '编辑资料', () => _openEditProfile(me)),
           _menuTile(
               Icons.lock_outline, '账号与安全', () => _openAccountSecurity(me)),
-          _menuTile(
-            Icons.block,
-            '屏蔽列表',
-            () => Navigator.of(context).push(
+          ListTile(
+            leading: const Icon(Icons.block),
+            title: const Text('屏蔽列表'),
+            subtitle: const Text('已屏蔽的用户与已隐藏的板块', maxLines: 1),
+            trailing: const Icon(Icons.chevron_right, size: 20),
+            onTap: () => Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => const IgnoredUsersPage()),
             ),
           ),

@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../../core/design_tokens.dart';
 import '../../core/models.dart';
+import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
 import '../../core/tag_icons.dart';
+import '../../core/tag_subscription.dart';
 import 'tag_discussions_page.dart';
+import 'tag_subscription_sheet.dart';
 
 /// 板块浏览（方案 E · 杂志色块包裹）：
 /// 每个主板是一整块取自官网配色的渐变 section，子版以白卡内嵌其中，
@@ -17,16 +21,28 @@ class TagsPage extends StatefulWidget {
 }
 
 class _TagsPageState extends State<TagsPage> {
-  late Future<List<Tag>> _future;
+  List<Tag>? _tags;
+  String? _error;
 
   @override
   void initState() {
     super.initState();
-    _future = ForumService.instance.getTags();
+    _load();
   }
 
-  void _reload() {
-    setState(() => _future = ForumService.instance.getTags());
+  /// 拉取板块列表。已有数据时保留旧内容，避免刷新把滚动位置顶回顶部。
+  Future<void> _load() async {
+    try {
+      final tags = await ForumService.instance.getTags();
+      if (!mounted) return;
+      setState(() {
+        _tags = tags;
+        _error = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.toString());
+    }
   }
 
   void _openTag(Tag tag) {
@@ -35,74 +51,113 @@ class _TagsPageState extends State<TagsPage> {
     );
   }
 
+  /// 打开某个板块的关注设置；选「隐藏」后该板块会进入我的屏蔽列表。
+  Future<void> _openSubscription(Tag tag) async {
+    if (!context.read<AuthState>().isLoggedIn) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('登录后才能设置板块关注')),
+      );
+      return;
+    }
+    final result = await showTagSubscriptionSheet(context, tag);
+    if (!mounted || result == null) return;
+
+    // 只改这一个板块的状态：重新拉整个列表会让 FutureBuilder 闪一下加载态，
+    // 还会把用户正看着的位置弹回顶部。
+    final tags = _tags;
+    if (tags != null) {
+      setState(() {
+        _tags = [
+          for (final t in tags)
+            if (t.id == tag.id) t.copyWithSubscription(result.apiValue) else t,
+        ];
+      });
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          result == TagSubscription.hide
+              ? '${tag.name} 已隐藏，可在「我的 → 屏蔽列表」里恢复'
+              : '${tag.name} 的关注方式已设为「${result.label}」',
+        ),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final tags = _tags;
+
     return Scaffold(
       appBar: AppBar(title: const Text('板块')),
-      body: FutureBuilder<List<Tag>>(
-        future: _future,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) {
-            return const Center(
-                child: CircularProgressIndicator(strokeWidth: 2.5));
-          }
-          if (snapshot.hasError || snapshot.data == null) {
-            return Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 72,
-                    height: 72,
-                    decoration: BoxDecoration(
-                      color: scheme.primary.withOpacity(0.08),
-                      shape: BoxShape.circle,
-                    ),
-                    child:
-                        Icon(Icons.cloud_off, size: 34, color: scheme.primary),
-                  ),
-                  const SizedBox(height: 16),
-                  Text('板块加载失败',
-                      style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: scheme.onSurface)),
-                  const SizedBox(height: 18),
-                  ElevatedButton.icon(
-                    onPressed: _reload,
-                    icon: const Icon(Icons.refresh, size: 18),
-                    label: const Text('重试'),
-                  ),
-                ],
-              ),
-            );
-          }
+      body: tags == null
+          ? (_error == null
+              ? const Center(
+                  child: CircularProgressIndicator(strokeWidth: 2.5))
+              : _errorView(scheme))
+          : _listView(tags),
+    );
+  }
 
-          final grouped = ForumService.groupTags(snapshot.data!);
-          final parents = grouped.keys.toList();
+  Widget _errorView(ColorScheme scheme) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 72,
+            height: 72,
+            decoration: BoxDecoration(
+              color: scheme.primary.withOpacity(0.08),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(Icons.cloud_off, size: 34, color: scheme.primary),
+          ),
+          const SizedBox(height: 16),
+          Text('板块加载失败',
+              style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSurface)),
+          const SizedBox(height: 18),
+          ElevatedButton.icon(
+            onPressed: () {
+              setState(() => _error = null);
+              _load();
+            },
+            icon: const Icon(Icons.refresh, size: 18),
+            label: const Text('重试'),
+          ),
+        ],
+      ),
+    );
+  }
 
-          if (parents.isEmpty) {
-            return const Center(child: Text('暂无板块'));
-          }
+  Widget _listView(List<Tag> tags) {
+    final grouped = ForumService.groupTags(tags);
+    final parents = grouped.keys.toList();
 
-          return RefreshIndicator(
-            onRefresh: () async => _reload(),
-            child: ListView.builder(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
-              itemCount: parents.length,
-              itemBuilder: (context, i) {
-                final parent = parents[i];
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 13),
-                  child: _TagGroup(
-                    parent: parent,
-                    children: grouped[parent]!,
-                    onTapTag: _openTag,
-                  ),
-                );
-              },
+    if (parents.isEmpty) {
+      return const Center(child: Text('暂无板块'));
+    }
+
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
+        itemCount: parents.length,
+        itemBuilder: (context, i) {
+          final parent = parents[i];
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 13),
+            child: _TagGroup(
+              parent: parent,
+              children: grouped[parent]!,
+              onTapTag: _openTag,
+              onSubscription: _openSubscription,
             ),
           );
         },
@@ -155,11 +210,13 @@ class _TagGroup extends StatelessWidget {
     required this.parent,
     required this.children,
     required this.onTapTag,
+    required this.onSubscription,
   });
 
   final Tag parent;
   final List<Tag> children;
   final void Function(Tag) onTapTag;
+  final void Function(Tag) onSubscription;
 
   @override
   Widget build(BuildContext context) {
@@ -231,12 +288,17 @@ class _TagGroup extends StatelessWidget {
                       ],
                     ),
                   ),
+                  // 关注设置入口：图标直接反映当前状态，点开是五档选择。
+                  _SubscriptionButton(
+                    subscription:
+                        TagSubscription.fromApi(parent.subscription),
+                    onPressed: () => onSubscription(parent),
+                  ),
                   const Icon(Icons.chevron_right,
                       size: 18, color: Colors.white),
                 ],
               ),
-            ),
-            // 子版白卡内嵌在主板色块内部，形成「包裹」归属。
+            ),            // 子版白卡内嵌在主板色块内部，形成「包裹」归属。
             if (count > 0) ...[
               const SizedBox(height: 12),
               GridView.count(
@@ -252,6 +314,7 @@ class _TagGroup extends StatelessWidget {
                       tag: c,
                       accent: base,
                       onTap: () => onTapTag(c),
+                      onSubscription: () => onSubscription(c),
                     ),
                 ],
               ),
@@ -269,11 +332,13 @@ class _ChildTile extends StatelessWidget {
     required this.tag,
     required this.accent,
     required this.onTap,
+    required this.onSubscription,
   });
 
   final Tag tag;
   final Color accent;
   final VoidCallback onTap;
+  final VoidCallback onSubscription;
 
   @override
   Widget build(BuildContext context) {
@@ -299,6 +364,8 @@ class _ChildTile extends StatelessWidget {
       ),
       child: InkWell(
         onTap: onTap,
+        // 长按子版开关注设置；主板上则有一个常驻图标按钮。
+        onLongPress: onSubscription,
         borderRadius: BorderRadius.circular(11),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
@@ -332,6 +399,19 @@ class _ChildTile extends StatelessWidget {
                   ),
                 ),
               ),
+              // 忽略 / 隐藏会改变「全部讨论」里出现的内容，给个小角标；
+              // 关注类状态不额外打扰界面。
+              if (tag.subscription == 'hide' ||
+                  tag.subscription == 'ignore') ...[
+                const SizedBox(width: 4),
+                Icon(
+                  tag.subscription == 'hide'
+                      ? Icons.visibility_off_rounded
+                      : Icons.notifications_off_rounded,
+                  size: 13,
+                  color: titleColor.withOpacity(0.5),
+                ),
+              ],
             ],
           ),
         ),
@@ -367,5 +447,41 @@ class _ChildIcon extends StatelessWidget {
       );
     }
     return Icon(TagIcons.of(tag), size: 15, color: accent);
+  }
+}
+
+/// 主板头部的关注设置按钮：白色半透明底，图标随当前状态变化。
+class _SubscriptionButton extends StatelessWidget {
+  const _SubscriptionButton({
+    required this.subscription,
+    required this.onPressed,
+  });
+
+  final TagSubscription subscription;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = subscription.isActive;
+    return Tooltip(
+      message: active ? '关注设置：${subscription.label}' : '关注设置',
+      child: InkResponse(
+        onTap: onPressed,
+        radius: 20,
+        child: Container(
+          width: 30,
+          height: 30,
+          decoration: BoxDecoration(
+            color: Colors.white.withOpacity(active ? 0.28 : 0.14),
+            shape: BoxShape.circle,
+          ),
+          child: Icon(
+            active ? subscription.icon : Icons.notifications_none_rounded,
+            size: 17,
+            color: Colors.white,
+          ),
+        ),
+      ),
+    );
   }
 }
