@@ -336,10 +336,11 @@ class _DiscussionPageState extends State<DiscussionPage> {
     // 还是同一楼、滚动偏移也没被用户改过，屏幕位置却变了：
     // 只可能是总高度重算把这一楼挪了位置。
     //
-    // 必须同时比对 pixels，否则正常的惯性滑动也会满足「同一楼 + offset
-    // 变化」，每次都被拉回去，等于把用户的手势按住不让滑。
+    // 判据是「pixels 变了，但锚点楼没变」——正常滑动时 pixels 变化会带
+    // 来不同的顶楼，只有内容被整体顶走时才会出现「pixels 变了、楼还是
+    // 那层，可它在屏幕上的位置也变了」。这种情况把楼拉回原处。
     final pixelsMoved = (position.pixels - prevPixels).abs();
-    if (prev == found && pixelsMoved < 1) {
+    if (prev == found && pixelsMoved > 1) {
       final drift = offset - prevOffset;
       if (drift.abs() > 8) {
         _restoringAnchor = true;
@@ -1504,7 +1505,14 @@ class _DiscussionPageState extends State<DiscussionPage> {
       );
     }
 
-    final leadingCount = 1 + (_hasMoreBefore ? 1 : 0);
+    // 列表头部固定占两格：0 是正文标题，1 是「加载更早回复」。
+    //
+    // 关键点：第 1 格**永远存在**，没有更早楼层时也放一个 0 高度的占位。
+    // 旧实现是 `1 + (_hasMoreBefore ? 1 : 0)`，一旦 _hasMoreBefore 从
+    // true 变 false，后面所有楼层的索引整体 -1，ListView 按索引复用元素
+    // 就会把「原来的第 n 项」当成「原来的第 n-1 项」——用户表现为向上滑
+    // 一下、内容自己跳回后面几层。索引恒定，这个错位就不可能发生。
+    const leadingCount = 2;
     return ListView.separated(
       controller: _scroll,
       padding: const EdgeInsets.only(bottom: 88),
@@ -1519,19 +1527,33 @@ class _DiscussionPageState extends State<DiscussionPage> {
       itemCount: leadingCount + _posts.length + (_hasMoreAfter ? 1 : 0),
       separatorBuilder: (_, __) => const Divider(height: 1),
       itemBuilder: (context, i) {
-        if (i == 0) return _buildHeader();
-        if (_hasMoreBefore && i == 1) {
-          return _buildEarlierLoader();
+        if (i == 0) {
+          return KeyedSubtree(
+            key: const ValueKey('header'),
+            child: _buildHeader(),
+          );
+        }
+        if (i == 1) {
+          // 有更早楼层时是入口按钮；没有时是 0 高度占位，索引保持不变。
+          return _hasMoreBefore
+              ? KeyedSubtree(
+                  key: const ValueKey('earlier'),
+                  child: _buildEarlierLoader(),
+                )
+              : const SizedBox.shrink(key: ValueKey('earlier-empty'));
         }
         final postIndex = i - leadingCount;
         if (postIndex >= _posts.length) {
-          return const Padding(
-            padding: EdgeInsets.all(16),
-            child: Center(
-              child: SizedBox(
-                width: 22,
-                height: 22,
-                child: CircularProgressIndicator(strokeWidth: 2),
+          return const KeyedSubtree(
+            key: ValueKey('more'),
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Center(
+                child: SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
               ),
             ),
           );
