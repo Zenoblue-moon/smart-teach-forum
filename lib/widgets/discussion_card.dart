@@ -63,7 +63,7 @@ class DiscussionCard extends StatelessWidget {
       child: Stack(
         children: [
           Padding(
-            // 底部留 18：右下角那行时间戳（10px）落在底边距里，不占底栏
+            // 底部留 18：左下角那行时间戳（10px）落在底边距里，不占底栏
             // 宽度；比原来只高 4px，视觉高度基本不变。
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
             child: Column(
@@ -228,9 +228,9 @@ class DiscussionCard extends StatelessWidget {
               ],
             ),
           ),
-          // 时间戳：落在右下角的底边距里，不跟底栏抢宽度。
+          // 时间戳：落在左下角的底边距里，不跟底栏抢宽度。
           Positioned(
-            right: 16,
+            left: 16,
             bottom: 4,
             child: Text(
               timeAgo(discussion.lastPostedAt ?? discussion.createdAt),

@@ -206,11 +206,16 @@ class _NotificationsPageState extends State<NotificationsPage>
   Widget _buildFilterBar() {
     const labels = ['全部', '回复', '提及', '点赞'];
     final scheme = Theme.of(context).colorScheme;
+    // 顶栏底色用 AppBarTheme 的值（浅色纯白、深色 #1A1D1A），
+    // 不能用 scheme.surface——列表背景是 #F6F8F6/#141614，比顶栏更灰，
+    // 直接铺 surface 会在标题栏下面出现一条明显色差。
+    final barColor =
+        Theme.of(context).appBarTheme.backgroundColor ?? scheme.surface;
     return Container(
       height: 44,
       padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: BoxDecoration(
-        color: scheme.surface,
+        color: barColor,
         border: Border(bottom: BorderSide(color: scheme.outline.withOpacity(0.1))),
       ),
       child: Row(
@@ -394,26 +399,19 @@ class _NotificationTile extends StatelessWidget {
     final emoji = item.reactionEmoji;
     final summary = stripHtml(item.subjectText).trim();
     final from = item.fromUser;
+    // 未读用整块底色区分，不再单点一个小圆点：列表左侧少一列，
+    // 头像和文字都能回到统一的 16px 内边距上。
+    final unreadTint =
+        Theme.of(context).brightness == Brightness.dark ? 0.13 : 0.07;
 
     return InkWell(
       onTap: () => onOpen(item),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-        color: isRead ? null : scheme.primary.withOpacity(0.055),
+        color: isRead ? null : scheme.primary.withOpacity(unreadTint),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (!isRead) ...[
-              Container(
-                margin: const EdgeInsets.only(top: 20),
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(
-                  color: scheme.primary, shape: BoxShape.circle,
-                ),
-              ),
-              const SizedBox(width: 9),
-            ],
             if (from != null)
               UserAvatar(user: from, radius: 17)
             else
@@ -454,7 +452,10 @@ class _NotificationTile extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 13,
-                        color: scheme.onSurfaceVariant,
+                        // 未读的摘要用正文色，比已读更实，整块高亮才完整。
+                        color: isRead
+                            ? scheme.onSurfaceVariant
+                            : scheme.onSurface.withOpacity(0.86),
                         height: 1.5,
                       ),
                     ),

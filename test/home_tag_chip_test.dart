@@ -180,16 +180,16 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('时间在右下角，回复 / 浏览固定收在行末', (tester) async {
+  testWidgets('时间在左下角，回复 / 浏览固定收在行末', (tester) async {
     final settings = SettingsState();
     await pumpHome(tester, settings);
 
     final card = tester.getRect(find.byType(DiscussionCard).first);
     final time = tester.getRect(find.byKey(const ValueKey('card-time')).first);
 
-    // 贴着卡片底边、靠右
+    // 贴着卡片底边、靠左
     expect(card.bottom - time.bottom, lessThan(12), reason: '时间应贴卡片底部');
-    expect(card.right - time.right, lessThan(24), reason: '时间应靠右');
+    expect(time.left - card.left, lessThan(24), reason: '时间应靠左');
     expect(time.top, greaterThan(card.center.dy), reason: '时间在下半部分');
 
     // 数据图标在右半区
