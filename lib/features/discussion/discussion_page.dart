@@ -2176,7 +2176,13 @@ class _FlagDialogState extends State<FlagDialog> {
                     'detail': _detailCtrl.text.trim(),
                   })
               : null,
-          style: ElevatedButton.styleFrom(primary: scheme.primary),
+          // M3 的 ElevatedButton 默认前景色就是 primary（它本来是「浅底 +
+          // 主色字」），只换背景成 primary 会让文字和背景同色、整颗按钮糊成
+          // 一片。这里显式把前景绑到 onPrimary。
+          style: ElevatedButton.styleFrom(
+            primary: scheme.primary,
+            onPrimary: scheme.onPrimary,
+          ),
           child: const Text('提交举报'),
         ),
       ],

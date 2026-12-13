@@ -35,4 +35,32 @@ void main() {
       scheme.onSurfaceVariant,
     );
   });
+
+  testWidgets('提交举报按钮的前景与底色不同色', (tester) async {
+    // M3 的 ElevatedButton 默认前景就是 primary，只把背景换成 primary
+    // 会让整颗按钮糊成一块。深色 + 高饱和主色最容易看出这个问题。
+    const primary = Color(0xFFE53935);
+    final scheme = ColorScheme.fromSeed(
+      seedColor: primary,
+      brightness: Brightness.dark,
+    ).copyWith(primary: primary, onPrimary: Colors.white);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(colorScheme: scheme, brightness: Brightness.dark),
+        home: const Scaffold(body: FlagDialog(postNumber: 2)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final button = tester.widget<ElevatedButton>(
+      find.widgetWithText(ElevatedButton, '提交举报'),
+    );
+    final bg = button.style?.backgroundColor?.resolve(<MaterialState>{});
+    final fg = button.style?.foregroundColor?.resolve(<MaterialState>{});
+
+    expect(bg, primary);
+    expect(fg, scheme.onPrimary);
+    expect(fg, isNot(bg));
+  });
 }

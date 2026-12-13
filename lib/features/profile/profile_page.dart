@@ -209,7 +209,6 @@ class _ProfilePageState extends State<ProfilePage> {
           ListTile(
             leading: const Icon(Icons.block),
             title: const Text('屏蔽列表'),
-            subtitle: const Text('已屏蔽的用户与已隐藏的板块', maxLines: 1),
             trailing: const Icon(Icons.chevron_right, size: 20),
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => const IgnoredUsersPage()),
