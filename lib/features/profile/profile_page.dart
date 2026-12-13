@@ -232,7 +232,6 @@ class _ProfilePageState extends State<ProfilePage> {
           SwitchListTile(
             secondary: const Icon(Icons.autorenew),
             title: const Text('自动检查更新'),
-            subtitle: const Text('启动时静默检查新版本', maxLines: 2),
             value: settings.autoCheckUpdate,
             onChanged: (v) {
               settings.setAutoCheckUpdate(v);
@@ -448,7 +447,6 @@ class _ProfilePageState extends State<ProfilePage> {
           SwitchListTile(
             secondary: const Icon(Icons.label_outline),
             title: const Text('显示帖子板块'),
-            subtitle: const Text('首页帖子卡片显示所属板块', maxLines: 2),
             value: settings.showDiscussionTags,
             onChanged: (v) {
               settings.setShowDiscussionTags(v);
@@ -460,7 +458,6 @@ class _ProfilePageState extends State<ProfilePage> {
             enabled: settings.showDiscussionTags,
             leading: const Icon(Icons.vertical_align_top),
             title: const Text('板块显示位置'),
-            subtitle: const Text('板块名放在标题上方，还是作者名后面', maxLines: 2),
             trailing: DropdownButton<CardTagPosition>(
               value: settings.cardTagPosition,
               isDense: true,
@@ -483,7 +480,6 @@ class _ProfilePageState extends State<ProfilePage> {
           SwitchListTile(
             secondary: const Icon(Icons.notes),
             title: const Text('显示帖子内容'),
-            subtitle: const Text('关闭后卡片只显示标题、作者与数据', maxLines: 2),
             value: settings.showCardExcerpt,
             onChanged: (v) {
               settings.setShowCardExcerpt(v);
@@ -494,8 +490,6 @@ class _ProfilePageState extends State<ProfilePage> {
           SwitchListTile(
             secondary: const Icon(Icons.event_available_outlined),
             title: const Text('首页签到横幅'),
-            subtitle: const Text('在首页顶部显示签到卡；关闭后不再出现，也不占首屏',
-                maxLines: 2),
             value: settings.showCheckinBanner,
             onChanged: (v) {
               settings.setShowCheckinBanner(v);
@@ -523,7 +517,6 @@ class _ProfilePageState extends State<ProfilePage> {
           SwitchListTile(
             secondary: const Icon(Icons.vibration),
             title: const Text('震动反馈'),
-            subtitle: const Text('点击与切换时轻微震动', maxLines: 2),
             value: settings.hapticsEnabled,
             onChanged: (v) {
               settings.setHaptics(v);
