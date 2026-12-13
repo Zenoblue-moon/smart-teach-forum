@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../core/image_saver.dart';
+import '../core/logger.dart';
 import '../core/services/github_repo_service.dart';
 import '../core/services/link_preview_service.dart';
 import '../core/services/image_cache.dart';
@@ -144,7 +145,7 @@ class _HtmlContentState extends State<HtmlContent> {
             // 图片按「快滚到了才创建」：一进帖子就把十几张图全挂上，带宽会
             // 被下面的图抢走，正在看的那张反而最后才出来。
             children.add(_LazyMount(
-              estimatedHeight: width * 0.75 + 12,
+              estimatedHeight: _estimateImageHeight(width),
               child: _HtmlImage(
                 key: ValueKey('img:$i:${info.url}'),
                 url: info.url,
@@ -154,7 +155,7 @@ class _HtmlContentState extends State<HtmlContent> {
           } else if (block.isImageGroup) {
             final list = block.images!;
             children.add(_LazyMount(
-              estimatedHeight: width * 0.75 + 12,
+              estimatedHeight: _estimateImageHeight(width),
               child: _ImageCarousel(
                 key: ValueKey('imgs:$i:${list.first.url}'),
                 images: list,
@@ -596,6 +597,40 @@ double carouselPageHeight(double page, List<double> heights) {
 /// 父级重建时会重新生成 List 对象，引用不同但内容相同；这种情况不能当成
 /// 「换了图」，否则已经量好的比例会被反复清空。
 @visibleForTesting
+/// 图片 URL → 宽高比（w / h），保留给需要按原比例打开大图的场景。
+///
+/// 注意：**布局高度绝不读这个缓存**。日志实测：ListView 会回收图片块，
+/// State 反复重建；比例是异步解码出来的，何时写入、重建时缓存里有没有都不
+/// 确定。同一张竖图占位在 258（4:3 兜底）与 504（真实比例）之间反复跳，
+/// 每跳一次整条回复就被推走。高度改由 [galleryContentHeight] 这个纯函数决定，
+/// 与缓存、解码时机彻底解耦。
+final Map<String, double> _imageRatioCache = <String, double>{};
+
+/// 测试用：直接写入已知比例，免得依赖真实网络图片。
+@visibleForTesting
+void debugSeedImageRatio(String url, double ratio) {
+  _imageRatioCache[url] = ratio;
+}
+
+/// 测试用：清空比例缓存，避免用例之间互相影响。
+@visibleForTesting
+void debugResetImageRatios() => _imageRatioCache.clear();
+
+/// 图库/单图占的内容高度（不含上下各 6px padding）。
+///
+/// 这是整条链路唯一的高度来源：懒挂载占位、carousel 实际高度都调它。
+/// 只依赖正文宽度，不读图片比例、不读缓存——所以占位与挂载后、翻页前后、
+/// 列表回收重建后的高度**恒等**，楼层绝不会因图片解码而被推走。
+///
+/// 取 1.4 倍宽并夹到 [240, 460]：论坛图片以手机竖屏截图为主，这个高度
+/// 能容纳绝大多数竖图；比例不同的图用 BoxFit.contain 放进去，上下/左右
+/// 留一点底色，换来楼层高度绝对稳定。
+@visibleForTesting
+double galleryContentHeight(double width) => (width * 1.4).clamp(240.0, 460.0);
+
+/// 图片块占位高度 = 内容高度 + 上下 padding，与 carousel 一样。
+double _estimateImageHeight(double width) => galleryContentHeight(width) + 12;
+
 bool sameImageUrls(List<PostImage> a, List<PostImage> b) {
   if (identical(a, b)) return true;
   if (a.length != b.length) return false;
@@ -625,10 +660,10 @@ class _ImageCarouselState extends State<_ImageCarousel> {
   final PageController _controller = PageController();
   int _index = 0;
 
-  /// 图片地址 → 宽高比（w / h），探测到之后按它算高度。
-  final Map<String, double> _ratios = <String, double>{};
-
-  /// 正在解析比例的地址，避免同一张图重复挂监听。
+  /// 正在预热解码的地址，避免同一张图重复挂监听。
+  ///
+  /// 图库高度是 [galleryContentHeight] 的纯函数，解码只用于让图片尽快显示，
+  /// 不再触发任何 setState——比例变化绝不会改变容器高度。
   final Set<String> _learning = <String>{};
 
   /// 解码宽度：正文宽度的两倍已足够清晰，不必把 4000px 的原图整张解进内存。
@@ -645,12 +680,8 @@ class _ImageCarouselState extends State<_ImageCarousel> {
   @override
   void didUpdateWidget(covariant _ImageCarousel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // 别用 List 的 identity 判断：HtmlContent 是 StatelessWidget，父级每次
-    // rebuild 都会重新 split 一遍、给出全新的 List。以前这里一比就「换了
-    // 一组图」，把已经量到的比例全清掉，当前页高度退回 4:3 默认值——图片
-    // 明明已经显示，容器却比它高，下面拖着一条空白。只有地址真的变了才重置。
+    // 高度已与图片比例解耦，这里只需在地址真的变了时重置预热状态。
     if (!sameImageUrls(oldWidget.images, widget.images)) {
-      _ratios.clear();
       _learning.clear();
       _warmUp(_index);
     }
@@ -675,7 +706,8 @@ class _ImageCarouselState extends State<_ImageCarousel> {
 
   void _probe(int index) {
     final url = widget.images[index].url;
-    if (url.isEmpty || _ratios.containsKey(url)) return;
+    if (url.isEmpty || _learning.contains(url)) return;
+    _learning.add(url);
     // maxWidth 与下面的 CachedNetworkImage 保持一致，才能共用同一份缓存。
     final stream = CachedNetworkImageProvider(
       url,
@@ -693,7 +725,9 @@ class _ImageCarouselState extends State<_ImageCarousel> {
         final w = info.image.width.toDouble();
         final h = info.image.height.toDouble();
         if (w <= 0 || h <= 0) return;
-        setState(() => _ratios[url] = w / h);
+        // 只写缓存供「查看大图」复用，不触发 setState：容器高度是纯函数，
+        // 解码完成绝不能改变布局，否则列表回收重建时又会跳高度。
+        _imageRatioCache[url] = w / h;
       },
       onError: (_, __) {
         if (done) return;
@@ -704,78 +738,14 @@ class _ImageCarouselState extends State<_ImageCarousel> {
     stream.addListener(listener);
   }
 
-  /// 单页高度：宽度铺满，高度由图片比例决定（过高的长图封顶）。
-  double _heightFor(int index) {
-    if (index < 0 || index >= widget.images.length) return 0;
-    final ratio = _ratios[widget.images[index].url] ?? _nearbyRatio(index);
-    final maxHeight = (widget.width * 1.5).clamp(260.0, 520.0);
-    if (ratio == null || ratio <= 0) {
-      // 整组都还没量到：手机照片多是 4:3，先按这个占位，量到再收放；
-      // 宁可先矮后高，也不要先占一大条空白。
-      return (widget.width * 0.75).clamp(150.0, 320.0);
-    }
-    return (widget.width / ratio).clamp(80.0, maxHeight);
-  }
-
-  /// 这一页还没量到比例时，借同组最近一张已量到的：一组图多半是同一次拍的，
-  /// 比例接近，比一律按 4:3 猜准得多，滑过去时高度不会突然跳一大截。
-  double? _nearbyRatio(int index) {
-    for (var d = 1; d < widget.images.length; d++) {
-      final prev = index - d;
-      if (prev >= 0) {
-        final r = _ratios[widget.images[prev].url];
-        if (r != null && r > 0) return r;
-      }
-      final next = index + d;
-      if (next < widget.images.length) {
-        final r = _ratios[widget.images[next].url];
-        if (r != null && r > 0) return r;
-      }
-    }
-    return null;
-  }
-
-  /// 图片真正解码出来时回填比例。`_probe` 是提前量，这里是「已经看见了」
-  /// 的兜底：只要这页画出来了，容器高度就一定跟图片对齐。
-  void _learnRatio(String url, ImageProvider provider) {
-    if (_ratios.containsKey(url) || _learning.contains(url)) return;
-    _learning.add(url);
-    final stream = provider.resolve(ImageConfiguration.empty);
-    late final ImageStreamListener listener;
-    listener = ImageStreamListener(
-      (info, _) {
-        stream.removeListener(listener);
-        _learning.remove(url);
-        if (!mounted) return;
-        final w = info.image.width.toDouble();
-        final h = info.image.height.toDouble();
-        if (w <= 0 || h <= 0) return;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          setState(() => _ratios[url] = w / h);
-        });
-      },
-      onError: (_, __) {
-        stream.removeListener(listener);
-        _learning.remove(url);
-      },
-    );
-    stream.addListener(listener);
-  }
-
-  /// 按当前滑动进度在相邻两页之间插值（见 [carouselPageHeight]）。
-  double _liveHeight() {
-    final n = widget.images.length;
-    if (n == 0) return 0;
-    var page = _index.toDouble();
-    if (_controller.hasClients && _controller.position.haveDimensions) {
-      page = _controller.page ?? page;
-    }
-    return carouselPageHeight(
-      page,
-      [for (var i = 0; i < n; i++) _heightFor(i)],
-    );
-  }
+  /// 图库容器高度：整组固定，翻页、解码回填都不再改变。
+  ///
+  /// 直接取 [galleryContentHeight]——和外层 `_LazyMount` 的占位完全同一个
+  /// 函数。占位、挂载后、翻页后、列表回收重建后高度恒等，楼层绝不会被推走。
+  /// 比例不同的图在固定高度里 contain，会留一点底色，换来高度绝对稳定。
+  double get _fixedHeight => widget.images.isEmpty
+      ? 0
+      : galleryContentHeight(widget.width);
 
   void _go(int delta) {
     final next = (_index + delta).clamp(0, widget.images.length - 1);
@@ -793,14 +763,10 @@ class _ImageCarouselState extends State<_ImageCarousel> {
     final multi = widget.images.length > 1;
     return Padding(
       padding: const EdgeInsets.only(top: 6, bottom: 6),
-      child: AnimatedBuilder(
-        animation: _controller,
-        builder: (context, child) => AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          curve: Curves.easeOut,
-          height: _liveHeight(),
-          child: child,
-        ),
+      // 高度固定，不再用 AnimatedContainer：动画会把一次高度变化拉成
+      // 160ms 的连续重排，滑动手势在这期间被反复抵消，观感就是"闪"。
+      child: SizedBox(
+        height: _fixedHeight,
         child: Stack(
           children: [
             PageView.builder(
@@ -830,17 +796,12 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                         memCacheWidth: _decodeWidth,
                         width: double.infinity,
                         fit: BoxFit.contain,
-                        // 图片真正显示出来时再回填一次比例（和 _probe 双保险）：
-                        // 只要这一页画出来了，下一帧容器高度就校准到图片身高，
-                        // 不会再出现「图看完了下面还空一截」。
-                        imageBuilder: (context, provider) {
-                          _learnRatio(url, provider);
-                          return Image(
-                            image: provider,
-                            width: double.infinity,
-                            fit: BoxFit.contain,
-                          );
-                        },
+                        // 高度固定，图片只管 contain 显示；这里不再做比例回填。
+                        imageBuilder: (context, provider) => Image(
+                          image: provider,
+                          width: double.infinity,
+                          fit: BoxFit.contain,
+                        ),
                         placeholder: (_, __) => const Center(
                           child: SizedBox(
                             width: 22,
@@ -1143,8 +1104,15 @@ class _LazyMountState extends State<_LazyMount> {
     if (box is! RenderBox || !box.hasSize || !box.attached) return;
     final top = box.localToGlobal(Offset.zero).dy;
     final viewport = MediaQuery.of(context).size.height;
-    // 提前一屏开始：滚到位时图已经在路上。
-    if (top < viewport * 1.6) setState(() => _visible = true);
+    // 提前一屏开始：滚到位时内容已经在，不会露出占位空白。
+    if (top < viewport * 1.6) {
+      AppLogger.instance.i(
+        'gallery',
+        '挂载懒加载块：占位 ${widget.estimatedHeight.toStringAsFixed(0)} '
+        'top=${top.toStringAsFixed(0)} viewport=${viewport.toStringAsFixed(0)}',
+      );
+      setState(() => _visible = true);
+    }
   }
 
   @override
@@ -1178,38 +1146,39 @@ class _HtmlImage extends StatelessWidget {
                   constraints.maxWidth.isFinite && constraints.maxWidth > 0
                       ? constraints.maxWidth
                       : MediaQuery.of(context).size.width;
-              // 块级渲染时父宽即正文宽：小图保持原尺寸（不拉伸），
-              // 大图按宽度等比缩小。
-              // 占位高度按 4:3 估：和外面懒加载的估计一致，图加载完不会
-              // 把下面的内容顶来顶去。
-              final guess = (w * 0.75).clamp(150.0, 420.0);
+              // 高度固定为 galleryContentHeight：和外面懒挂载占位、图库块
+              // 完全同一个纯函数。图片加载前后高度恒等，列表回收重建也不跳。
+              final fixedH = galleryContentHeight(w);
               return ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: w),
-                child: CachedNetworkImage(
-                  imageUrl: url,
-                  cacheManager: AppImageCache.manager,
-                  maxWidthDiskCache: (w * 2).round().clamp(480, 1600),
-                  memCacheWidth: (w * 2).round().clamp(480, 1600),
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  placeholder: (_, __) => Container(
-                    width: w,
-                    height: guess,
-                    color: scheme.onSurface.withOpacity(0.06),
-                    alignment: Alignment.center,
-                    child: const SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+                child: SizedBox(
+                  height: fixedH,
+                  child: CachedNetworkImage(
+                    imageUrl: url,
+                    cacheManager: AppImageCache.manager,
+                    maxWidthDiskCache: (w * 2).round().clamp(480, 1600),
+                    memCacheWidth: (w * 2).round().clamp(480, 1600),
+                    fit: BoxFit.contain,
+                    alignment: Alignment.centerLeft,
+                    placeholder: (_, __) => Container(
+                      width: w,
+                      height: fixedH,
+                      color: scheme.onSurface.withOpacity(0.06),
+                      alignment: Alignment.center,
+                      child: const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
                     ),
-                  ),
-                  errorWidget: (_, __, ___) => Container(
-                    width: w,
-                    height: 120,
-                    color: scheme.onSurface.withOpacity(0.06),
-                    alignment: Alignment.center,
-                    child: Icon(Icons.broken_image_outlined,
-                        color: scheme.onSurfaceVariant),
+                    errorWidget: (_, __, ___) => Container(
+                      width: w,
+                      height: fixedH,
+                      color: scheme.onSurface.withOpacity(0.06),
+                      alignment: Alignment.center,
+                      child: Icon(Icons.broken_image_outlined,
+                          color: scheme.onSurfaceVariant),
+                    ),
                   ),
                 ),
               );

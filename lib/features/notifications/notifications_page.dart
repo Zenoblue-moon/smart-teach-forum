@@ -28,7 +28,7 @@ class _NotificationsPageState extends State<NotificationsPage>
   bool _hasMore = true;
   bool _wasLoggedIn = false;
 
-  /// 分类筛选索引：0 全部 / 1 回复 / 2 提及 / 3 点赞。
+  /// 分类筛选索引：0 全部 / 1 回复 / 2 提及 / 3 点赞 / 4 回应。
   int _filter = 0;
 
   @override
@@ -206,9 +206,16 @@ class _NotificationsPageState extends State<NotificationsPage>
     );
   }
 
-  /// 分类筛选栏：全部 / 回复 / 提及 / 点赞。
+  /// 筛选表：标签与通知分类成对定义，避免以后加标签时顺序错位。
+  /// 两个数组下标一一对应（Dart 2.17 无 record 类型）。
+  static const List<String> _filterLabels = ['全部', '回复', '提及', '点赞', '回应'];
+  static const List<String?> _filterKinds = [null, 'reply', 'mention', 'like', 'react'];
+
+  /// 分类筛选栏：全部 / 回复 / 提及 / 点赞 / 回应。
+  ///
+  /// 「回应」是表情回应（`postReacted`），和点赞（`postLiked` / `vote`）
+  /// 是两种通知，必须各有入口，否则回应会被当成点赞。
   Widget _buildFilterBar() {
-    const labels = ['全部', '回复', '提及', '点赞'];
     final scheme = Theme.of(context).colorScheme;
     // 顶栏底色用 AppBarTheme 的值（浅色纯白、深色 #1A1D1A），
     // 不能用 scheme.surface——列表背景是 #F6F8F6/#141614，比顶栏更灰，
@@ -224,7 +231,7 @@ class _NotificationsPageState extends State<NotificationsPage>
       ),
       child: Row(
         children: [
-          for (var i = 0; i < labels.length; i++)
+          for (var i = 0; i < _filterLabels.length; i++)
             Expanded(
               child: InkWell(
                 onTap: () => setState(() => _filter = i),
@@ -232,7 +239,7 @@ class _NotificationsPageState extends State<NotificationsPage>
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Text(
-                      labels[i],
+                      _filterLabels[i],
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight:
@@ -260,15 +267,9 @@ class _NotificationsPageState extends State<NotificationsPage>
 
   /// 按分类过滤通知。认不出的类型保留在「全部」，避免漏数据。
   List<NotificationItem> _filtered(List<NotificationItem> source) {
-    if (_filter == 0) return source;
-    final keyword = [_filter == 1 ? 'reply' : '', _filter == 2 ? 'mention' : '',
-        _filter == 3 ? 'like' : ''][_filter - 1];
-    final alt = [_filter == 1 ? 'post' : '', _filter == 2 ? '' : '',
-        _filter == 3 ? 'reaction' : ''][_filter - 1];
-    return source.where((n) {
-      final t = n.contentType.toLowerCase();
-      return t.contains(keyword) || (alt.isNotEmpty && t.contains(alt));
-    }).toList();
+    final kind = _filterKinds[_filter];
+    if (kind == null) return source;
+    return source.where((n) => n.kind == kind).toList();
   }
 
   Widget _buildLoginPrompt() {

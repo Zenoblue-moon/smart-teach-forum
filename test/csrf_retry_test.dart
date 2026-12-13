@@ -83,4 +83,49 @@ void main() {
     expect(savedCookie, contains('fresh-session'));
     expect(savedToken, 'fresh-token');
   });
+
+  test('会话彻底失效但保留 API Token 时，去掉 Cookie 重试成功', () async {
+    var patchCount = 0;
+    final cookies = <String>[];
+    final auths = <String>[];
+    var cleared = false;
+
+    final mock = MockClient((request) async {
+      if (request.method == 'GET') {
+        // 换票：服务端给了一张新票，但它仍和失效会话绑不上（真实场景里
+        // 常见于 Cookie 被服务端整段废弃），所以下一次写操作还会 mismatch。
+        return http.Response('{"data":{}}', 200, headers: {
+          'x-csrf-token': 'new-token',
+          'set-cookie': 'flarum_session=new-session; Path=/',
+        });
+      }
+      patchCount++;
+      cookies.add(request.headers['Cookie'] ?? '');
+      auths.add(request.headers['Authorization'] ?? '');
+      if (patchCount <= 2) {
+        return http.Response(
+          '{"errors":[{"status":"400","code":"csrf_token_mismatch"}]}',
+          400,
+        );
+      }
+      return http.Response('{"data":{"type":"posts","id":"1"}}', 200);
+    });
+
+    ApiClient.instance.httpClient = mock;
+    ApiClient.instance.onSessionRefreshed = (cookie, token) {
+      if (cookie.isEmpty) cleared = true;
+    };
+    ApiClient.instance.setToken('api-token');
+    ApiClient.instance.setSession('flarum_session=expired', 'stale-token');
+
+    await ApiClient.instance.patch('/posts/1', body: {'data': {}});
+
+    expect(patchCount, 3, reason: '换票重试一次后，还应再用 Token 兜底一次');
+    expect(auths.every((a) => a.contains('api-token')), isTrue);
+    expect(cookies[0], contains('expired'));
+    expect(cookies[1], contains('new-session'));
+    expect(cookies.last, isEmpty,
+        reason: 'Token 认证不需要 Cookie，必须把失效会话摘掉');
+    expect(cleared, isTrue, reason: '兜底成功后应通知上层清除失效会话');
+  });
 }

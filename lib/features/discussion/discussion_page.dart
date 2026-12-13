@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/config.dart';
 import '../../core/design_tokens.dart';
+import '../../core/logger.dart';
 import '../../core/models.dart';
 import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
@@ -191,11 +192,13 @@ class _DiscussionPageState extends State<DiscussionPage> {
     if (pixels >= position.maxScrollExtent - 400) {
       _loadMore();
     }
-    // 只在真正到顶时才补前文。原来的 200px 阈值在短列表、以及刚加载完
-    // 停在底部的场景下也成立，会误触发向上加载，进而把视口拽走。
-    if (pixels <= 60 && !_loadingMore && !_loadingEarlier) {
-      _loadEarlier();
-    }
+    // 不要在滚动到顶部时自动补前文。
+    //
+    // 旧实现里 pixels <= 60 就调 _loadEarlier，而它是在请求开始时记下
+    // beforePixels、响应回来再 jumpTo(beforePixels + 插入高度)。网络往返
+    // 期间用户往往已经继续上滑了几百像素，补偿会把这段位移原样抹掉——
+    // 表现就是「往上滑一下又被弹回原处，像被卡住」。前文交给顶部那个
+    // 「加载更早的回复」入口，由用户主动点，插入位置才不会和手势打架。
     // 正文标题（约 180px 区域）滚出后顶栏才显示标题，消除顶部重复。
     final shouldShow = pixels > 180;
     if (shouldShow != _showAppBarTitle && mounted) {
@@ -414,6 +417,12 @@ class _DiscussionPageState extends State<DiscussionPage> {
         if (grown <= 0) return;
         final target =
             (beforePixels + grown).clamp(0.0, position.maxScrollExtent);
+        AppLogger.instance.i(
+          'scroll',
+          '前文插入补偿：before=${beforePixels.toStringAsFixed(0)} '
+          'grown=${grown.toStringAsFixed(0)} target=${target.toStringAsFixed(0)} '
+          'now=${position.pixels.toStringAsFixed(0)}',
+        );
         if ((target - position.pixels).abs() > 1) {
           position.jumpTo(target);
         }

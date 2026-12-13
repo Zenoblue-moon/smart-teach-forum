@@ -57,21 +57,46 @@ void main() {
     expect(find.text('3 / 3'), findsOneWidget);
   });
 
-  group('相册高度插值', () {
-    test('停在某一页时就用那一页的高度', () {
-      expect(carouselPageHeight(0, [200, 400, 300]), 200);
-      expect(carouselPageHeight(1, [200, 400, 300]), 400);
-      expect(carouselPageHeight(2, [200, 400, 300]), 300);
+  group('翻页不改变容器高度', () {
+    testWidgets('横图与竖图混排，翻到哪一页高度都一样', (tester) async {
+      // 模拟真实比例：第一张横图、第二张竖屏截图。
+      debugSeedImageRatio('https://x/1.png', 1.9);
+      debugSeedImageRatio('https://x/2.png', 0.56);
+      debugSeedImageRatio('https://x/3.png', 1.0);
+      addTearDown(debugResetImageRatios);
+
+      await tester.pumpWidget(_host(threeImages));
+      await tester.pump(const Duration(milliseconds: 50));
+
+      final before = tester.getSize(find.byType(PageView)).height;
+      expect(before, greaterThan(0));
+
+      await tester.tap(find.byIcon(Icons.chevron_right));
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 3'), findsOneWidget);
+      expect(
+        tester.getSize(find.byType(PageView)).height,
+        before,
+        reason: '翻到竖图时容器不能长高，否则下面的楼层会被整体推走',
+      );
+
+      await tester.tap(find.byIcon(Icons.chevron_right));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byType(PageView)).height, before);
     });
 
-    test('滑到中途按进度过渡，不会先撑出一块空白', () {
-      expect(carouselPageHeight(0.5, [200, 400]), 300);
-      expect(carouselPageHeight(1.25, [200, 400, 100]), 325);
-    });
+    testWidgets('占位高度就按封面比例算，挂载后不会二次变化', (tester) async {
+      debugSeedImageRatio('https://x/1.png', 0.56);
+      addTearDown(debugResetImageRatios);
 
-    test('越界收敛到首尾', () {
-      expect(carouselPageHeight(-1, [200, 400]), 200);
-      expect(carouselPageHeight(9, [200, 400]), 400);
+      await tester.pumpWidget(_host(threeImages));
+      // 首帧结束后的 postFrameCallback 才挂载，等一帧再取尺寸。
+      await tester.pump(const Duration(milliseconds: 50));
+      final h1 = tester.getSize(find.byType(PageView)).height;
+      await tester.pump(const Duration(milliseconds: 300));
+      final h2 = tester.getSize(find.byType(PageView)).height;
+      expect(h2, h1);
+      expect(h1, greaterThan(300), reason: '竖图应明显高于 4:3 的 262');
     });
   });
 

@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -134,10 +136,6 @@ class _UserPageState extends State<UserPage>
     }
     return out;
   }
-
-  /// staff badge 只有在该身份还没有对应组时才单独补一枚，避免重复。
-  bool get _showStaffBadge =>
-      _user.staffBadge && !_identityGroups.any((g) => g.name.contains('站长'));
 
   /// 弹出关注级别选择（与网页端 ianm/follow-users 三档一致）。
   Future<void> _pickFollowLevel() async {
@@ -305,7 +303,7 @@ class _UserPageState extends State<UserPage>
                     IconButton(
                       icon: Icon(
                         ignored ? Icons.person_add_alt_1 : Icons.block,
-                        color: ignored ? Colors.white : Colors.white,
+                        color: Colors.white,
                       ),
                       tooltip: ignored ? '取消屏蔽' : '屏蔽此用户',
                       onPressed: () => _toggleIgnore(u, ignored),
@@ -316,13 +314,58 @@ class _UserPageState extends State<UserPage>
                     onPressed: _showFeedSheet,
                   ),
                 ],
+                // 上滑折叠封面时，背景视差收起（跟随滚动减小高度）并逐渐
+                // 模糊、压一层主色，标题与 Tab 才不会压在花花绿绿的截图上。
+                // FlexibleSpaceBar(parallax) 让背景跟着折叠上移，而不是固定
+                // 钉在原处；模糊用 ImageFiltered 作用在背景自身，与
+                // NestedScrollView 的绘制顺序无关。
                 flexibleSpace: FlexibleSpaceBar(
                   collapseMode: CollapseMode.parallax,
-                  background: _buildHeaderBackground(u),
+                  background: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final topPad = MediaQuery.of(context).padding.top;
+                      final collapsed =
+                          topPad + kToolbarHeight + kTextTabBarHeight;
+                      final span = 440.0 - collapsed;
+                      final p = span <= 0
+                          ? 1.0
+                          : ((440.0 - constraints.maxHeight) / span)
+                              .clamp(0.0, 1.0);
+                      // 前半段保持封面清晰，后半段才开始糊，避免刚滑就糊掉。
+                      final t = ((p - 0.55) / 0.45).clamp(0.0, 1.0);
+                      final sigma = 22 * Curves.easeInCubic.transform(t);
+                      final background = _buildHeaderBackground(u);
+                      return Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if (sigma > 0.05)
+                            ImageFiltered(
+                              imageFilter: ImageFilter.blur(
+                                sigmaX: sigma,
+                                sigmaY: sigma,
+                                tileMode: TileMode.mirror,
+                              ),
+                              child: background,
+                            )
+                          else
+                            background,
+                          if (t > 0)
+                            ColoredBox(
+                              color: scheme.primary.withOpacity(0.72 * t),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
                 ),
                 bottom: TabBar(
                   controller: _tab,
                   isScrollable: true,
+                  // 对齐网页端：第一个 tab 紧贴头像左边缘（约 16px），
+                  // 右侧留出等量空白，不再额外往右偏。
+                  padding: const EdgeInsets.only(left: 4, right: 4),
+                  labelPadding:
+                      const EdgeInsets.symmetric(horizontal: 10),
                   labelColor: Colors.white,
                   unselectedLabelColor: Colors.white70,
                   indicatorColor: Colors.white,
@@ -434,7 +477,9 @@ class _UserPageState extends State<UserPage>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  // 没有徽章等附加信息时，右侧文字块会比头像矮；居中后
+                  // 姓名自然下移到头像中线，不再在下方留出一块空白。
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
                     UserAvatar(user: u, radius: 26),
                     const SizedBox(width: 12),
@@ -471,16 +516,14 @@ class _UserPageState extends State<UserPage>
                                 style: const TextStyle(
                                     fontSize: 13, color: Colors.grey)),
                           ],
-                          if (_identityGroups.isNotEmpty ||
-                              _showStaffBadge) ...[
+                          if (_identityGroups.isNotEmpty) ...[
                             const SizedBox(height: 6),
                             Wrap(
                               spacing: 6,
                               runSpacing: 6,
                               children: [
-                                for (final g in _identityGroups.take(3))
+                                for (final g in _identityGroups)
                                   UserGroupChip(group: g),
-                                if (_showStaffBadge) const StaffBadgeChip(),
                               ],
                             ),
                           ],
@@ -561,11 +604,7 @@ class _UserPageState extends State<UserPage>
         : level == FollowLevel.lurk
             ? '默默关注'
             : '关注';
-    final icon = level == FollowLevel.follow
-        ? Icons.check_rounded
-        : level == FollowLevel.lurk
-            ? Icons.visibility_outlined
-            : Icons.person_add_alt_1;
+    // 关注按钮只留文字，和网页端一致；忙时依然显示小转圈。
     final child = _followBusy
         ? SizedBox(
             width: 14,
@@ -575,17 +614,10 @@ class _UserPageState extends State<UserPage>
               color: active ? scheme.onSurfaceVariant : Colors.white,
             ),
           )
-        : Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 15),
-              const SizedBox(width: 4),
-              Text(
-                label,
-                style: const TextStyle(
-                    fontSize: 12.5, fontWeight: FontWeight.w600),
-              ),
-            ],
+        : Text(
+            label,
+            style: const TextStyle(
+                fontSize: 12.5, fontWeight: FontWeight.w600),
           );
 
     // 点按钮不是直接切换，而是弹出和网页端一致的三档选择。

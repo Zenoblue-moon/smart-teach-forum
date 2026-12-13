@@ -79,6 +79,11 @@ class AuthState extends ChangeNotifier {
     required String? displayName,
     required String? avatarUrl,
   }) async {
+    // SSO 会话与 API Token 不能并存：同时带上「Token + 过期 Cookie」时，
+    // Flarum 会按 Cookie 会话认证并校验 CSRF，写操作就会一直
+    // csrf_token_mismatch（回复/点赞全失败）。这里以 SSO 会话为准。
+    _token = null;
+    ApiClient.instance.setToken(null);
     _sessionCookie = cookie;
     _userId = userId;
     _username = username;
@@ -86,6 +91,7 @@ class AuthState extends ChangeNotifier {
     _avatarUrl = avatarUrl;
     ApiClient.instance.setSession(cookie, csrfToken);
     final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(AppConfig.kToken);
     await prefs.setString(AppConfig.kSessionCookie, cookie);
     if (csrfToken != null)
       await prefs.setString(AppConfig.kCsrfToken, csrfToken);
@@ -104,12 +110,21 @@ class AuthState extends ChangeNotifier {
   }
 
   /// 服务端轮换会话时落盘，保证重启后 Cookie 与 CSRF Token 仍然配对。
+  ///
+  /// `cookie` 为空表示这段会话已经彻底失效（上层已改用 API Token 认证），
+  /// 需要把本地残留的 Cookie / CSRF Token 清掉。
   Future<void> _persistRefreshedSession(
     String cookie,
     String? csrfToken,
   ) async {
-    _sessionCookie = cookie;
     final prefs = await SharedPreferences.getInstance();
+    if (cookie.isEmpty) {
+      _sessionCookie = null;
+      await prefs.remove(AppConfig.kSessionCookie);
+      await prefs.remove(AppConfig.kCsrfToken);
+      return;
+    }
+    _sessionCookie = cookie;
     await prefs.setString(AppConfig.kSessionCookie, cookie);
     if (csrfToken != null && csrfToken.isNotEmpty) {
       await prefs.setString(AppConfig.kCsrfToken, csrfToken);

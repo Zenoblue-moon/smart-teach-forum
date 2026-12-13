@@ -44,4 +44,25 @@ void main() {
 
     expect(find.byType(CachedNetworkImage), findsWidgets);
   });
+
+  testWidgets('滚到图片附近就提前挂载，不留空白占位', (tester) async {
+    await tester.pumpWidget(_host(_longHtml(imageFirst: false)));
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(find.byType(CachedNetworkImage), findsNothing);
+
+    // 一路拖到图片进入「视口 + 1.6 屏」范围：提前一屏挂载，滚到眼前时
+    // 内容已经在，用户不会看到一大片占位空白。
+    final gesture = await tester.startGesture(const Offset(200, 450));
+    for (var i = 0; i < 8; i++) {
+      await gesture.moveBy(const Offset(0, -260));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await tester.pump(const Duration(milliseconds: 120));
+
+    expect(find.byType(CachedNetworkImage), findsWidgets,
+        reason: '滚到图片附近就应提前挂载，不能一直显示空白占位');
+
+    await gesture.up();
+    await tester.pump(const Duration(milliseconds: 60));
+  });
 }

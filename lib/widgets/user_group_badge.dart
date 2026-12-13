@@ -28,8 +28,17 @@ IconData userGroupIcon(String faClass) {
 }
 
 /// 用户组色；组没有配颜色时退回站点主色。
-Color userGroupColor(UserGroup group, ColorScheme scheme) =>
-    group.color ?? scheme.primary;
+///
+/// 站点给「副版主」配的是 `#0001b0`，深色背景上几乎读不出来。这里在深色
+/// 主题下把过暗的组色按 HSL 提亮到可读区间，浅色主题保持站点原色不变。
+Color userGroupColor(UserGroup group, ColorScheme scheme) {
+  final raw = group.color ?? scheme.primary;
+  if (scheme.brightness != Brightness.dark) return raw;
+  final hsl = HSLColor.fromColor(raw);
+  // 低于 0.55 的亮度在 #141614 背景上对比度不够，统一抬到 0.62。
+  if (hsl.lightness >= 0.55) return raw;
+  return hsl.withLightness(0.62).withSaturation(hsl.saturation * 0.85).toColor();
+}
 
 /// 组身份胶囊：`图标 + 组名`，底色是组色的 12%，描边 30%。
 ///

@@ -969,6 +969,23 @@ class NotificationItem {
 
   String get contentType => (attributes['contentType'] ?? '').toString();
 
+  /// 通知分类，用于通知页的「回复 / 提及 / 点赞 / 回应」筛选。
+  ///
+  /// 不能简单用 `contains('post')` 判断回复：`postLiked`、`postMentioned`、
+  /// `postReacted` 都含 `post`，会把点赞和提及混进「回复」分类里。
+  ///
+  /// 表情回应（`postReacted`）和点赞（`postLiked` / `vote`）是两类通知，
+  /// 以前把 react 并进 like，导致「回应」全跑到「点赞」下面；这里拆开，
+  /// 同时让 `vote`（赞/踩）也回到点赞分类，否则点赞标签会漏通知。
+  String get kind {
+    final t = contentType.toLowerCase();
+    if (t.contains('mention')) return 'mention';
+    if (t.contains('react')) return 'react';
+    if (t.contains('like') || t.contains('vote')) return 'like';
+    if (t == 'newpost' || t.contains('reply')) return 'reply';
+    return 'other';
+  }
+
   /// Flarum 通知的正文在 `content` 字段（不是 contentHtml），
   /// 且不同 contentType 下格式不同（HTML / JSON / 数字）。
   String get rawContent {

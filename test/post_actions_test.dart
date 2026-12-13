@@ -115,6 +115,64 @@ void main() {
     expect(updated, isNull);
   });
 
+  test('updatePost 遇到 2xx 非 JSON 响应体也按成功处理', () async {
+    // 回归：反向代理 / 扩展可能在 200 里塞一段 HTML，旧代码会抛
+    // 「无法解析的内容」，界面提示保存失败。
+    ApiClient.instance.httpClient = MockClient((request) async {
+      expect(request.method, 'PATCH');
+      return http.Response('<html>ok</html>', 200,
+          headers: {'content-type': 'text/html'});
+    });
+
+    final updated = await ForumService.instance.updatePost('48078', '新内容');
+    expect(updated, isNull);
+  });
+
+  test('updatePost 失败后回查：内容已落库则按成功返回', () async {
+    // 回归：PATCH 超时 / 5xx，但服务端其实已经保存。旧代码直接抛错，
+    // 用户看到「保存失败」，重新进帖子却发现内容已经改好。
+    var patchCalled = false;
+    ApiClient.instance.httpClient = MockClient((request) async {
+      if (request.method == 'PATCH') {
+        patchCalled = true;
+        return http.Response('{"errors":[{"detail":"boom"}]}', 500);
+      }
+      expect(request.method, 'GET');
+      return _json({
+        'data': {
+          ..._postJson(),
+          'attributes': {
+            ...(_postJson()['attributes'] as Map),
+            'content': '新内容',
+          },
+        },
+        'included': <dynamic>[],
+      });
+    });
+
+    final updated = await ForumService.instance.updatePost('48078', '新内容');
+    expect(patchCalled, isTrue);
+    expect(updated, isNotNull);
+    expect(updated!.content.trim(), '新内容');
+  });
+
+  test('updatePost 失败且线上内容未变时仍然报错', () async {
+    ApiClient.instance.httpClient = MockClient((request) async {
+      if (request.method == 'PATCH') {
+        return http.Response('{"errors":[{"detail":"forbidden"}]}', 403);
+      }
+      return _json({
+        'data': _postJson(),
+        'included': <dynamic>[],
+      });
+    });
+
+    await expectLater(
+      ForumService.instance.updatePost('48078', '没保存上的内容'),
+      throwsA(isA<ApiException>()),
+    );
+  });
+
   test('copyWithContent 用本地内容兜底并标记已编辑', () {
     final doc = ApiDocument({
       'data': _postJson(),

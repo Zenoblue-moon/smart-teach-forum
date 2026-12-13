@@ -758,23 +758,34 @@ class ForumService {
   /// `content` 是原始 Markdown/BBCode，不是 HTML——服务端会用编辑器规则
   /// 重新解析。只有作者本人或有编辑权限的人能调通。
   Future<Post?> updatePost(String postId, String content) async {
-    final doc = await _api.patch(
-      '/posts/$postId',
-      query: {'include': 'user'},
-      body: {
-        'data': {
-          'type': 'posts',
-          'id': postId,
-          'attributes': {'content': content},
+    try {
+      final doc = await _api.patch(
+        '/posts/$postId',
+        query: {'include': 'user'},
+        body: {
+          'data': {
+            'type': 'posts',
+            'id': postId,
+            'attributes': {'content': content},
+          },
         },
-      },
-    );
-    // 部分扩展/审核流程会返回 204（成功但无响应体）。此时 doc.data 为
-    // null，直接 `doc.data!` 会抛异常，界面就把「已保存」误报成失败。
-    // 返回 null 交给调用方用本地内容兜底。
-    final data = doc.data;
-    if (data == null) return null;
-    return Post.fromJson(data, doc);
+      );
+      // 部分扩展/审核流程会返回 204（成功但无响应体）。此时 doc.data 为
+      // null，直接 `doc.data!` 会抛异常，界面就把「已保存」误报成失败。
+      // 返回 null 交给调用方用本地内容兜底。
+      final data = doc.data;
+      if (data == null) return null;
+      return Post.fromJson(data, doc);
+    } catch (e) {
+      // PATCH 抛错不代表没保存：服务端可能已经落库，只是响应超时、连接
+      // 被代理掐断，或返回体不完整。回查一次，只要线上内容已经是新值，
+      // 就按成功返回，避免「提示保存失败、重新进帖子却发现改好了」。
+      final latest = await getPost(postId);
+      if (latest != null && latest.content.trim() == content.trim()) {
+        return latest;
+      }
+      rethrow;
+    }
   }
 
   /// 设置对某个主题的关注方式（flarum-subscriptions）。

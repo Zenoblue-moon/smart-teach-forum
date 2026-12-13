@@ -17,6 +17,7 @@ import 'about_page.dart';
 import 'account_security_page.dart';
 import 'edit_profile_page.dart';
 import 'ignored_users_page.dart';
+import 'logs_page.dart';
 import 'user_page.dart';
 
 /// 「我的」页：登录态、个人主页入口、账号与个性化设置。
@@ -275,6 +276,14 @@ class _ProfilePageState extends State<ProfilePage> {
               applicationName: AppConfig.siteName,
               applicationVersion: AppConfig.appVersion,
             ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.article_outlined),
+            title: const Text('运行日志'),
+            subtitle: const Text('反馈问题时可复制日志'),
+            trailing: const Icon(Icons.chevron_right, size: 20),
+            onTap: () => Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => const LogsPage())),
           ),
         ],
       ),

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'config.dart';
+import 'logger.dart';
 import 'models.dart';
 
 /// API 异常，携带用户可读信息。
@@ -107,19 +108,33 @@ class ApiClient {
   }
 
   /// 解析响应为 [ApiDocument]。
-  ApiDocument _parse(http.Response res) {
+  ///
+  /// [tolerantEmptyBody] 用于写操作：只要状态码是 2xx，就说明服务端已经
+  /// 受理成功，此时响应体为空、为 `null`、被代理塞了段 HTML 都不该再抛
+  /// 异常。否则「已经保存成功」会被界面误报成「保存失败」——这正是编辑
+  /// 回复时反复出现的老问题（服务端 204 / 200 空体，旧代码却当成错误）。
+  ApiDocument _parse(http.Response res, {bool tolerantEmptyBody = false}) {
+    final ok = res.statusCode >= 200 && res.statusCode < 300;
+
     // 204 No Content 等「成功但无响应体」的请求直接视为成功，
     // 例如标记全部通知已读（POST /notifications/read）。
-    if (res.bodyBytes.isEmpty &&
-        res.statusCode >= 200 &&
-        res.statusCode < 300) {
+    if (res.bodyBytes.isEmpty && ok) {
       return ApiDocument({'data': <dynamic>[]});
     }
 
     Map<String, dynamic> json;
     try {
-      json = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+      final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException('not a JSON:API document');
+      }
+      json = decoded;
     } catch (_) {
+      // 2xx 但响应体不是合法 JSON：写操作按「成功但无返回资源」处理，
+      // 读操作仍然报错，避免静默吞掉真正的解析问题。
+      if (ok && tolerantEmptyBody) {
+        return ApiDocument({'data': <dynamic>[]});
+      }
       throw ApiException('服务器返回了无法解析的内容（HTTP ${res.statusCode}）',
           statusCode: res.statusCode);
     }
@@ -138,7 +153,9 @@ class ApiClient {
         }
       }
       throw ApiException(
-        doc.error ?? '请求失败（HTTP ${res.statusCode}）',
+        code == 'csrf_token_mismatch'
+            ? '登录状态已过期，请重新登录后再试'
+            : (doc.error ?? '请求失败（HTTP ${res.statusCode}）'),
         statusCode: res.statusCode,
         code: code,
       );
@@ -146,11 +163,39 @@ class ApiClient {
     return doc;
   }
 
-  Future<ApiDocument> get(String path, {Map<String, String>? query}) async {
-    final res = await _client
-        .get(_uri(path, query), headers: _headers)
-        .timeout(const Duration(seconds: 20));
-    return _parse(res);
+  /// 所有请求的日志出口：只记方法与路径，不记 Cookie / Token 等凭据。
+  Future<ApiDocument> _logged(
+    String method,
+    String path,
+    Future<ApiDocument> Function() action,
+  ) async {
+    final sw = Stopwatch()..start();
+    try {
+      final doc = await action();
+      AppLogger.instance.i(
+        'api',
+        '$method $path ${doc.error ?? "ok"}',
+        detail: '${sw.elapsedMilliseconds}ms',
+      );
+      return doc;
+    } catch (e, stack) {
+      AppLogger.instance.e(
+        'api',
+        '$method $path 失败',
+        error: e,
+        stack: stack,
+      );
+      rethrow;
+    }
+  }
+
+  Future<ApiDocument> get(String path, {Map<String, String>? query}) {
+    return _logged('GET', path, () async {
+      final res = await _client
+          .get(_uri(path, query), headers: _headers)
+          .timeout(const Duration(seconds: 20));
+      return _parse(res);
+    });
   }
 
   Future<ApiDocument> post(
@@ -158,19 +203,19 @@ class ApiClient {
     Map<String, dynamic>? body,
     Map<String, String>? query,
   }) {
-    return _writeWithCsrfRetry(() => _client
+    return _logged('POST', path, () => _writeWithCsrfRetry(() => _client
         .post(
           _uri(path, query),
           headers: _headers,
           body: body == null ? null : jsonEncode(body),
         )
-        .timeout(const Duration(seconds: 30)));
+        .timeout(const Duration(seconds: 30))));
   }
 
   Future<ApiDocument> delete(String path) {
-    return _writeWithCsrfRetry(() => _client
+    return _logged('DELETE', path, () => _writeWithCsrfRetry(() => _client
         .delete(_uri(path, null), headers: _headers)
-        .timeout(const Duration(seconds: 20)));
+        .timeout(const Duration(seconds: 20))));
   }
 
   Future<ApiDocument> patch(
@@ -178,13 +223,13 @@ class ApiClient {
     Map<String, dynamic>? body,
     Map<String, String>? query,
   }) {
-    return _writeWithCsrfRetry(() => _client
+    return _logged('PATCH', path, () => _writeWithCsrfRetry(() => _client
         .patch(
           _uri(path, query),
           headers: _headers,
           body: body == null ? null : jsonEncode(body),
         )
-        .timeout(const Duration(seconds: 30)));
+        .timeout(const Duration(seconds: 30))));
   }
 
   /// 写操作统一入口：会话 CSRF Token 过期（`csrf_token_mismatch`）时，
@@ -193,8 +238,36 @@ class ApiClient {
     Future<http.Response> Function() perform,
   ) async {
     var res = await perform();
-    if (_isCsrfMismatch(res) && await refreshSession()) {
-      res = await perform();
+    if (_isCsrfMismatch(res)) {
+      // 1) 用当前 Cookie 换一张新票，并同步服务端轮换后的 Cookie。
+      if (await refreshSession()) {
+        res = await perform();
+      }
+      // 2) 会话已经彻底失效（换票失败或换完仍不匹配）但还留着 API Token：
+      //    Token 认证本身不校验 CSRF，去掉失效的 Cookie / CSRF 头再试一次。
+      //    否则「密码登录 + 残留 SSO 会话」会一直 csrf_token_mismatch，
+      //    用户只能被迫重新登录。
+      if (_isCsrfMismatch(res) && (_token?.isNotEmpty ?? false)) {
+        final cookie = _sessionCookie;
+        final csrf = _csrfToken;
+        var tokenOnlyOk = false;
+        _sessionCookie = null;
+        _csrfToken = null;
+        try {
+          res = await perform();
+          tokenOnlyOk = res.statusCode < 400;
+        } finally {
+          if (!tokenOnlyOk) {
+            _sessionCookie = cookie;
+            _csrfToken = csrf;
+          }
+        }
+        if (tokenOnlyOk) {
+          // 坏会话已经确定没用，通知上层从本地清掉，避免后续每个写操作
+          // 都要先失败两轮才知道要放弃它。
+          onSessionRefreshed?.call('', null);
+        }
+      }
     }
     // 重试后仍然不匹配，说明会话本身已失效，继续抛原文只会让人以为是
     // 偶发 bug，这里给一个能指导操作的提示。
@@ -205,7 +278,7 @@ class ApiClient {
         code: 'csrf_token_mismatch',
       );
     }
-    return _parse(res);
+    return _parse(res, tolerantEmptyBody: true);
   }
 
   bool _isCsrfMismatch(http.Response res) {
