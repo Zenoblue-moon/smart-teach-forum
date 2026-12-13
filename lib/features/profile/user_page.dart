@@ -8,6 +8,7 @@ import '../../core/follow_level.dart';
 import '../../core/models.dart';
 import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
+import '../../core/user_group_cache.dart';
 import '../../core/utils.dart';
 import '../../widgets/discussion_list.dart';
 import '../../widgets/post_list.dart';
@@ -60,9 +61,10 @@ class _UserPageState extends State<UserPage>
   Future<void> _loadFullUser() async {
     if (widget.user.id.isEmpty) return;
     final full = await ForumService.instance.getUser(widget.user.id);
-    if (full != null && mounted) {
-      setState(() => _user = full);
-    }
+    if (full == null) return;
+    // 把组信息写进全局缓存，帖子列表里的头像框才能和主页一致。
+    UserGroupCache.instance.remember(full);
+    if (mounted) setState(() => _user = full);
   }
 
   String get _rssFeed => '${AppConfig.baseUrl}/rss/u/${_user.username}/posts';
@@ -131,6 +133,10 @@ class _UserPageState extends State<UserPage>
     }
     return out;
   }
+
+  /// staff badge 只有在该身份还没有对应组时才单独补一枚，避免重复。
+  bool get _showStaffBadge =>
+      _user.staffBadge && !_identityGroups.any((g) => g.name.contains('站长'));
 
   /// 弹出关注级别选择（与网页端 ianm/follow-users 三档一致）。
   Future<void> _pickFollowLevel() async {
@@ -300,7 +306,7 @@ class _UserPageState extends State<UserPage>
                     IconButton(
                       icon: Icon(
                         ignored ? Icons.person_add_alt_1 : Icons.block,
-                        color: ignored ? Colors.white : Colors.white,
+                        color: Colors.white,
                       ),
                       tooltip: ignored ? '取消屏蔽' : '屏蔽此用户',
                       onPressed: () => _toggleIgnore(u, ignored),
@@ -315,27 +321,19 @@ class _UserPageState extends State<UserPage>
                   collapseMode: CollapseMode.parallax,
                   background: _buildHeaderBackground(u),
                 ),
-                bottom: PreferredSize(
-                  preferredSize: const Size.fromHeight(kTextTabBarHeight),
-                  // Tab 栏改用随主题明暗的表面底色：深色模式浅色字、
-                  // 浅色模式深色字，不再压在绿色标题栏上用白字。
-                  child: ColoredBox(
-                    color: scheme.surface,
-                    child: TabBar(
-                      controller: _tab,
-                      isScrollable: true,
-                      labelColor: scheme.onSurface,
-                      unselectedLabelColor: scheme.onSurfaceVariant,
-                      indicatorColor: scheme.primary,
-                      tabs: const [
-                        Tab(text: '回复'),
-                        Tab(text: '主题'),
-                        Tab(text: '徽章'),
-                        Tab(text: '投票'),
-                        Tab(text: '被提及'),
-                      ],
-                    ),
-                  ),
+                bottom: TabBar(
+                  controller: _tab,
+                  isScrollable: true,
+                  labelColor: Colors.white,
+                  unselectedLabelColor: Colors.white70,
+                  indicatorColor: Colors.white,
+                  tabs: const [
+                    Tab(text: '回复'),
+                    Tab(text: '主题'),
+                    Tab(text: '徽章'),
+                    Tab(text: '投票'),
+                    Tab(text: '被提及'),
+                  ],
                 ),
               ),
             ),
@@ -462,14 +460,16 @@ class _UserPageState extends State<UserPage>
                                 style: const TextStyle(
                                     fontSize: 13, color: Colors.grey)),
                           ],
-                          if (_identityGroups.isNotEmpty) ...[
+                          if (_identityGroups.isNotEmpty ||
+                              _showStaffBadge) ...[
                             const SizedBox(height: 6),
                             Wrap(
                               spacing: 6,
                               runSpacing: 6,
                               children: [
-                                for (final g in _identityGroups)
+                                for (final g in _identityGroups.take(3))
                                   UserGroupChip(group: g),
+                                if (_showStaffBadge) const StaffBadgeChip(),
                               ],
                             ),
                           ],
