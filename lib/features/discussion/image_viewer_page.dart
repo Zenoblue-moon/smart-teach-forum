@@ -4,6 +4,7 @@ import 'package:photo_view/photo_view.dart';
 import 'package:photo_view/photo_view_gallery.dart';
 
 import '../../core/image_saver.dart';
+import '../../core/services/image_cache.dart';
 
 /// 图片全屏预览（支持左右滑动、缩放、保存到相册）。
 class ImageViewerPage extends StatefulWidget {
@@ -68,7 +69,10 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
         backgroundDecoration: const BoxDecoration(color: Colors.black),
         builder: (context, index) {
           return PhotoViewGalleryPageOptions(
-            imageProvider: CachedNetworkImageProvider(widget.urls[index]),
+            imageProvider: CachedNetworkImageProvider(
+              widget.urls[index],
+              cacheManager: AppImageCache.manager,
+            ),
             minScale: PhotoViewComputedScale.contained,
             maxScale: PhotoViewComputedScale.covered * 3,
             heroAttributes: PhotoViewHeroAttributes(tag: widget.urls[index]),

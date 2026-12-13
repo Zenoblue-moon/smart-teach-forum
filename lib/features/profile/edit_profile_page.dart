@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../core/image_utils.dart';
 import '../../core/models.dart';
 import '../../core/services/forum_service.dart';
+import '../../core/services/image_cache.dart';
 import '../../core/utils.dart';
 import '../../widgets/user_avatar.dart';
 
@@ -250,6 +251,7 @@ class _EditProfilePageState extends State<EditProfilePage> {
             child: cover.isNotEmpty
                 ? CachedNetworkImage(
                     imageUrl: cover,
+                    cacheManager: AppImageCache.manager,
                     fit: BoxFit.cover,
                     placeholder: (_, __) => const Center(
                       child: SizedBox(

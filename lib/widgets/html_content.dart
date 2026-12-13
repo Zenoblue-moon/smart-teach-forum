@@ -10,6 +10,8 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../core/image_saver.dart';
 import '../core/services/github_repo_service.dart';
 import '../core/services/link_preview_service.dart';
+import '../core/services/image_cache.dart';
+import '../core/services/webview_theme.dart';
 import '../core/services/webview_tuning.dart';
 import '../core/design_tokens.dart';
 import '../core/tag_icons.dart';
@@ -550,8 +552,11 @@ class _ImageCarouselState extends State<_ImageCarousel> {
     final url = widget.images[index].url;
     if (url.isEmpty || _ratios.containsKey(url)) return;
     // maxWidth 与下面的 CachedNetworkImage 保持一致，才能共用同一份缓存。
-    final stream = CachedNetworkImageProvider(url, maxWidth: _decodeWidth)
-        .resolve(const ImageConfiguration());
+    final stream = CachedNetworkImageProvider(
+      url,
+      maxWidth: _decodeWidth,
+      cacheManager: AppImageCache.manager,
+    ).resolve(const ImageConfiguration());
     var done = false;
     late final ImageStreamListener listener;
     listener = ImageStreamListener(
@@ -693,6 +698,7 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                       color: scheme.onSurface.withOpacity(0.05),
                       child: CachedNetworkImage(
                         imageUrl: url,
+                        cacheManager: AppImageCache.manager,
                         // 和 _probe 里的 maxWidth 保持一致，磁盘缓存键才会
                         // 相同——否则预热过的那张会被再下载一遍。
                         maxWidthDiskCache: _decodeWidth,
@@ -1057,6 +1063,7 @@ class _HtmlImage extends StatelessWidget {
                 constraints: BoxConstraints(maxWidth: w),
                 child: CachedNetworkImage(
                   imageUrl: url,
+                  cacheManager: AppImageCache.manager,
                   maxWidthDiskCache: (w * 2).round().clamp(480, 1600),
                   memCacheWidth: (w * 2).round().clamp(480, 1600),
                   fit: BoxFit.scaleDown,
@@ -1137,6 +1144,8 @@ const String _desktopUserAgent =
     '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
 class _InlineEmbedPlayerState extends State<_InlineEmbedPlayer> {
+  WebViewController? _controller;
+
   bool get _isBili => widget.platform == 'bilibili';
   bool get _isMusic => widget.platform == 'netease';
 
@@ -1253,6 +1262,7 @@ class _InlineEmbedPlayerState extends State<_InlineEmbedPlayer> {
                 // 宽度排版，跟网页版 iframe 里的观感一致。
                 userAgent: _isMusic ? _desktopUserAgent : null,
                 onWebViewCreated: (controller) {
+                  _controller = controller;
                   if (_isMusic) {
                     controller.loadUrl(
                       widget.src,
@@ -1263,7 +1273,18 @@ class _InlineEmbedPlayerState extends State<_InlineEmbedPlayer> {
                   } else {
                     controller.loadUrl(widget.src);
                   }
-                  WebViewTuning.allowMixedContent();
+                  // 底色跟着主题走：深色模式下不再先闪一块白。
+                  WebViewTheme.applyBackground(context);
+                },
+                // 播放页本身是白底（网易云）或黑底（B 站），加载完成后再把
+                // 页面底色压成深色，避免深色模式里嵌着一块亮白。
+                onPageFinished: (_) {
+                  if (!mounted) return;
+                  WebViewTheme.paintDarkPage(
+                    _controller,
+                    dark: WebViewTheme.isDark(context),
+                    extraCss: _isMusic ? WebViewTheme.neteasePlayerCss : '',
+                  );
                 },
                 // 窗口态也必须允许媒体播放：B站 / 网易云的播放按钮是
                 // JS 调 play()，默认策略下 WebView 会判定「非用户手势」
@@ -1297,7 +1318,7 @@ class _InlineEmbedPlayerState extends State<_InlineEmbedPlayer> {
 }
 
 /// 播放器全屏页（视频按 16:9 居中；网易云是加宽的播放条）。
-class _EmbedPlayerPage extends StatelessWidget {
+class _EmbedPlayerPage extends StatefulWidget {
   const _EmbedPlayerPage({
     Key? key,
     required this.src,
@@ -1309,24 +1330,43 @@ class _EmbedPlayerPage extends StatelessWidget {
   final String title;
   final String platform;
 
-  bool get _isMusic => platform == 'netease';
+  @override
+  State<_EmbedPlayerPage> createState() => _EmbedPlayerPageState();
+}
+
+class _EmbedPlayerPageState extends State<_EmbedPlayerPage> {
+  WebViewController? _controller;
+
+  bool get _isMusic => widget.platform == 'netease';
 
   @override
   Widget build(BuildContext context) {
+    final dark = WebViewTheme.isDark(context);
     final player = WebView(
       // 网易云要带 Referer，`initialUrl` 加不了请求头，只能先开空白页。
-      initialUrl: _isMusic ? 'about:blank' : src,
+      initialUrl: _isMusic ? 'about:blank' : widget.src,
       javascriptMode: JavascriptMode.unrestricted,
       userAgent: _isMusic ? _desktopUserAgent : null,
       initialMediaPlaybackPolicy: AutoMediaPlaybackPolicy.always_allow,
       onWebViewCreated: (controller) {
+        _controller = controller;
         if (_isMusic) {
           controller.loadUrl(
-            src,
+            widget.src,
             headers: const {'Referer': 'https://music.163.com/'},
           );
         }
-        WebViewTuning.allowMixedContent();
+        WebViewTuning.allowMixedContent(
+          backgroundColor: dark ? WebViewTheme.darkBackground : Colors.white,
+        );
+      },
+      onPageFinished: (_) {
+        if (!mounted) return;
+        WebViewTheme.paintDarkPage(
+          _controller,
+          dark: WebViewTheme.isDark(context),
+          extraCss: _isMusic ? WebViewTheme.neteasePlayerCss : '',
+        );
       },
     );
 
@@ -1336,15 +1376,16 @@ class _EmbedPlayerPage extends StatelessWidget {
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
         elevation: 0,
-        title: Text(title, style: const TextStyle(fontSize: 15)),
+        title: Text(widget.title, style: const TextStyle(fontSize: 15)),
       ),
       body: _isMusic
-          // 播放条本体只有 90 高，铺满屏也还是那条，给它一块白底居中显示。
+          // 播放条本体只有 90 高，铺满屏也还是那条，给它一块底居中显示。
+          // 深色模式下这块底也跟着变暗，不然全屏页正中会亮一条白。
           ? Align(
               alignment: Alignment.topCenter,
               child: Container(
                 height: 120,
-                color: Colors.white,
+                color: dark ? WebViewTheme.darkBackground : Colors.white,
                 child: player,
               ),
             )
@@ -1955,6 +1996,7 @@ class _LinkPreviewCardState extends State<_LinkPreviewCard> {
       child: CachedNetworkImage(
         // 少数站点给的是站内相对路径，统一转绝对地址，避免整块缩略图裂掉。
         imageUrl: resolveAssetUrl(image),
+        cacheManager: AppImageCache.manager,
         fit: BoxFit.cover,
         placeholder: (_, __) =>
             Container(color: scheme.onSurface.withOpacity(0.05)),
@@ -2025,7 +2067,8 @@ class _LinkBrowserPageState extends State<_LinkBrowserPage> {
       body: WebView(
         initialUrl: widget.url,
         javascriptMode: JavascriptMode.unrestricted,
-        onWebViewCreated: (_) => WebViewTuning.allowMixedContent(),
+        // 只改 WebView 自身的底色消白闪，不硬改外站正文配色（容易黑底黑字）。
+        onWebViewCreated: (_) => WebViewTheme.applyBackground(context),
         onProgress: (progress) {
           if (progress >= 100 && _loading) {
             setState(() => _loading = false);

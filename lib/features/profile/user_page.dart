@@ -7,6 +7,7 @@ import '../../core/config.dart';
 import '../../core/models.dart';
 import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
+import '../../core/services/image_cache.dart';
 import '../../core/utils.dart';
 import '../../widgets/discussion_list.dart';
 import '../../widgets/post_list.dart';
@@ -296,6 +297,7 @@ class _UserPageState extends State<UserPage>
                 cover.isNotEmpty
                     ? CachedNetworkImage(
                         imageUrl: cover,
+                        cacheManager: AppImageCache.manager,
                         fit: BoxFit.cover,
                         placeholder: (_, __) => _coverPlaceholder(scheme),
                         errorWidget: (_, __, ___) => _coverPlaceholder(scheme),
@@ -593,6 +595,7 @@ class _BadgeTile extends StatelessWidget {
                   ? ClipOval(
                       child: CachedNetworkImage(
                         imageUrl: resolveAssetUrl(img),
+                        cacheManager: AppImageCache.manager,
                         width: 44,
                         height: 44,
                         fit: BoxFit.cover,

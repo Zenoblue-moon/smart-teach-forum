@@ -65,11 +65,15 @@ class MainActivity : FlutterActivity() {
         // 正文里的内嵌播放器：网易云音频是 http 直链，播放页却是 https，
         // WebView 默认会把这种混合内容直接拦掉（表现为「点了没声音」）。
         // webview_flutter 2.0.4 没有暴露 mixedContentMode，这里用原生通道放开。
+        //
+        // 顺带处理 WebView 自身底色：同一个版本没有 setBackgroundColor，
+        // 默认白底在深色模式下会先闪一块白，这里按 App 主题色一起设掉。
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, webViewChannelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "allowMixedContent" -> {
-                        relaxWebViews(window?.decorView)
+                        val color = call.argument<Number>("backgroundColor")?.toInt()
+                        relaxWebViews(window?.decorView, color)
                         result.success(true)
                     }
                     else -> result.notImplemented()
@@ -104,17 +108,18 @@ class MainActivity : FlutterActivity() {
     }
 
     /** 递归找到页面上所有 WebView，放开混合内容与媒体自动播放限制。 */
-    private fun relaxWebViews(view: View?) {
+    private fun relaxWebViews(view: View?, color: Int?) {
         if (view == null) return
         if (view is WebView) {
             val settings = view.settings
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             settings.mediaPlaybackRequiresUserGesture = false
+            if (color != null) view.setBackgroundColor(color)
             return
         }
         if (view is ViewGroup) {
             for (i in 0 until view.childCount) {
-                relaxWebViews(view.getChildAt(i))
+                relaxWebViews(view.getChildAt(i), color)
             }
         }
     }

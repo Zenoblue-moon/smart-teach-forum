@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/config.dart';
 import '../core/design_tokens.dart';
 import '../core/models.dart';
 import '../core/services/app_state.dart';
@@ -11,7 +13,10 @@ import '../core/services/forum_service.dart';
 /// 状态流转：
 /// - 未登录 / 今日已签到 / 已隐藏：不占位，首屏完全归还给内容；
 /// - 未签到：大号渐变 CTA 卡（问候语 + 连续天数 + 积分 + 签到按钮）；
-/// - 签到成功：收缩为一行轻量状态条，停留 5 秒后自动隐藏。
+/// - 签到成功：收缩为一行轻量状态条；两种形态右上角都有叉，可手动关掉。
+///
+/// 关掉后记下当天日期（[AppConfig.kCheckinBannerHiddenDate]），当天不再打扰，
+/// 第二天重新出现——比「永久关闭」温和，也不至于每天一进来就弹。
 ///
 /// 颜色取自当前 [ColorScheme]，自动适配深浅色与 6 套主题预设。
 class CheckinBanner extends StatefulWidget {
@@ -27,13 +32,44 @@ class _CheckinBannerState extends State<CheckinBanner> {
   bool _checking = false;
   bool _justCheckedIn = false;
 
+  /// 用户今天手动点了叉。
+  bool _dismissed = false;
+
   /// 上一次 build 看到的登录状态：用来发现「刚登录 / 刚退出」。
   bool? _lastLoggedIn;
 
   @override
   void initState() {
     super.initState();
+    _restoreDismissed();
     _load();
+  }
+
+  /// 今天已经关过就保持隐藏；换天自动失效。
+  Future<void> _restoreDismissed() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final hidden = prefs.getString(AppConfig.kCheckinBannerHiddenDate);
+      if (!mounted || hidden == null) return;
+      if (hidden == _today()) setState(() => _dismissed = true);
+    } catch (_) {
+      // 冷启动时读不到就当作没关过，不值得为它报错。
+    }
+  }
+
+  static String _today() {
+    final now = DateTime.now();
+    final m = now.month.toString().padLeft(2, '0');
+    final d = now.day.toString().padLeft(2, '0');
+    return '${now.year}-$m-$d';
+  }
+
+  Future<void> _dismiss() async {
+    setState(() => _dismissed = true);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(AppConfig.kCheckinBannerHiddenDate, _today());
+    } catch (_) {}
   }
 
   Future<void> _load() async {
@@ -118,8 +154,11 @@ class _CheckinBannerState extends State<CheckinBanner> {
     // 今日已签到（或刚签完）也给一行紧凑状态条：功能得让人看得见，
     // 而且连续天数本身也是信息。从没签到过且扩展没开时不占位。
     final checkedIn = !canCheckin && (_justCheckedIn || continuous > 0);
-    final visible =
-        !_loading && auth.isLoggedIn && user != null && (canCheckin || checkedIn);
+    final visible = !_loading &&
+        !_dismissed &&
+        auth.isLoggedIn &&
+        user != null &&
+        (canCheckin || checkedIn);
 
     return AnimatedSize(
       duration: const Duration(milliseconds: 450),
@@ -142,8 +181,8 @@ class _CheckinBannerState extends State<CheckinBanner> {
       curve: Curves.easeOutCubic,
       margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
       padding: EdgeInsets.symmetric(
-        horizontal: compact ? 14 : 18,
-        vertical: compact ? 10 : 17,
+        horizontal: compact ? 12 : 18,
+        vertical: compact ? 6 : 17,
       ),
       decoration: BoxDecoration(
         gradient: LinearGradient(
@@ -164,17 +203,41 @@ class _CheckinBannerState extends State<CheckinBanner> {
               children: [
                 Icon(Icons.check_circle, size: 18, color: scheme.primary),
                 const SizedBox(width: 8),
-                Text(
-                  '今日已签到 · 连续 $continuous 天',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: scheme.primary,
+                Expanded(
+                  child: Text(
+                    '今日已签到 · 连续 $continuous 天',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.primary,
+                    ),
                   ),
                 ),
+                _closeButton(scheme.primary),
               ],
             )
           : _buildExpanded(context, auth, scheme, continuous),
+    );
+  }
+
+  /// 右上角关闭按钮：横幅是可选的提示，得让用户能自己收起来。
+  Widget _closeButton(Color color) {
+    return InkResponse(
+      onTap: _dismiss,
+      radius: 18,
+      child: Tooltip(
+        message: '关闭',
+        child: Padding(
+          padding: const EdgeInsets.all(5),
+          child: Icon(
+            Icons.close_rounded,
+            size: 16,
+            color: color.withOpacity(0.8),
+          ),
+        ),
+      ),
     );
   }
 
@@ -227,6 +290,8 @@ class _CheckinBannerState extends State<CheckinBanner> {
                     ),
                   ),
                 ),
+                // 叉放右上角，和问候语同一行，不额外占高度。
+                _closeButton(onPrimary),
               ],
             ),
             const SizedBox(height: 7),

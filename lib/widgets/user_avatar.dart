@@ -2,6 +2,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
 import '../core/models.dart';
+import '../core/services/image_cache.dart';
 import '../core/utils.dart';
 
 /// 用户头像，支持缓存、加载占位、管理员金框。
@@ -24,6 +25,7 @@ class UserAvatar extends StatelessWidget {
     if (url.isNotEmpty) {
       child = CachedNetworkImage(
         imageUrl: url,
+        cacheManager: AppImageCache.manager,
         width: radius * 2,
         height: radius * 2,
         fit: BoxFit.cover,

@@ -49,12 +49,13 @@ http.Response _json(Map<String, dynamic> body) => http.Response.bytes(
       headers: {'content-type': 'application/json; charset=utf-8'},
     );
 
-Future<AuthState> _auth() async {
+Future<AuthState> _auth({Map<String, Object> extra = const {}}) async {
   SharedPreferences.setMockInitialValues(<String, Object>{
     'auth_token': 't',
     'auth_user_id': '7',
     'auth_username': 'hurui',
     'auth_display_name': 'hurui',
+    ...extra,
   });
   final auth = AuthState();
   await auth.load();
@@ -159,6 +160,60 @@ void main() {
     expect(find.textContaining('连续 4 天'), findsOneWidget);
     // 已签到就不该再有签到按钮
     expect(find.text('签到领积分 +5'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  String _today() {
+    final n = DateTime.now();
+    final m = n.month.toString().padLeft(2, '0');
+    final d = n.day.toString().padLeft(2, '0');
+    return '${n.year}-$m-$d';
+  }
+
+  testWidgets('签到前有叉：点掉后横幅消失，并记下今天', (tester) async {
+    ApiClient.instance.httpClient = MockClient(
+      (request) async => _json(_forum(canCheckin: true, continuous: 3)),
+    );
+
+    await _pumpBanner(tester, await _auth());
+    expect(find.byIcon(Icons.close_rounded), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.close_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+
+    expect(find.text('签到领积分 +5'), findsNothing);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('checkin_banner_hidden_date'), _today());
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('已签到的一行状态条也能点叉收起', (tester) async {
+    ApiClient.instance.httpClient = MockClient(
+      (request) async => _json(_forum(canCheckin: false, continuous: 4)),
+    );
+
+    await _pumpBanner(tester, await _auth());
+    expect(find.byIcon(Icons.close_rounded), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.close_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.textContaining('今日已签到'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('今天已经关过：再次进入不再显示', (tester) async {
+    ApiClient.instance.httpClient = MockClient(
+      (request) async => _json(_forum(canCheckin: true, continuous: 3)),
+    );
+
+    await _pumpBanner(
+      tester,
+      await _auth(extra: {'checkin_banner_hidden_date': _today()}),
+    );
+
+    expect(find.text('签到领积分 +5'), findsNothing);
+    expect(find.byType(CheckinBanner), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

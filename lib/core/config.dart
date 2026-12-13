@@ -12,7 +12,7 @@ class AppConfig {
   static const String siteName = '智教联盟论坛';
 
   /// 应用版本号（关于页展示）。
-  static const String appVersion = 'v1.8.0';
+  static const String appVersion = 'v1.8.1';
 
   /// 用于检查更新的版本号（与 GitHub Release 的 tag 比较，不含 v 前缀）。
   static const String versionName = '1.7';
@@ -49,6 +49,9 @@ class AppConfig {
   static const String kCardTagPosition = 'card_tag_position';
   static const String kShowCardExcerpt = 'show_card_excerpt';
   static const String kCheckinDates = 'checkin_dates';
+
+  /// 签到横幅被手动关掉的日期（yyyy-MM-dd），当天不再出现，次日自动恢复。
+  static const String kCheckinBannerHiddenDate = 'checkin_banner_hidden_date';
   static const String kIgnoredUserIds = 'ignored_user_ids';
 
   /// 发帖草稿（未发布退出后保留，下次进入恢复）。
