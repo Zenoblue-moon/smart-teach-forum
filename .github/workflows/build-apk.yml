@@ -50,13 +50,10 @@ jobs:
       - name: 拉取依赖
         run: flutter pub get
 
-      - name: 静态分析
-        # 只看错误，不阻断构建；分数不达标不影响出包。
-        continue-on-error: true
-        run: flutter analyze --no-fatal-infos --no-fatal-warnings
-
-      - name: 构建 APK
-        run: flutter build apk --release
+      # 只编 arm64：现代安卓手机清一色 arm64-v8a，编另外两个 ABI 纯属浪费
+      # 时间（每个 ABI 都要跑一遍 AOT 编译）。产物是单个 APK，直接装。
+      - name: 构建 APK（仅 arm64）
+        run: flutter build apk --release --target-platform android-arm64
 
       - name: 上传 APK
         uses: actions/upload-artifact@v4
