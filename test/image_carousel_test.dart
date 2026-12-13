@@ -100,6 +100,38 @@ void main() {
     });
   });
 
+  testWidgets('图库经历零宽布局再恢复时不触发 PageView 空指针', (tester) async {
+    var width = 390.0;
+    late StateSetter resize;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: StatefulBuilder(builder: (context, setState) {
+          resize = setState;
+          return Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: width,
+              child: const SingleChildScrollView(
+                child: HtmlContent(html: threeImages),
+              ),
+            ),
+          );
+        }),
+      ),
+    ));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byType(PageView), findsOneWidget);
+
+    resize(() => width = 0);
+    await tester.pump();
+    resize(() => width = 390);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('1 / 3'), findsOneWidget);
+  });
+
   testWidgets('单图不出左右按钮', (tester) async {
     await tester.pumpWidget(
       _host('<p><img src="https://x/only.png"></p>'),

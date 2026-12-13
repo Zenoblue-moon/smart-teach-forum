@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 
@@ -31,17 +32,63 @@ class ForumService {
   // 标签 / 板块
   // ---------------------------------------------------------------------
 
+  /// 标签列表缓存。标签结构很少变化，首页、搜索、发帖和帖子页不应各自
+  /// 重复请求；5 分钟内直接复用，减少弱网下的并发慢请求。
+  List<Tag>? _tagsCache;
+  DateTime? _tagsCacheAt;
+  Future<List<Tag>>? _tagsInFlight;
+  static const _tagsCacheTtl = Duration(minutes: 5);
+
   /// 全部标签（含父子结构）。
-  Future<List<Tag>> getTags() async {
-    final doc = await _api.get('/tags');
-    final list = doc.dataList
-        .map((e) => Tag.fromJson(e as Map<String, dynamic>))
-        .toList();
-    // 填充全局标签名称缓存，供事件帖子（改板块等）解析真实中文名。
-    for (final t in list) {
-      if (t.name.isNotEmpty) tagNameCache[t.id] = t.name;
+  ///
+  /// 同一时刻的调用共享一个请求；网络失败时优先返回上次成功的数据，
+  /// 只有从来没有成功加载过才把异常交给调用方。
+  Future<List<Tag>> getTags({bool refresh = false}) async {
+    final cached = _tagsCache;
+    if (!refresh &&
+        cached != null &&
+        _tagsCacheAt != null &&
+        DateTime.now().difference(_tagsCacheAt!) < _tagsCacheTtl) {
+      return cached;
     }
-    return list;
+    final pending = _tagsInFlight;
+    if (pending != null) return pending;
+
+    final future = _fetchTags();
+    _tagsInFlight = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_tagsInFlight, future)) _tagsInFlight = null;
+    }
+  }
+
+  Future<List<Tag>> _fetchTags() async {
+    try {
+      final doc = await _api.get('/tags');
+      final list = doc.dataList
+          .map((e) => Tag.fromJson(e as Map<String, dynamic>))
+          .toList();
+      // 填充全局标签名称缓存，供事件帖子（改板块等）解析真实中文名。
+      for (final t in list) {
+        if (t.name.isNotEmpty) tagNameCache[t.id] = t.name;
+      }
+      _tagsCache = List.unmodifiable(list);
+      _tagsCacheAt = DateTime.now();
+      return _tagsCache!;
+    } catch (_) {
+      final cached = _tagsCache;
+      if (cached != null) return cached;
+      rethrow;
+    }
+  }
+
+  /// 测试之间清理标签缓存，避免 MockClient 的请求计数互相影响。
+  @visibleForTesting
+  void resetTagCacheForTest() {
+    _tagsCache = null;
+    _tagsCacheAt = null;
+    _tagsInFlight = null;
   }
 
   /// 设置板块关注状态（fof/follow-tags）。
@@ -61,7 +108,14 @@ class ForumService {
       },
     );
     final data = doc.data;
-    return data == null ? null : Tag.fromJson(data);
+    if (data == null) return null;
+    final tag = Tag.fromJson(data);
+    final cached = _tagsCache;
+    if (cached != null) {
+      _tagsCache = List.unmodifiable(cached.map((t) => t.id == tag.id ? tag : t));
+      _tagsCacheAt = DateTime.now();
+    }
+    return tag;
   }
 
   /// 将标签组织为「父标签 -> 子标签列表」。

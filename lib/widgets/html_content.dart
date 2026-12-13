@@ -800,7 +800,16 @@ class _ImageCarouselState extends State<_ImageCarousel> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final multi = widget.images.length > 1;
-    return Padding(
+    // Flutter 3.0 的 PageView 在宽度为 0 的预布局/离屏布局阶段会触发
+    // _cachedPage! 空指针崩溃；没有有效尺寸时不要创建 PageView。
+    if (widget.images.isEmpty || _fixedHeight <= 0) {
+      return const SizedBox.shrink();
+    }
+    return LayoutBuilder(builder: (context, constraints) {
+      if (!constraints.hasBoundedWidth || constraints.maxWidth <= 0) {
+        return const SizedBox.shrink();
+      }
+      return Padding(
       padding: const EdgeInsets.only(top: 6, bottom: 6),
       // 高度固定，不再用 AnimatedContainer：动画会把一次高度变化拉成
       // 160ms 的连续重排，滑动手势在这期间被反复抵消，观感就是"闪"。
@@ -811,6 +820,9 @@ class _ImageCarouselState extends State<_ImageCarousel> {
             PageView.builder(
               controller: _controller,
               itemCount: widget.images.length,
+              // Flutter 3.0 在零宽视口重新附着时可能走进 _cachedPage! 的
+              // 空指针分支；隐式滚动可避开该框架缺陷。
+              allowImplicitScrolling: true,
               // 直接在图片上左右滑就能翻页，不用先点开大图；滑到头不弹回。
               physics: const PageScrollPhysics(),
               onPageChanged: (i) {
@@ -913,7 +925,8 @@ class _ImageCarouselState extends State<_ImageCarousel> {
           ],
         ),
       ),
-    );
+      );
+    });
   }
 
   Widget _navButton({
