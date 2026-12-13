@@ -104,6 +104,10 @@ class _DiscussionPageState extends State<DiscussionPage> {
   /// 程序自己主动定位（jumpTo）时置位，避免把主动跳转误记成异常位移。
   bool _expectingJump = false;
 
+  /// 上一帧的列表总高度与楼层数，用来发现「数据没变但内容被顶走」。
+  double _lastMaxExtent = 0;
+  int _lastPostCount = 0;
+
   @override
   void initState() {
     super.initState();
@@ -201,22 +205,49 @@ class _DiscussionPageState extends State<DiscussionPage> {
     final position = _scroll.position;
     final pixels = position.pixels;
 
-    // 诊断：把「一帧内偏移突变」记下来。手势滑动不会一帧跳几百像素，
-    // 只有 jumpTo / 分页补偿 / 列表整体重建才会。
+    // 诊断：只认「程序自己动了位置」，不认手势。
+    //
+    // 阈值不能按像素绝对值定：快速甩动（fling）时 8000px/s ÷ 60fps ≈ 133px
+    // 一帧，完全正常，之前 120px 的阈值把正常惯性全记成了告警。
+    // 真正有诊断价值的是 idle/ballistic 状态下位置的突变——那才是列表被
+    // 重建、总高度重算把内容顶走的证据。
     final delta = pixels - _lastScrollPixels;
     _lastScrollPixels = pixels;
-    if (delta.abs() > 120 && !_expectingJump) {
+    final activity = position.activity.runtimeType.toString();
+    final userDriven =
+        activity == 'DragScrollActivity' || activity == 'BallisticScrollActivity';
+    if (delta.abs() > 120 && !_expectingJump && !userDriven) {
       AppLogger.instance.w(
         'scroll',
-        '异常位移 ${delta.toStringAsFixed(0)}px',
+        '空闲态位移 ${delta.toStringAsFixed(0)}px',
         detail: 'pixels=${pixels.toStringAsFixed(0)} '
             'max=${position.maxScrollExtent.toStringAsFixed(0)} '
             'posts=${_posts.length} '
             'first=${_posts.isNotEmpty ? _posts.first.number : "-"} '
-            'activity=${position.activity.runtimeType}',
+            'activity=$activity',
       );
     }
     _expectingJump = false;
+
+    // 总高度在数据没变的情况下突然缩小，是「列表把内容顶走」的铁证。
+    // 正常惰性构建会让 max 缓慢增长，缩水只可能来自重建或估算漂移。
+    final maxExtent = position.maxScrollExtent;
+    if (_lastMaxExtent > 0 &&
+        maxExtent < _lastMaxExtent - 400 &&
+        _posts.length == _lastPostCount &&
+        !userDriven) {
+      AppLogger.instance.w(
+        'scroll',
+        '列表总高度缩水 ${(_lastMaxExtent - maxExtent).toStringAsFixed(0)}px',
+        detail: 'max $_lastMaxExtent → $maxExtent '
+            'posts=${_posts.length}（未变）'
+            'first=${_posts.isNotEmpty ? _posts.first.number : "-"} '
+            'activity=$activity '
+            'hasMoreBefore=$_hasMoreBefore',
+      );
+    }
+    _lastMaxExtent = maxExtent;
+    _lastPostCount = _posts.length;
 
     if (pixels >= position.maxScrollExtent - 400) {
       _loadMore();
@@ -596,6 +627,13 @@ class _DiscussionPageState extends State<DiscussionPage> {
   /// 恢复阅读位置时页面反复跳闪、像被卡住。
   Future<void> _scrollToPost(int number, {bool instant = true}) async {
     await WidgetsBinding.instance.endOfFrame;
+    // 估算式跳转只允许一次。
+    //
+    // 旧实现最多重试 24 次：每轮都按「index × 估算层高」重新 jumpTo，
+    // 而跳转本身会把新楼层拉进构建范围、改变总高度，下一轮算出的目标又
+    // 不一样——于是连续跳了十几次，用户看到的就是页面自己往下蹦。
+    // 目标楼层一旦有了 RenderObject 就立刻 ensureVisible 收口，不再估算。
+    var jumped = false;
     for (var attempt = 0; attempt < 24; attempt++) {
       if (!mounted) return;
 
@@ -612,6 +650,11 @@ class _DiscussionPageState extends State<DiscussionPage> {
 
       if (!_scroll.hasClients) {
         await Future<void>.delayed(const Duration(milliseconds: 16));
+        continue;
+      }
+      // 已经估算跳过一次就只等构建，不再重复估算：重复估算正是抖动的来源。
+      if (jumped) {
+        await WidgetsBinding.instance.endOfFrame;
         continue;
       }
       final pos = _scroll.position;
@@ -631,6 +674,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
       if ((target - pos.pixels).abs() > 1) {
         _expectingJump = true;
         _scroll.jumpTo(target);
+        jumped = true;
       }
       await WidgetsBinding.instance.endOfFrame;
     }
@@ -1354,6 +1398,14 @@ class _DiscussionPageState extends State<DiscussionPage> {
     return ListView.separated(
       controller: _scroll,
       padding: const EdgeInsets.only(bottom: 88),
+      // 预构建视口上下一屏半的楼层。
+      //
+      // ListView 默认 cacheExtent 只有 250px，没构建过的项高度全靠估算，
+      // 滑过去时才用真实高度替换。楼层高度差异大（一张图、一段引用就能
+      // 差几百像素），估算误差累积几层之后 maxScrollExtent 会突然重算，
+      // 表现为「滑着滑着内容整体往上跳」。加大缓存范围能让实际高度提前
+      // 就位，把重算幅度压到最小。
+      cacheExtent: MediaQuery.of(context).size.height * 1.5,
       itemCount: leadingCount + _posts.length + (_hasMoreAfter ? 1 : 0),
       separatorBuilder: (_, __) => const Divider(height: 1),
       itemBuilder: (context, i) {
