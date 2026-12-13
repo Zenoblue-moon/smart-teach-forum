@@ -174,11 +174,13 @@ class _EditHistoryPageState extends State<EditHistoryPage> {
           );
         }
         final rev = _items[index];
-        return _RevisionTile(
+        return RevisionTimelineTile(
           revision: rev,
           isCurrent: rev.revision == currentRevision && !rev.isDeleted,
-          isFirst: index == _items.length - 1,
-          isLast: index == 0,
+          // 列表是「最新在上」，所以第 0 条没有上段；只有全部加载完，
+          // 最后一条才收尾，否则线要接着往下走（还有更早的版本）。
+          hideTop: index == 0,
+          hideBottom: index == _items.length - 1 && !_hasMore,
           onTap: () {
             Navigator.of(context).push(
               MaterialPageRoute<void>(
@@ -250,20 +252,25 @@ class _EditHistoryPageState extends State<EditHistoryPage> {
   }
 }
 
-class _RevisionTile extends StatelessWidget {
-  const _RevisionTile({
+/// 时间轴上的一条编辑记录。
+///
+/// 左侧竖线用两段拼：`hideTop` 为真时上段透明（列表第一条），
+/// `hideBottom` 为真时下段透明（列表最后一条）。中间各条两段都画，
+/// 逐条首尾相接，整列才是一条连续的线。
+class RevisionTimelineTile extends StatelessWidget {
+  const RevisionTimelineTile({
     Key? key,
     required this.revision,
     required this.isCurrent,
-    required this.isFirst,
-    required this.isLast,
+    required this.hideTop,
+    required this.hideBottom,
     required this.onTap,
   }) : super(key: key);
 
   final PostRevision revision;
   final bool isCurrent;
-  final bool isFirst;
-  final bool isLast;
+  final bool hideTop;
+  final bool hideBottom;
   final VoidCallback onTap;
 
   @override
@@ -275,25 +282,31 @@ class _RevisionTile extends StatelessWidget {
     final when = revision.isDeleted
         ? (revision.deletedAt ?? revision.createdAt)
         : revision.createdAt;
+    final lineColor = scheme.outline.withOpacity(0.45);
 
     return IntrinsicHeight(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 时间轴
+          // 时间轴：上段固定 24 高，圆点正好落在卡片「第 N 次编辑」那行；
+          // 下段撑满剩余高度，与下一条的上段首尾相接，整列是一条连续的线。
           SizedBox(
             width: 28,
             child: Column(
               children: [
-                Expanded(
-                  child: Container(
-                    width: 2,
-                    color: isFirst
-                        ? Colors.transparent
-                        : scheme.outline.withOpacity(0.45),
+                SizedBox(
+                  height: 24,
+                  child: Center(
+                    child: Container(
+                      key: const ValueKey('rail-top'),
+                      width: 2,
+                      height: 24,
+                      color: hideTop ? Colors.transparent : lineColor,
+                    ),
                   ),
                 ),
                 Container(
+                  key: const ValueKey('rail-dot'),
                   width: 10,
                   height: 10,
                   decoration: BoxDecoration(
@@ -305,10 +318,9 @@ class _RevisionTile extends StatelessWidget {
                 ),
                 Expanded(
                   child: Container(
+                    key: const ValueKey('rail-bottom'),
                     width: 2,
-                    color: isLast
-                        ? Colors.transparent
-                        : scheme.outline.withOpacity(0.45),
+                    color: hideBottom ? Colors.transparent : lineColor,
                   ),
                 ),
               ],
