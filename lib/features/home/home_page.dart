@@ -1,13 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/models.dart';
 import '../../core/services/app_state.dart';
 import '../../widgets/checkin_banner.dart';
 import '../../widgets/discussion_list.dart';
 import '../../widgets/forum_overview_card.dart';
+import '../../widgets/user_avatar.dart';
+import '../auth/web_login_page.dart';
 import '../checkin/checkin_sheet.dart';
 import '../compose/compose_discussion_page.dart';
 import '../discussion/super_sticky_page.dart';
+import '../profile/profile_page.dart';
 import '../search/search_page.dart';
 
 /// 首页：最新 / 最热 / 最近回复 讨论流。
@@ -53,7 +57,12 @@ class _HomePageState extends State<HomePage>
             handle: NestedScrollView.sliverOverlapAbsorberHandleFor(context),
             sliver: SliverAppBar(
               pinned: true,
-              title: const Text('智教联盟论坛'),
+              // 顶部栏照社区 App 样式：左头像 + 中间圆角搜索框 + 右侧图标，
+              // 三个 Tab 放在搜索框正下方。
+              leadingWidth: 64,
+              leading: const _TopAvatar(),
+              titleSpacing: 0,
+              title: const _SearchField(),
               actions: [
                 IconButton(
                   icon: const Icon(Icons.push_pin_outlined),
@@ -66,13 +75,6 @@ class _HomePageState extends State<HomePage>
                   icon: const Icon(Icons.event_available_outlined),
                   tooltip: '签到',
                   onPressed: () => showCheckinSheet(context),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.search),
-                  tooltip: '搜索',
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const SearchPage()),
-                  ),
                 ),
               ],
               bottom: TabBar(
@@ -137,6 +139,88 @@ class _HomePageState extends State<HomePage>
     return Builder(
       builder: (context) => build(
         NestedScrollView.sliverOverlapAbsorberHandleFor(context),
+      ),
+    );
+  }
+}
+
+/// 顶部左侧的头像：登录后点头像进「我的」页，未登录进登录页。
+class _TopAvatar extends StatelessWidget {
+  const _TopAvatar();
+
+  @override
+  Widget build(BuildContext context) {
+    final auth = context.watch<AuthState>();
+    final scheme = Theme.of(context).colorScheme;
+    final loggedIn = auth.isLoggedIn;
+    final user = loggedIn
+        ? ForumUser.fromJson(<String, dynamic>{
+            'id': auth.userId ?? 'me',
+            'attributes': <String, dynamic>{
+              'username': auth.username ?? '',
+              'displayName': auth.displayName ?? '',
+              'avatarUrl': auth.avatarUrl,
+            },
+          })
+        : null;
+
+    return Center(
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: () {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) =>
+                  loggedIn ? const ProfilePage() : const WebLoginPage(),
+            ),
+          );
+        },
+        child: user != null
+            ? UserAvatar(user: user, radius: 17)
+            : Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: scheme.primary.withOpacity(0.12),
+                  shape: BoxShape.circle,
+                ),
+                child:
+                    Icon(Icons.person_outline, size: 20, color: scheme.primary),
+              ),
+      ),
+    );
+  }
+}
+
+/// 顶部中间的圆角搜索框：点按进入搜索页。
+class _SearchField extends StatelessWidget {
+  const _SearchField();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return InkWell(
+      borderRadius: BorderRadius.circular(18),
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const SearchPage()),
+      ),
+      child: Container(
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(
+          color: scheme.onSurface.withOpacity(0.06),
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.search, size: 18, color: scheme.onSurfaceVariant),
+            const SizedBox(width: 6),
+            Text(
+              '搜索',
+              style: TextStyle(fontSize: 14, color: scheme.onSurfaceVariant),
+            ),
+          ],
+        ),
       ),
     );
   }

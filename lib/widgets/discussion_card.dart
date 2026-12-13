@@ -57,6 +57,8 @@ class DiscussionCard extends StatelessWidget {
         boardTag ??= t;
       }
     }
+    // 作者行右侧只放一枚板块胶囊，默认主版，没有主版才退到子版。
+    final boardOrChild = boardTag ?? childTag;
 
     return InkWell(
       onTap: onTap,
@@ -78,6 +80,8 @@ class DiscussionCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 10),
                 ],
+                // 作者行置顶：头像 + 名字 + 时间，右侧收板块胶囊与 AI 标。
+                _authorRow(scheme, boardOrChild, aiTag),
                 if (showTags &&
                     tagPosition == CardTagPosition.aboveTitle &&
                     (boardTag != null || childTag != null)) ...[
@@ -114,143 +118,9 @@ class DiscussionCard extends StatelessWidget {
                   ),
                 ],
                 const SizedBox(height: 12),
-                // 一条不折行的底栏：头像 +（名字 / 时间）……… 板块 · 评论 · 浏览
-                //
-                // 作者块改成上下两行：名字在上、时间紧贴其下，头像居左、
-                // 与这两行整体垂直居中（和论坛原版的信息层级一致）。
-                // 板块和数据继续收在行末，跟浏览量共用同一条右边线。
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    // 这一行要分给：头像、名字块、板块胶囊、AI 图标、两枚数据块
-                    // 以及它们之间的间距。以前这些是按 130 / 34 拍脑袋估的，
-                    // 带 AI 标的帖子在 360 宽屏上只剩 60px 给板块，「综合辅助
-                    // 工具」被截成「综合辅…」。现在按实际字号量一遍：数字宽度、
-                    // 图标宽度都算准，剩下的全给板块，只有名字真的放不下
-                    // （< 48px）才让板块让位。
-                    final scale = MediaQuery.textScaleFactorOf(context);
-                    // 测量用的字体必须和真正渲染的一致（测试环境默认 Ahem，
-                    // 不显式带上 family 会量出完全不同的宽度）。
-                    final family =
-                        DefaultTextStyle.of(context).style.fontFamily;
-                    final hasTag = showTags &&
-                        tagPosition == CardTagPosition.afterAuthor &&
-                        (boardTag ?? childTag) != null;
-                    final hasAi = showTags && aiTag != null;
-
-                    const avatarSize = 36.0;
-                    const avatarGap = 10.0;
-                    final leading =
-                        discussion.author != null ? avatarSize + avatarGap : 0.0;
-                    final metricsW =
-                        _metricWidth(discussion.commentCount, scale, family) +
-                            4 +
-                            _metricWidth(discussion.views, scale, family);
-                    final fixed = leading +
-                        (hasTag ? 6.0 : 0.0) +
-                        (hasAi ? 4.0 + _aiChipWidth : 0.0) +
-                        6.0 +
-                        metricsW;
-
-                    const minNameWidth = 48.0;
-                    // 板块最多占这一行的 60%：名字再长也要留出能认出人的
-                    // 开头；超长英文板名（InkCanvasForClass …）在这里兜底。
-                    final tagCap = constraints.maxWidth * 0.6;
-                    final raw = constraints.maxWidth - fixed - minNameWidth;
-                    final chipMax = raw.clamp(36.0, tagCap);
-                    final boardOrChild = boardTag ?? childTag;
-
-                    return Row(
-                      children: [
-                        if (discussion.author != null) ...[
-                          InkWell(
-                            onTap: onAuthorTap,
-                            borderRadius:
-                                BorderRadius.circular(AppTokens.radiusPill),
-                            child: UserAvatar(
-                              user: discussion.author!,
-                              radius: avatarSize / 2,
-                              // 首页卡片不画身份角标：这里已经有板块/AI 标
-                              // 签，再叠一个会把 36px 的头像挤得很花。
-                              showGroupBadge: false,
-                            ),
-                          ),
-                          const SizedBox(width: avatarGap),
-                        ],
-                        Expanded(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                discussion.author?.displayName ?? '未知用户',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: scheme.onSurface,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                timeAgo(discussion.lastPostedAt ??
-                                    discussion.createdAt),
-                                key: const ValueKey('card-time'),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  height: 1.2,
-                                  color: scheme.onSurfaceVariant
-                                      .withOpacity(0.7),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        // 板块靠右：这一行宽度有限，只放一枚，默认主版
-                        // （没有主版时才退到子版）；完整两级留给「标题上方」。
-                        if (showTags &&
-                            tagPosition == CardTagPosition.afterAuthor &&
-                            boardOrChild != null) ...[
-                          const SizedBox(width: 6),
-                          ConstrainedBox(
-                            constraints: BoxConstraints(maxWidth: chipMax),
-                            child: TagChip(
-                              tag: boardOrChild,
-                              compact: true,
-                              onTap: () {
-                                if (onTagTap != null) onTagTap!(boardOrChild);
-                              },
-                            ),
-                          ),
-                        ],
-                        // AI 生成：机器人图标。
-                        if (showTags && aiTag != null) ...[
-                          const SizedBox(width: 4),
-                          TagChip(
-                            tag: aiTag,
-                            compact: true,
-                            onTap: onTagTap == null
-                                ? null
-                                : () => onTagTap!(aiTag!),
-                          ),
-                        ],
-                        const SizedBox(width: 6),
-                        // 回复数、浏览量固定收在行末。
-                        _Metric(
-                          icon: Icons.chat_bubble_outlined,
-                          value: discussion.commentCount,
-                        ),
-                        const SizedBox(width: 4),
-                        _Metric(
-                          icon: Icons.visibility_outlined,
-                          value: discussion.views,
-                        ),
-                      ],
-                    );
-                  },
-                ),
+                // 底部互动数据：回复数、浏览量。点赞数列表接口不返回，
+                // 参考图的「赞数 + 热评」不做，避免额外请求拖慢列表。
+                _footerMetrics(),
               ],
             ),
           ),
@@ -298,6 +168,107 @@ class DiscussionCard extends StatelessWidget {
       badges.add(const _StatusBadge(text: '已锁定', color: AppTokens.locked));
     }
     return badges;
+  }
+
+  /// 顶部作者行：头像 +（名字 / 时间），右侧收板块胶囊与 AI 标。
+  ///
+  /// 照社区 App 的帖子卡片，作者信息放到卡片最上方，标题摘要在其下方。
+  Widget _authorRow(ColorScheme scheme, Tag? boardOrChild, Tag? aiTag) {
+    final author = discussion.author;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // 板块胶囊最多占作者行四成宽度，超长板名省略号收尾。
+        final chipMax = (constraints.maxWidth * 0.4).clamp(60.0, 140.0);
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            if (author != null) ...[
+              InkWell(
+                onTap: onAuthorTap,
+                borderRadius: BorderRadius.circular(AppTokens.radiusPill),
+                child: UserAvatar(
+                  user: author,
+                  radius: 20,
+                  // 卡片空间紧，身份角标交给用户主页展示。
+                  showGroupBadge: false,
+                ),
+              ),
+              const SizedBox(width: 10),
+            ],
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    author?.displayName ?? '未知用户',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    timeAgo(discussion.lastPostedAt ?? discussion.createdAt),
+                    key: const ValueKey('card-time'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      height: 1.2,
+                      color: scheme.onSurfaceVariant.withOpacity(0.7),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (showTags &&
+                tagPosition == CardTagPosition.afterAuthor &&
+                boardOrChild != null) ...[
+              const SizedBox(width: 8),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: chipMax),
+                child: TagChip(
+                  tag: boardOrChild,
+                  compact: true,
+                  onTap: () {
+                    if (onTagTap != null) onTagTap!(boardOrChild);
+                  },
+                ),
+              ),
+            ],
+            if (showTags && aiTag != null) ...[
+              const SizedBox(width: 4),
+              TagChip(
+                tag: aiTag,
+                compact: true,
+                onTap: onTagTap == null ? null : () => onTagTap!(aiTag),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  /// 底部互动数据行：回复数 + 浏览量，靠左排布。
+  Widget _footerMetrics() {
+    return Row(
+      children: [
+        _Metric(
+          icon: Icons.chat_bubble_outlined,
+          value: discussion.commentCount,
+        ),
+        const SizedBox(width: 8),
+        _Metric(
+          icon: Icons.visibility_outlined,
+          value: discussion.views,
+        ),
+      ],
+    );
   }
 }
 
@@ -420,38 +391,3 @@ class _Metric extends StatelessWidget {
 /// 数据 chip 里那串数字（4 位以上缩成 1.2k）。
 String _metricText(int value) =>
     value > 999 ? '${(value / 1000).toStringAsFixed(1)}k' : '$value';
-
-/// 按实际字号量一段文字的单行宽度，用于底栏的宽度分配。
-double _measureText(
-  String text,
-  TextStyle style,
-  double textScaleFactor,
-  String? fontFamily,
-) {
-  final painter = TextPainter(
-    text: TextSpan(
-      text: text,
-      style: fontFamily == null ? style : style.copyWith(fontFamily: fontFamily),
-    ),
-    maxLines: 1,
-    textDirection: TextDirection.ltr,
-    textScaleFactor: textScaleFactor,
-  )..layout();
-  return painter.width;
-}
-
-/// 一枚数据 chip 的宽度：左右各 6 内边距 + 13 图标 + 4 间隙 + 数字。
-double _metricWidth(int value, double textScaleFactor, String? fontFamily) {
-  return 12.0 +
-      13.0 +
-      4.0 +
-      _measureText(
-        _metricText(value),
-        const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
-        textScaleFactor,
-        fontFamily,
-      );
-}
-
-/// AI 胶囊只画一个图标：6 + 6 内边距 + 12 图标 + 0.8 描边（两侧）。
-const double _aiChipWidth = 25.6;

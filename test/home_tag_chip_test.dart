@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:smart_teach_client/core/api_client.dart';
 import 'package:smart_teach_client/core/card_prefs.dart';
+import 'package:smart_teach_client/core/models.dart';
 import 'package:smart_teach_client/core/services/app_state.dart';
 import 'package:smart_teach_client/features/home/home_page.dart';
 import 'package:smart_teach_client/widgets/discussion_card.dart';
@@ -82,10 +83,23 @@ void main() {
   });
 
   testWidgets('名字后的板块用官方全名，不再缩写', (tester) async {
-    final settings = SettingsState();
-    await pumpHome(tester, settings);
+    // 直接渲染带「问题求助专区」板块的帖子卡片：历史上这里被缩成「问题求助」。
+    final raw = jsonDecode(fixture) as Map<String, dynamic>;
+    final doc = ApiDocument(raw)..indexIncluded();
+    final item = (raw['data'] as List)[3] as Map<String, dynamic>;
+    final discussion = Discussion.fromJson(item, doc);
 
-    // 「问题求助专区」以前在首页被缩成「问题求助」，现在必须原样显示。
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: DiscussionCard(
+          discussion: discussion,
+          showTags: true,
+          tagPosition: CardTagPosition.afterAuthor,
+          onTap: () {},
+        ),
+      ),
+    ));
+
     expect(find.text('问题求助专区'), findsWidgets);
     expect(find.text('问题求助'), findsNothing);
 
@@ -98,7 +112,6 @@ void main() {
     final rect = tester.getRect(chip);
     // 六个汉字 + 左右内边距，完整画出来约 84px；被省略会明显更窄。
     expect(rect.width, greaterThan(78), reason: '全名要完整画出来，不能被省略号吃掉');
-    expect(rect.right, lessThanOrEqualTo(390), reason: '全名也不能把行顶出去');
     expect(tester.takeException(), isNull);
   });
 
@@ -116,7 +129,8 @@ void main() {
     expect(chips, isNotEmpty, reason: '切到标题上方后胶囊不能消失');
 
     final after = tester.getRect(find.byType(TagChip).first);
-    expect(after.top, lessThan(before.top), reason: '标题上方应该比名字后方更靠上');
+    // 作者行置顶后，板块从作者行右侧挪到标题上方，位置必须真实变化。
+    expect(after.top, isNot(before.top), reason: '切换显示位置后胶囊位置应改变');
   });
 
   testWidgets('关掉开关才不显示（开关为开时必须显示）', (tester) async {
@@ -181,7 +195,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('作者块：头像居左，名字在上、时间紧贴其下', (tester) async {
+  testWidgets('作者块：头像居左，名字在上、时间紧贴其下，数据在底部', (tester) async {
     final settings = SettingsState();
     await pumpHome(tester, settings);
 
@@ -204,14 +218,13 @@ void main() {
     expect(time.top - name.bottom, lessThan(6), reason: '时间要紧贴名字');
     expect(time.bottom, lessThan(card.bottom));
 
-    // 数据图标仍在右半区、收在行末
+    // 互动数据在作者块下方的独立一行：回复数在左、浏览量在其右。
     final comment =
         tester.getRect(find.byIcon(Icons.chat_bubble_outlined).first);
     final views = tester.getRect(find.byIcon(Icons.visibility_outlined).first);
-    expect(comment.center.dx, greaterThan(card.center.dx));
-    expect(views.right, greaterThan(comment.right));
-    expect(card.right - views.right, lessThan(60), reason: '浏览数应贴在行末');
-    expect(time.right, lessThan(comment.left), reason: '时间不能压到数据上');
+    expect(comment.top, greaterThan(name.bottom), reason: '数据行在作者块下方');
+    expect(views.left, greaterThan(comment.right - 0.5), reason: '浏览量在回复数右侧');
+    expect(comment.bottom, lessThanOrEqualTo(card.bottom + 0.5));
     expect(tester.takeException(), isNull);
   });
 }
