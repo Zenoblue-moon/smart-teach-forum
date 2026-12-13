@@ -8,6 +8,7 @@ import '../../widgets/discussion_card.dart';
 import '../discussion/discussion_page.dart';
 import '../profile/user_page.dart';
 import '../tags/tag_discussions_page.dart';
+import '../../core/logger.dart';
 
 /// 超级置顶帖列表（全站置顶，isStickiest）。
 ///
@@ -93,7 +94,8 @@ class _SuperStickyPageState extends State<SuperStickyPage> {
         _hasMore = result.hasMore;
         _loadingMore = false;
       });
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('super_sticky_page', '_loadMore', e, s);
       if (!mounted) return;
       setState(() => _loadingMore = false);
     }

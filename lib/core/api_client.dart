@@ -129,7 +129,8 @@ class ApiClient {
         throw const FormatException('not a JSON:API document');
       }
       json = decoded;
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('api_client', '_parse', e, s);
       // 2xx 但响应体不是合法 JSON：写操作按「成功但无返回资源」处理，
       // 读操作仍然报错，避免静默吞掉真正的解析问题。
       if (ok && tolerantEmptyBody) {
@@ -172,16 +173,20 @@ class ApiClient {
     final sw = Stopwatch()..start();
     try {
       final doc = await action();
-      AppLogger.instance.i(
-        'api',
-        '$method $path ${doc.error ?? "ok"}',
-        detail: '${sw.elapsedMilliseconds}ms',
-      );
+      final ms = sw.elapsedMilliseconds;
+      // 慢请求单独标出来：滑动卡顿常常是某个接口拖了 2-3 秒造成的，
+      // 混在普通日志里不容易发现。
+      final line = '$method $path ${doc.error ?? "ok"} ${ms}ms';
+      if (ms >= 1500) {
+        AppLogger.instance.w('api', '慢请求 $line');
+      } else {
+        AppLogger.instance.i('api', line);
+      }
       return doc;
     } catch (e, stack) {
       AppLogger.instance.e(
         'api',
-        '$method $path 失败',
+        '$method $path 失败（${sw.elapsedMilliseconds}ms）',
         error: e,
         stack: stack,
       );
@@ -291,7 +296,9 @@ class ApiClient {
         final code = (errs.first as Map)['code']?.toString();
         return code == 'csrf_token_mismatch';
       }
-    } catch (_) {}
+    } catch (e, s) {
+      AppLogger.instance.swallow('api_client', '_isCsrfMismatch', e, s);
+      }
     return false;
   }
 
@@ -326,7 +333,8 @@ class ApiClient {
     Map<String, dynamic> json;
     try {
       json = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('api_client', 'login', e, s);
       throw ApiException('登录响应解析失败（HTTP ${res.statusCode}）',
           statusCode: res.statusCode);
     }
@@ -368,7 +376,8 @@ class ApiClient {
       ).timeout(const Duration(seconds: 20));
       _syncSessionFromResponse(res);
       return res.headers['x-csrf-token'];
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('api_client', 'fetchCsrfToken', e, s);
       return null;
     }
   }
@@ -466,7 +475,8 @@ class ApiClient {
       }
       final actor = _actorOf(doc.raw);
       if (actor != null) return ForumUser.fromJson(actor);
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('api_client', 'fetchSessionUser', e, s);
       // ignore
     }
     return null;
@@ -527,7 +537,8 @@ class ApiClient {
         'displayName': displayName,
         'avatarUrl': avatarUrl,
       };
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('api_client', 'fetchSessionUser', e, s);
       return null;
     }
   }

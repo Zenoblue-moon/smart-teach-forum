@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../config.dart';
+import '../logger.dart';
 
 /// 一条外链的预览信息（对应论坛 datlechin-link-preview 扩展）。
 class LinkPreview {
@@ -128,7 +129,8 @@ class LinkPreviewService {
         description: description,
         image: image,
       );
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('link_preview_service', 'unknown', e, s);
       return null;
     }
   }
@@ -168,7 +170,8 @@ class LinkPreviewService {
       final body = _decodeBody(Uint8List.fromList(bytes), type);
       if (body.isEmpty) return null;
       return _fromHtml(url, body);
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('link_preview_service', 'unknown', e, s);
       return null;
     } finally {
       client.close();
@@ -217,7 +220,8 @@ class LinkPreviewService {
     if (charset.startsWith('gb')) return '';
     try {
       return utf8.decode(bytes);
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('link_preview_service', 'unknown', e, s);
       return utf8.decode(bytes, allowMalformed: true);
     }
   }

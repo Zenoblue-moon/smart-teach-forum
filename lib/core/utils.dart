@@ -3,6 +3,7 @@ import 'package:markdown/markdown.dart' as md;
 
 import 'config.dart';
 import 'text_format.dart';
+import './logger.dart';
 
 export 'text_format.dart';
 
@@ -1550,7 +1551,8 @@ String markdownToHtml(String text) {
       extensionSet: md.ExtensionSet.gitHubFlavored,
     );
     return _renderMentions(html);
-  } catch (_) {
+  } catch (e, s) {
+    AppLogger.instance.swallow('utils', 'pushText', e, s);
     // 引擎异常时退化为纯文本，预览至少不空白。
     final esc = text
         .replaceAll('&', '&amp;')

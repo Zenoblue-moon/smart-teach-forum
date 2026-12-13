@@ -3,6 +3,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../core/image_utils.dart';
 import '../core/services/forum_service.dart';
+import '../core/logger.dart';
 
 /// Markdown 编辑器：带格式化工具栏 + 图片上传。
 class MarkdownEditor extends StatefulWidget {
@@ -71,7 +72,8 @@ class _MarkdownEditorState extends State<MarkdownEditor> {
         maxHeight: 1600,
         imageQuality: 80,
       );
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('markdown_editor', '_pickAndUpload', e, s);
       file = null;
     }
     if (file == null) return;

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../logger.dart';
 
 /// WebView 播放调优。
 ///
@@ -24,7 +25,8 @@ class WebViewTuning {
         await _channel.invokeMethod<bool>('allowMixedContent', {
           if (backgroundColor != null) 'backgroundColor': backgroundColor.value,
         });
-      } catch (_) {
+      } catch (e, s) {
+        AppLogger.instance.swallow('webview_tuning', 'unknown', e, s);
         // 桌面 / 测试环境没有该通道，忽略。
       }
       await Future<void>.delayed(const Duration(milliseconds: 250));

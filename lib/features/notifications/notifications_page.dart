@@ -9,6 +9,7 @@ import '../../widgets/user_avatar.dart';
 import '../auth/web_login_page.dart';
 import '../discussion/discussion_page.dart';
 import '../profile/user_page.dart';
+import '../../core/logger.dart';
 
 /// 通知页（需登录）。
 class NotificationsPage extends StatefulWidget {
@@ -67,7 +68,8 @@ class _NotificationsPageState extends State<NotificationsPage>
         _hasMore = result.hasMore;
         _loading = false;
       });
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('notifications_page', '_refresh', e, s);
       if (!mounted) return;
       setState(() => _loading = false);
     }
@@ -85,7 +87,8 @@ class _NotificationsPageState extends State<NotificationsPage>
         _hasMore = result.hasMore;
         _loadingMore = false;
       });
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('notifications_page', '_loadMore', e, s);
       if (!mounted) return;
       setState(() => _loadingMore = false);
     }
@@ -114,7 +117,8 @@ class _NotificationsPageState extends State<NotificationsPage>
       await ForumService.instance.markNotificationRead(n.id);
       if (!mounted) return;
       setState(() => _readIds.add(n.id));
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('notifications_page', '_markRead', e, s);
       // 失败忽略，用户可再次右滑重试。
     }
   }

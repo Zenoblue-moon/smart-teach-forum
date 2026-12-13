@@ -11,6 +11,7 @@ import '../../core/services/forum_service.dart';
 import '../../widgets/markdown_editor.dart';
 import '../../widgets/markdown_preview.dart';
 import '../auth/web_login_page.dart';
+import '../../core/logger.dart';
 
 /// 回帖页。
 class ReplyPage extends StatefulWidget {
@@ -79,7 +80,8 @@ class _ReplyPageState extends State<ReplyPage> {
     try {
       final prefs = await SharedPreferences.getInstance();
       draft = prefs.getString(_draftKey) ?? '';
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('reply_page', '_restoreDraft', e, s);
       // 忽略。
     }
     if (!mounted) return;
@@ -103,7 +105,8 @@ class _ReplyPageState extends State<ReplyPage> {
       } else {
         await prefs.setString(_draftKey, text);
       }
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('reply_page', '_saveDraft', e, s);
       // 忽略。
     }
   }
@@ -113,7 +116,8 @@ class _ReplyPageState extends State<ReplyPage> {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_draftKey);
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('reply_page', '_clearDraft', e, s);
       // 忽略。
     }
   }

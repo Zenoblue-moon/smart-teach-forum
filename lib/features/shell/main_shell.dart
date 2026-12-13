@@ -9,6 +9,7 @@ import '../home/home_page.dart';
 import '../notifications/notifications_page.dart';
 import '../profile/profile_page.dart';
 import '../tags/tags_page.dart';
+import '../../core/logger.dart';
 
 /// 应用主框架：底部导航 + 各功能页。
 class MainShell extends StatefulWidget {
@@ -41,7 +42,8 @@ class _MainShellState extends State<MainShell> {
     if (!auth.isLoggedIn) return;
     try {
       await auth.loadIgnoredUsers();
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('main_shell', '_loadIgnoredUsers', e, s);
       // 忽略：列表为空也不影响正常使用。
     }
   }
@@ -71,7 +73,8 @@ class _MainShellState extends State<MainShell> {
     if (uri == null) return;
     try {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('main_shell', '_openUrl', e, s);
       // 打开失败时忽略。
     }
   }

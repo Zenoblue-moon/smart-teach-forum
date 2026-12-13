@@ -9,6 +9,7 @@ import '../config.dart';
 import '../follow_level.dart';
 import '../models.dart';
 import '../tag_subscription.dart';
+import '../logger.dart';
 
 /// 分页结果。
 class PageResult<T> {
@@ -76,7 +77,8 @@ class ForumService {
       _tagsCache = List.unmodifiable(list);
       _tagsCacheAt = DateTime.now();
       return _tagsCache!;
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('forum_service', 'unknown', e, s);
       final cached = _tagsCache;
       if (cached != null) return cached;
       rethrow;
@@ -270,7 +272,8 @@ class ForumService {
       );
       if (doc.data == null) return null;
       return ForumUser.fromJson(doc.data!, doc);
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('forum_service', 'getUser', e, s);
       return null;
     }
   }
@@ -342,7 +345,8 @@ class ForumService {
         }
       }
       return ids;
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('forum_service', 'setFollowUser', e, s);
       return null;
     }
   }
@@ -491,7 +495,9 @@ class ForumService {
           final detail = (errs.first as Map)['detail']?.toString();
           if (detail != null && detail.isNotEmpty) msg = detail;
         }
-      } catch (_) {}
+      } catch (e, s) {
+        AppLogger.instance.swallow('forum_service', '_uploadUserMedia', e, s);
+      }
       throw ApiException(msg, statusCode: res.statusCode);
     }
 
@@ -501,7 +507,9 @@ class ForumService {
       final doc = ApiDocument(json);
       doc.indexIncluded();
       if (doc.data != null) return ForumUser.fromJson(doc.data!);
-    } catch (_) {}
+    } catch (e, s) {
+      AppLogger.instance.swallow('forum_service', '_uploadUserMedia', e, s);
+      }
     throw ApiException('上传成功但返回数据异常');
   }
 
@@ -523,7 +531,8 @@ class ForumService {
       if (doc.dataList.isNotEmpty) {
         return ForumUser.fromJson(doc.dataList.first as Map<String, dynamic>);
       }
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('forum_service', 'getUserByUsername', e, s);
       // ignore
     }
     return null;
@@ -573,7 +582,8 @@ class ForumService {
           await _api.get('/posts/$id', query: {'include': 'user,discussion'});
       if (doc.data == null) return null;
       return Post.fromJson(doc.data!, doc);
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('forum_service', 'getPost', e, s);
       return null;
     }
   }
@@ -678,7 +688,8 @@ class ForumService {
         }
       }
       return result;
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('forum_service', 'deletePost', e, s);
       return const [];
     }
   }
@@ -940,7 +951,9 @@ class ForumService {
             msg = '图片上传失败：$code';
           }
         }
-      } catch (_) {}
+      } catch (e, s) {
+        AppLogger.instance.swallow('forum_service', 'uploadImage', e, s);
+      }
       throw ApiException(msg, statusCode: res.statusCode);
     }
 
@@ -969,7 +982,9 @@ class ForumService {
         }
       }
       url ??= json['link']?.toString();
-    } catch (_) {}
+    } catch (e, s) {
+      AppLogger.instance.swallow('forum_service', 'uploadImage', e, s);
+      }
     if (url == null || url.isEmpty) {
       throw ApiException('图片上传成功但未返回地址');
     }

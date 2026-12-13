@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../config.dart';
+import '../logger.dart';
 
 /// 比较两个版本号（忽略 v 前缀与非数字字符），返回 -1 / 0 / 1。
 int compareVersions(String a, String b) {
@@ -60,7 +61,8 @@ class UpdateChecker {
         releaseUrl: json['html_url']?.toString() ?? '',
         notes: json['body']?.toString() ?? '',
       );
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('update_checker', 'parse', e, s);
       return null;
     }
   }

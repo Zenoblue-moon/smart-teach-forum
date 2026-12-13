@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/config.dart';
+import '../../core/logger.dart';
 
 /// 「关于」二级界面。
 class AboutPage extends StatelessWidget {
@@ -85,7 +86,8 @@ class AboutPage extends StatelessWidget {
     final uri = Uri.parse('https://github.com/${AppConfig.githubRepo}');
     try {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('about_page', '_openSource', e, s);
       // 打开失败时忽略。
     }
   }

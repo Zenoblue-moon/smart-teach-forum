@@ -4,6 +4,7 @@ import 'package:flutter/painting.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../logger.dart';
 
 /// 全 App 共用的图片缓存。
 ///
@@ -60,7 +61,8 @@ class AppImageCache {
 
       if (bytes > maxDiskBytes) await manager.emptyCache();
       await prefs.setInt(_lastTrimKey, now);
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('image_cache', 'unknown', e, s);
       // 清缓存失败不影响启动；下次再试。
     }
   }

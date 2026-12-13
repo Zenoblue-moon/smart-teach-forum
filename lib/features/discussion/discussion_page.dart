@@ -95,6 +95,15 @@ class _DiscussionPageState extends State<DiscussionPage> {
   /// 楼层号升序缓存。滚动事件里每次 `keys.toList()..sort()` 是纯浪费。
   List<int>? _floorOrder;
 
+  /// 上一帧的滚动位置，用来识别「非手势」造成的位移。
+  ///
+  /// 用户手指滑动时偏移每帧只变一点；而 `jumpTo`、分页补偿、列表被整棵
+  /// 换掉造成的偏移会在一帧里跨很大距离——用户说的「一直复位」就是它。
+  double _lastScrollPixels = 0;
+
+  /// 程序自己主动定位（jumpTo）时置位，避免把主动跳转误记成异常位移。
+  bool _expectingJump = false;
+
   @override
   void initState() {
     super.initState();
@@ -109,7 +118,8 @@ class _DiscussionPageState extends State<DiscussionPage> {
     try {
       final list = await ForumService.instance.getReactions();
       if (mounted) setState(() => _reactions = list);
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('discussion_page', '_loadReactions', e, s);
       // 表情列表加载失败不影响主体。
     }
   }
@@ -120,7 +130,8 @@ class _DiscussionPageState extends State<DiscussionPage> {
     try {
       await ForumService.instance.getTags();
       if (mounted) setState(() {});
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('discussion_page', '_loadTags', e, s);
       // 标签缓存失败不影响主体。
     }
   }
@@ -179,7 +190,8 @@ class _DiscussionPageState extends State<DiscussionPage> {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setInt(_progressKey, floor);
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('discussion_page', '_persistProgress', e, s);
       // 忽略写盘失败。
     }
   }
@@ -188,6 +200,24 @@ class _DiscussionPageState extends State<DiscussionPage> {
     if (!_scroll.hasClients) return;
     final position = _scroll.position;
     final pixels = position.pixels;
+
+    // 诊断：把「一帧内偏移突变」记下来。手势滑动不会一帧跳几百像素，
+    // 只有 jumpTo / 分页补偿 / 列表整体重建才会。
+    final delta = pixels - _lastScrollPixels;
+    _lastScrollPixels = pixels;
+    if (delta.abs() > 120 && !_expectingJump) {
+      AppLogger.instance.w(
+        'scroll',
+        '异常位移 ${delta.toStringAsFixed(0)}px',
+        detail: 'pixels=${pixels.toStringAsFixed(0)} '
+            'max=${position.maxScrollExtent.toStringAsFixed(0)} '
+            'posts=${_posts.length} '
+            'first=${_posts.isNotEmpty ? _posts.first.number : "-"} '
+            'activity=${position.activity.runtimeType}',
+      );
+    }
+    _expectingJump = false;
+
     if (pixels >= position.maxScrollExtent - 400) {
       _loadMore();
     }
@@ -269,10 +299,22 @@ class _DiscussionPageState extends State<DiscussionPage> {
   }
 
   Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    // 只在「首次加载」时显示整页转圈。
+    //
+    // 旧实现无论如何都置 _loading = true，而 _buildBody 在 _loading 为真
+    // 时直接返回 Center(CircularProgressIndicator)，整个 ListView 被换掉，
+    // 滚动位置随之清零。回复完成返回、下拉刷新等场景都会走 _load()，于是
+    // 用户看到的就是「滑到中间、回了条消息、回来又被扔回第一楼」。
+    // 已有内容时改为后台静默刷新，列表保持挂载，位置自然不动。
+    final firstLoad = _posts.isEmpty;
+    if (firstLoad) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    } else if (_error != null) {
+      setState(() => _error = null);
+    }
     // 回复后刷新时，以当前已阅读的楼层段为锚点，避免跳回第一页。
     final anchor =
         _didInitialRestore && _posts.isNotEmpty ? _posts.first.number : null;
@@ -323,24 +365,83 @@ class _DiscussionPageState extends State<DiscussionPage> {
       final firstN = visible.isNotEmpty ? (visible.first.number ?? 1) : 1;
       final lastN =
           visible.isNotEmpty ? (visible.last.number ?? total) : total;
-      setState(() {
-        _discussion = discussion;
-        _title = discussion.title.isNotEmpty ? discussion.title : _title;
-        // 过滤掉「已删除 / 未批准 / 空白残留」的楼层，避免显示已删除的评论。
-        _posts
-          ..clear()
-          ..addAll(visible);
-        _hasMoreBefore = firstN > 1;
-        _hasMoreAfter = total > 0 ? lastN < total : raw.length >= 20;
-        _loading = false;
-      });
+
+      if (firstLoad) {
+        setState(() {
+          _discussion = discussion;
+          _title = discussion.title.isNotEmpty ? discussion.title : _title;
+          // 过滤掉「已删除 / 未批准 / 空白残留」的楼层，避免显示已删除的评论。
+          _posts
+            ..clear()
+            ..addAll(visible);
+          _hasMoreBefore = firstN > 1;
+          _hasMoreAfter = total > 0 ? lastN < total : raw.length >= 20;
+          _loading = false;
+        });
+      } else {
+        // 静默刷新：原地更新，不重建列表。
+        //
+        // 旧实现刷新时也会 clear() 后 addAll()，等于把整段楼层换掉：
+        // ListView 里所有项都是新对象，正在显示的内容全部重建，配合
+        // _hasMoreBefore 变化引起的 itemCount 平移，滚动位置就没了。
+        // 这里按「楼层号」就地替换，列表项的 key 与顺序都不变，
+        // 只有内容变了的楼层会重绘。
+        final byNumber = <int, Post>{
+          for (final p in visible)
+            if (p.number != null) p.number!: p,
+        };
+        final beforePixels =
+            _scroll.hasClients ? _scroll.position.pixels : 0.0;
+        var changed = false;
+        for (var i = 0; i < _posts.length; i++) {
+          final n = _posts[i].number;
+          final fresh = n == null ? null : byNumber[n];
+          if (fresh != null && fresh.id != _posts[i].id) {
+            _posts[i] = fresh;
+            changed = true;
+          }
+        }
+        if (changed ||
+            _discussion?.lastPostNumber != discussion.lastPostNumber) {
+          setState(() {
+            _discussion = discussion;
+            _title = discussion.title.isNotEmpty ? discussion.title : _title;
+          });
+        }
+        // 刷新期间用户可能还在滑动，位置若被挤动就补回去。
+        if (_scroll.hasClients) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || !_scroll.hasClients) return;
+            final now = _scroll.position.pixels;
+            if ((now - beforePixels).abs() > 1) {
+              _expectingJump = true;
+              _scroll.jumpTo(beforePixels.clamp(
+                  0.0, _scroll.position.maxScrollExtent));
+            }
+          });
+        }
+      }
       _didInitialRestore = true;
 
-      if (target != null && target > 1) {
+      // 只有首次恢复阅读位置时才需要跳转；刷新时保持原地。
+      if (firstLoad && target != null && target > 1) {
         await _jumpToFloor(widget.discussionId, target);
       }
+      AppLogger.instance.info(
+        'discussion_page',
+        firstLoad ? '首次加载完成' : '后台刷新完成',
+        detail: '楼层 $firstN-$lastN / 共 $total，'
+            '已加载 ${_posts.length} 层，'
+            'target=${target ?? "-"} '
+            'hasMoreBefore=$_hasMoreBefore hasMoreAfter=$_hasMoreAfter',
+      );
     } catch (e) {
       if (!mounted) return;
+      AppLogger.instance.e(
+        'discussion_page',
+        '帖子加载失败',
+        error: e,
+      );
       setState(() {
         _error = e.toString();
         _loading = false;
@@ -368,13 +469,19 @@ class _DiscussionPageState extends State<DiscussionPage> {
           .toList()
         ..sort((a, b) => (a.number ?? 0).compareTo(b.number ?? 0));
       final newLast = fresh.isNotEmpty ? (fresh.last.number ?? last) : last;
+      AppLogger.instance.debug(
+        'discussion_page',
+        '加载更多：$last → $newLast（+${fresh.length} 层）',
+        detail: 'total=$total hasMoreAfter=$_hasMoreAfter',
+      );
       setState(() {
         _posts.addAll(fresh);
         _hasMoreAfter =
             fresh.isNotEmpty && (total > 0 ? newLast < total : true);
         _loadingMore = false;
       });
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('discussion_page', '_loadMore', e, s);
       if (!mounted) return;
       setState(() => _loadingMore = false);
     }
@@ -404,6 +511,11 @@ class _DiscussionPageState extends State<DiscussionPage> {
           _scroll.hasClients ? _scroll.position.maxScrollExtent : 0.0;
       final beforePixels = _scroll.hasClients ? _scroll.position.pixels : 0.0;
       final newFirst = fresh.isNotEmpty ? (fresh.first.number ?? first) : first;
+      AppLogger.instance.i(
+        'scroll',
+        '加载更早：取到 ${fresh.length} 层（$newFirst-$first）',
+        detail: 'posts=${_posts.length} hasMoreBefore=$_hasMoreBefore',
+      );
       setState(() {
         _posts.insertAll(0, fresh);
         _hasMoreBefore = fresh.isNotEmpty && newFirst > 1;
@@ -429,10 +541,12 @@ class _DiscussionPageState extends State<DiscussionPage> {
           'now=${position.pixels.toStringAsFixed(0)}',
         );
         if ((target - position.pixels).abs() > 1) {
+          _expectingJump = true;
           position.jumpTo(target);
         }
       });
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('discussion_page', '_loadEarlier', e, s);
       if (!mounted) return;
       setState(() => _loadingEarlier = false);
     }
@@ -515,6 +629,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
       }
       target = target.clamp(0.0, pos.maxScrollExtent);
       if ((target - pos.pixels).abs() > 1) {
+        _expectingJump = true;
         _scroll.jumpTo(target);
       }
       await WidgetsBinding.instance.endOfFrame;
@@ -562,7 +677,8 @@ class _DiscussionPageState extends State<DiscussionPage> {
               total > 0 ? (visible.last.number ?? total) < total : true;
         });
         await WidgetsBinding.instance.endOfFrame;
-      } catch (_) {
+      } catch (e, s) {
+        AppLogger.instance.swallow('discussion_page', '_ensureFloorLoaded', e, s);
         // 失败时回退到顺序加载。
       }
       if (_hasFloor(number)) return;
@@ -597,7 +713,8 @@ class _DiscussionPageState extends State<DiscussionPage> {
     if (uri == null) return;
     try {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('discussion_page', '_openInBrowser', e, s);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('无法打开浏览器')),
@@ -646,7 +763,8 @@ class _DiscussionPageState extends State<DiscussionPage> {
               : false;
         });
         await WidgetsBinding.instance.endOfFrame;
-      } catch (_) {
+      } catch (e, s) {
+        AppLogger.instance.swallow('discussion_page', '_jumpToEarliest', e, s);
         // 失败时退化为滚到当前段顶部。
       }
     }
@@ -713,7 +831,8 @@ class _DiscussionPageState extends State<DiscussionPage> {
     if (uri != null) {
       try {
         await launchUrl(uri, mode: LaunchMode.externalApplication);
-      } catch (_) {
+      } catch (e, s) {
+        AppLogger.instance.swallow('discussion_page', '_openUser', e, s);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text('无法打开用户：$username')),

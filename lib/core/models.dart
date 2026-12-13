@@ -4,6 +4,7 @@ import 'dart:ui' show Color;
 import 'follow_level.dart';
 import 'text_format.dart';
 import 'utils.dart';
+import './logger.dart';
 
 /// 安全地把动态值转为 int（缺失或非数字返回 0）。
 int _int(dynamic v) {
@@ -673,7 +674,8 @@ class Post {
     dynamic decoded;
     try {
       decoded = jsonDecode(content);
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('models', 'esc', e, s);
       decoded = null;
     }
 
@@ -1100,7 +1102,9 @@ class NotificationItem {
             return '😅';
         }
       }
-    } catch (_) {}
+    } catch (e, s) {
+      AppLogger.instance.swallow('models', 'nameFor', e, s);
+      }
     return null;
   }
 

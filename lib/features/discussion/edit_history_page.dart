@@ -5,6 +5,7 @@ import '../../core/services/forum_service.dart';
 import '../../core/utils.dart';
 import '../../widgets/html_content.dart';
 import '../../widgets/user_avatar.dart';
+import '../../core/logger.dart';
 
 /// 某个楼层的编辑记录（the-turk/flarum-diff）。
 ///
@@ -90,7 +91,8 @@ class _EditHistoryPageState extends State<EditHistoryPage> {
         _hasMore = list.length >= 20;
         _loadingMore = false;
       });
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('edit_history_page', '_loadMore', e, s);
       if (!mounted) return;
       setState(() {
         _loadingMore = false;

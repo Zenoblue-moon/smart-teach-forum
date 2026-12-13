@@ -9,6 +9,7 @@ import '../core/design_tokens.dart';
 import '../core/models.dart';
 import '../core/services/app_state.dart';
 import '../core/services/forum_service.dart';
+import '../core/logger.dart';
 
 /// 首页签到横幅（提案中的「顶部渐变欢迎卡」）。
 ///
@@ -66,7 +67,8 @@ class _CheckinBannerState extends State<CheckinBanner> {
       final hidden = prefs.getString(AppConfig.kCheckinBannerHiddenDate);
       if (!mounted || hidden == null) return;
       if (hidden == _today()) setState(() => _dismissed = true);
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('checkin_banner', '_restoreDismissed', e, s);
       // 冷启动时读不到就当作没关过，不值得为它报错。
     }
   }
@@ -83,7 +85,9 @@ class _CheckinBannerState extends State<CheckinBanner> {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(AppConfig.kCheckinBannerHiddenDate, _today());
-    } catch (_) {}
+    } catch (e, s) {
+      AppLogger.instance.swallow('checkin_banner', '_dismiss', e, s);
+      }
   }
 
   Future<void> _load() async {
@@ -101,7 +105,8 @@ class _CheckinBannerState extends State<CheckinBanner> {
         _user = user;
         _loading = false;
       });
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('checkin_banner', '_load', e, s);
       if (mounted) setState(() => _loading = false);
     }
   }

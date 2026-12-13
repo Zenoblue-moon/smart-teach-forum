@@ -12,6 +12,7 @@ import '../../widgets/markdown_editor.dart';
 import '../../widgets/markdown_preview.dart';
 import '../../widgets/tag_chip.dart';
 import '../auth/web_login_page.dart';
+import '../../core/logger.dart';
 
 /// 发布新讨论。
 class ComposeDiscussionPage extends StatefulWidget {
@@ -71,7 +72,8 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
         _pendingPrimaryTagId = tagId;
       });
       _tryApplyPendingPrimary();
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('compose_discussion_page', '_restoreDraft', e, s);
       // 忽略草稿读取失败。
     }
   }
@@ -104,7 +106,8 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
       } else {
         await prefs.remove(AppConfig.kDraftComposeTagIds);
       }
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('compose_discussion_page', '_saveDraft', e, s);
       // 忽略。
     }
   }
@@ -116,7 +119,8 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
       await prefs.remove(AppConfig.kDraftComposeTitle);
       await prefs.remove(AppConfig.kDraftComposeContent);
       await prefs.remove(AppConfig.kDraftComposeTagIds);
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('compose_discussion_page', '_clearDraft', e, s);
       // 忽略。
     }
   }
@@ -140,7 +144,8 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
         _loadingTags = false;
       });
       _tryApplyPendingPrimary();
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('compose_discussion_page', '_loadTags', e, s);
       if (!mounted) return;
       setState(() => _loadingTags = false);
     }

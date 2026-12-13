@@ -18,6 +18,7 @@ import 'edit_profile_page.dart';
 import 'ignored_users_page.dart';
 import 'logs_page.dart';
 import 'user_page.dart';
+import '../../core/logger.dart';
 
 /// 「我的」页：登录态、个人主页入口、账号与个性化设置。
 class ProfilePage extends StatefulWidget {
@@ -343,7 +344,8 @@ class _ProfilePageState extends State<ProfilePage> {
     if (uri == null) return;
     try {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('profile_page', '_openUrl', e, s);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('无法打开链接')),

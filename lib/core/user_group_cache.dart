@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import 'models.dart';
 import 'services/forum_service.dart';
+import './logger.dart';
 
 /// 用户组缓存。
 ///
@@ -62,7 +63,8 @@ class UserGroupCache extends ChangeNotifier {
         try {
           final full = await ForumService.instance.getUser(u.id);
           if (full != null) remember(full);
-        } catch (_) {
+        } catch (e, s) {
+          AppLogger.instance.swallow('user_group_cache', 'warmUp', e, s);
           // 网络失败就跳过，下次滑动还会再试。
         }
       }

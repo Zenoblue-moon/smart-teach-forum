@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import './logger.dart';
 
 /// 图片保存到系统相册（通过原生 MediaStore 实现，Android 10+ 无需权限）。
 class ImageSaver {
@@ -16,7 +17,8 @@ class ImageSaver {
           await http.get(Uri.parse(url)).timeout(const Duration(seconds: 30));
       if (res.statusCode >= 400 || res.bodyBytes.isEmpty) return false;
       return saveBytes(res.bodyBytes, _fileNameFor(url));
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('image_saver', 'unknown', e, s);
       return false;
     }
   }
@@ -29,7 +31,8 @@ class ImageSaver {
         'filename': filename,
       });
       return ok ?? false;
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('image_saver', 'unknown', e, s);
       return false;
     }
   }

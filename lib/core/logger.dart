@@ -71,6 +71,36 @@ class AppLogger {
   Future<void> _writing = Future.value();
   bool _ready = false;
 
+  /// 运行期最低记录级别。
+  ///
+  /// release 包默认只留 info 及以上，避免调试埋点把日志刷满；
+  /// `flutter run` 的调试模式全开，方便排查。
+  LogLevel _minLevel =
+      kDebugMode ? LogLevel.debug : LogLevel.info;
+
+  /// 各 tag 的记录条数，用于「日志查看页」显示哪个模块最吵。
+  final Map<String, int> _tagCounts = <String, int>{};
+
+  LogLevel get minLevel => _minLevel;
+
+  set minLevel(LogLevel level) {
+    _minLevel = level;
+  }
+
+  /// 各 tag 的累计条数（副本）。
+  Map<String, int> get tagCounts => Map<String, int>.unmodifiable(_tagCounts);
+
+  /// 按级别统计的条数，供查看页做概览。
+  Map<LogLevel, int> get levelCounts {
+    final counts = <LogLevel, int>{
+      for (final l in LogLevel.values) l: 0,
+    };
+    for (final e in _entries) {
+      counts[e.level] = (counts[e.level] ?? 0) + 1;
+    }
+    return counts;
+  }
+
   Future<void> init() async {
     if (_ready) return;
     _ready = true;
@@ -129,7 +159,9 @@ class AppLogger {
   }
 
   void _add(LogLevel level, String tag, String message, String? detail) {
+    if (level.value < _minLevel.value) return;
     final entry = LogEntry(DateTime.now(), level, tag, message, detail);
+    _tagCounts[tag] = (_tagCounts[tag] ?? 0) + 1;
     _entries.add(entry);
     if (_entries.length > _maxMemory) {
       _entries.removeRange(0, _entries.length - _maxMemory);
@@ -144,6 +176,21 @@ class AppLogger {
         // 忽略写盘失败：内存日志仍然可用。
       }
     });
+  }
+
+  /// 一次性记录「被吞掉的异常」。
+  ///
+  /// 全项目有几十处 `catch (_) {}` 用来保证非关键功能失败不影响主流程，
+  /// 但它们连一行记录都不留，出问题时完全无从下手。统一走这里：不影响
+  /// 控制流，只把 tag / 场景 / 异常写进日志。
+  void swallow(
+    String tag,
+    String context,
+    Object error, [
+    StackTrace? stack,
+  ]) {
+    _add(LogLevel.warning, tag, '$context（已忽略）',
+        stack == null ? '$error' : '$error\n$stack');
   }
 
   Future<String?> get currentFilePath async => _file?.path;

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import '../logger.dart';
 
 /// GitHub 仓库的补充信息（描述 / star / 主语言）。
 ///
@@ -53,7 +54,8 @@ class GithubRepoService {
         stars: stars is num ? stars.toInt() : 0,
         language: language is String ? language : '',
       );
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('github_repo_service', 'unknown', e, s);
       return null;
     }
   }

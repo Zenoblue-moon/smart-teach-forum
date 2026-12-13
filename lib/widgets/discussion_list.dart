@@ -8,6 +8,7 @@ import '../features/discussion/discussion_page.dart';
 import '../features/profile/user_page.dart';
 import '../features/tags/tag_discussions_page.dart';
 import 'discussion_card.dart';
+import '../core/logger.dart';
 
 /// 可复用的讨论分页列表。
 ///
@@ -127,7 +128,8 @@ class _DiscussionListState extends State<DiscussionList>
         _hasMore = result.hasMore;
         _loadingMore = false;
       });
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('discussion_list', '_loadMore', e, s);
       if (!mounted) return;
       setState(() => _loadingMore = false);
     }

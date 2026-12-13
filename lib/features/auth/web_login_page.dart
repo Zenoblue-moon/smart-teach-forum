@@ -10,6 +10,7 @@ import '../../core/services/app_state.dart';
 import '../../core/services/cookie_service.dart';
 import '../../core/services/forum_service.dart';
 import '../../core/services/webview_theme.dart';
+import '../../core/logger.dart';
 
 /// 内置浏览器 SSO 登录。
 ///
@@ -64,7 +65,8 @@ class _WebLoginPageState extends State<WebLoginPage> {
   } catch (e) {}
 })();
 ''');
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('web_login_page', '_writeTheme', e, s);
       // 页面刚起、origin 还没落地，等 onPageFinished 再补一次。
     }
   }
@@ -82,7 +84,8 @@ class _WebLoginPageState extends State<WebLoginPage> {
 })();
 ''');
       return r.trim() == '1';
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('web_login_page', '_pageIsDark', e, s);
       return false;
     }
   }
@@ -179,7 +182,8 @@ class _WebLoginPageState extends State<WebLoginPage> {
     String payloadJson = '';
     try {
       payloadJson = (await ctrl.evaluateJavascript(_payloadJs)).trim();
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('web_login_page', '_onPageFinished', e, s);
       payloadJson = '';
     }
 
@@ -193,7 +197,8 @@ class _WebLoginPageState extends State<WebLoginPage> {
     Map<String, dynamic>? payload;
     try {
       payload = jsonDecode(payloadJson) as Map<String, dynamic>;
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('web_login_page', '_onPageFinished', e, s);
       payload = null;
     }
     final userId = payload?['userId']?.toString();

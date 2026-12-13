@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import 'webview_tuning.dart';
+import '../logger.dart';
 
 /// WebView 的深浅色适配。
 ///
@@ -71,7 +72,8 @@ h2 .title .sub{color:#9aa0a6 !important;}
 ''';
     try {
       await controller.evaluateJavascript(js);
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('webview_theme', 'unknown', e, s);
       // 页面已跳走 / WebView 已销毁，忽略。
     }
   }
