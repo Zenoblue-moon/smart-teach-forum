@@ -76,7 +76,7 @@ final RegExp _reTagMentionText = RegExp(
 // 触摸事件，表现为「B站窗口态点不动、网易云不出声」。所以这些节点在渲染层
 // 要按块切开，作为 Column 的兄弟节点参与正常布局。
 final RegExp _reBlockNode = RegExp(
-  r'<span class="st-(embed|cloud|img|github|alert)"([^>]*)></span>',
+  r'<span class="st-(embed|cloud|img|github|alert|details)"([^>]*)></span>',
   caseSensitive: false,
 );
 
@@ -153,7 +153,8 @@ class HtmlBlock {
         image = null,
         images = null,
         github = null,
-        alert = null;
+        alert = null,
+        details = null;
 
   const HtmlBlock.embed(this.embed)
       : html = '',
@@ -162,7 +163,8 @@ class HtmlBlock {
         image = null,
         images = null,
         github = null,
-        alert = null;
+        alert = null,
+        details = null;
 
   const HtmlBlock.cloud(this.cloud)
       : html = '',
@@ -171,7 +173,8 @@ class HtmlBlock {
         image = null,
         images = null,
         github = null,
-        alert = null;
+        alert = null,
+        details = null;
 
   const HtmlBlock.link(this.link)
       : html = '',
@@ -180,7 +183,8 @@ class HtmlBlock {
         image = null,
         images = null,
         github = null,
-        alert = null;
+        alert = null,
+        details = null;
 
   const HtmlBlock.image(this.image)
       : html = '',
@@ -189,7 +193,8 @@ class HtmlBlock {
         link = null,
         images = null,
         github = null,
-        alert = null;
+        alert = null,
+        details = null;
 
   const HtmlBlock.github(this.github)
       : html = '',
@@ -198,7 +203,8 @@ class HtmlBlock {
         link = null,
         image = null,
         images = null,
-        alert = null;
+        alert = null,
+        details = null;
 
   /// 连续多张图（中间没有文字）合并成一组，用来画横向滑动。
   const HtmlBlock.imageGroup(this.images)
@@ -208,7 +214,8 @@ class HtmlBlock {
         link = null,
         image = null,
         github = null,
-        alert = null;
+        alert = null,
+        details = null;
 
   /// 论坛警告框（`[CSUCCESS]` 这类 BBCode 的输出）。
   const HtmlBlock.alert(this.alert)
@@ -218,7 +225,19 @@ class HtmlBlock {
         link = null,
         image = null,
         images = null,
-        github = null;
+        github = null,
+        details = null;
+
+  /// 折叠块（`[details]` BBCode 的输出），内容默认收起。
+  const HtmlBlock.details(this.details)
+      : html = '',
+        embed = null,
+        cloud = null,
+        link = null,
+        image = null,
+        images = null,
+        github = null,
+        alert = null;
 
   final String html;
   final EmbedInfo? embed;
@@ -228,6 +247,7 @@ class HtmlBlock {
   final List<PostImage>? images;
   final GithubInfo? github;
   final AlertInfo? alert;
+  final DetailsInfo? details;
 
   bool get isEmbed => embed != null;
   bool get isCloud => cloud != null;
@@ -236,6 +256,7 @@ class HtmlBlock {
   bool get isImageGroup => images != null;
   bool get isGithub => github != null;
   bool get isAlert => alert != null;
+  bool get isDetails => details != null;
   bool get isHtml =>
       embed == null &&
       cloud == null &&
@@ -243,7 +264,8 @@ class HtmlBlock {
       image == null &&
       images == null &&
       github == null &&
-      alert == null;
+      alert == null &&
+      details == null;
 }
 
 /// GitHub 仓库链接（`fof/github-embed` 扩展的输出）。
@@ -356,6 +378,17 @@ class AlertInfo {
   final Color? color;
   final Color? background;
   final Color? border;
+}
+
+/// 折叠块（`[details]` / `<details>`）信息。
+class DetailsInfo {
+  const DetailsInfo({required this.title, required this.html});
+
+  /// 标题（summary）。空标题或服务端默认的 "Details" 已本地化为「详情」。
+  final String title;
+
+  /// 折叠内容 HTML（去掉 `<summary>` 后的剩余部分）。
+  final String html;
 }
 
 /// CSS 颜色值 → Color。支持 `#rgb`、`#rrggbb`、`rgb(...)` 与常见颜色名。
@@ -684,6 +717,40 @@ String _alertPlaceholder(String attrs, String inner) {
       '</span>';
 }
 
+/// 折叠块 `<details>` → 块级占位节点。
+///
+/// s9e/TextFormatter 的 `[details]` 输出 `<details><summary>标题</summary>
+/// <div>内容…</div></details>`，flutter_html 不认这个标签，会把内容直接
+/// 摊开（丢失折叠语义）。这里整块换成占位节点，由渲染层画成可折叠卡片。
+final RegExp _reDetails = RegExp(
+  // 排除 `<details class="spoiler">`：那是黑幕（>!内容!<），不是 [details]
+  // 折叠块，语义不同（黑幕点开显示原文，折叠块点开显示正文），不能混为一谈。
+  r'<details\b(?![^>]*\bspoiler\b)[^>]*>([\s\S]*?)</details>',
+  caseSensitive: false,
+);
+final RegExp _reSummary = RegExp(
+  r'<summary\b[^>]*>([\s\S]*?)</summary>',
+  caseSensitive: false,
+);
+
+String _detailsPlaceholder(String whole) {
+  final summary = _reSummary.firstMatch(whole);
+  var title = _plainText(summary?.group(1) ?? '').trim();
+  // 服务端不带标题时写死 "Details"，跟界面语言无关，只能在展示层改。
+  if (title.isEmpty || title.toLowerCase() == 'details') title = '详情';
+
+  var inner = whole;
+  inner = inner.replaceFirst(
+      RegExp(r'^<details\b[^>]*>', caseSensitive: false), '');
+  inner = inner.replaceFirst(
+      RegExp(r'</details>\s*$', caseSensitive: false), '');
+  inner = inner.replaceFirst(_reSummary, '');
+
+  return '<span class="st-details"'
+      ' data-title="${_attrEscape(title)}"'
+      ' data-html="${_attrEscape(inner)}"></span>';
+}
+
 /// 取 style 里的单个属性值（`background-color` 不会被 `color` 抢走）。
 String _cssProp(String style, String name) {
   if (style.isEmpty) return '';
@@ -993,6 +1060,14 @@ List<HtmlBlock> splitHtmlBlocks(String html) {
           owner: owner,
           repo: repo,
           url: attrs['data-url'] ?? 'https://github.com/$owner/$repo',
+        )));
+      }
+    } else if (kind == 'details') {
+      final inner = attrs['data-html'] ?? '';
+      if (inner.trim().isNotEmpty) {
+        blocks.add(HtmlBlock.details(DetailsInfo(
+          title: attrs['data-title'] ?? '详情',
+          html: inner,
         )));
       }
     } else {
@@ -1413,6 +1488,12 @@ String resolveHtmlAssets(String html) {
   out = out.replaceAllMapped(
     _reImageBlock,
     (m) => _imageBlockPlaceholder(m.group(0) ?? ''),
+  );
+
+  // 8) 折叠块 <details> → 块级占位节点（内容默认收起）。
+  out = out.replaceAllMapped(
+    _reDetails,
+    (m) => _detailsPlaceholder(m.group(0) ?? ''),
   );
   return out;
 }

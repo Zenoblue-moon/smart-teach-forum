@@ -177,6 +177,17 @@ class _HtmlContentState extends State<HtmlContent> {
               info: block.alert!,
               width: width,
             ));
+          } else if (block.isDetails) {
+            children.add(_DetailsBlock(
+              key: ValueKey('details:$i:${block.details!.title}'),
+              info: block.details!,
+              width: width,
+              onImageTap: onImageTap,
+              onFloorLink: onFloorLink,
+              onUserLink: onUserLink,
+              onTagTap: onTagTap,
+              baseFontSize: baseFontSize,
+            ));
           } else if (block.isGithub) {
             children.add(_GithubRepoCard(
               key: ValueKey('gh:$i:${block.github!.fullName}'),
@@ -319,6 +330,7 @@ class _HtmlContentState extends State<HtmlContent> {
             alignment: PlaceholderAlignment.middle,
             child: _HtmlImage(
               url: url,
+              inline: true,
               onTap: () => onImageTap?.call(imageUrls, idx),
             ),
           );
@@ -1037,6 +1049,101 @@ class _AlertCard extends StatelessWidget {
   }
 }
 
+/// 折叠块（`[details]` / `<details>`）：默认收起，点标题展开 / 收起。
+///
+/// 内容可能含图片、楼层引用、链接等，直接交给 [HtmlContent] 递归渲染，
+/// 与正文走同一套处理链路。
+class _DetailsBlock extends StatefulWidget {
+  const _DetailsBlock({
+    Key? key,
+    required this.info,
+    required this.width,
+    required this.onImageTap,
+    required this.onFloorLink,
+    required this.onUserLink,
+    required this.onTagTap,
+    required this.baseFontSize,
+  }) : super(key: key);
+
+  final DetailsInfo info;
+  final double width;
+  final void Function(List<String> urls, int index)? onImageTap;
+  final void Function(String discussionId, int postNumber)? onFloorLink;
+  final void Function(String username)? onUserLink;
+  final void Function(String slug, String name, String color)? onTagTap;
+  final double baseFontSize;
+
+  @override
+  State<_DetailsBlock> createState() => _DetailsBlockState();
+}
+
+class _DetailsBlockState extends State<_DetailsBlock> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Container(
+        width: widget.width,
+        decoration: BoxDecoration(
+          color: scheme.primary.withOpacity(0.06),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: scheme.outline.withOpacity(0.55),
+            width: 0.6,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            InkWell(
+              onTap: () => setState(() => _expanded = !_expanded),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                child: Row(
+                  children: [
+                    Icon(
+                      _expanded ? Icons.expand_more : Icons.chevron_right,
+                      size: 20,
+                      color: scheme.primary,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        widget.info.title,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: scheme.primary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (_expanded)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                child: HtmlContent(
+                  html: widget.info.html,
+                  onImageTap: widget.onImageTap,
+                  onFloorLink: widget.onFloorLink,
+                  onUserLink: widget.onUserLink,
+                  onTagTap: widget.onTagTap,
+                  baseFontSize: widget.baseFontSize,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// 视口外的图片块先只占个高度，滚到附近才真正创建。
 ///
 /// 正文里十几张大图如果一进帖子就同时开下载，带宽全被下面的图占去，
@@ -1123,34 +1230,49 @@ class _LazyMountState extends State<_LazyMount> {
 }
 
 class _HtmlImage extends StatefulWidget {
-  const _HtmlImage({Key? key, required this.url, required this.onTap})
-      : super(key: key);
+  const _HtmlImage({
+    Key? key,
+    required this.url,
+    required this.onTap,
+    this.inline = false,
+  }) : super(key: key);
 
   final String url;
   final VoidCallback onTap;
+
+  /// 行内小图（句子中间夹的图标 / 小按钮截图）：按原图尺寸显示，最大不
+  /// 超过正文宽度；独立成段的大图才撑满宽度。对齐网页端 `max-width:100%`。
+  final bool inline;
 
   @override
   State<_HtmlImage> createState() => _HtmlImageState();
 }
 
 class _HtmlImageState extends State<_HtmlImage> {
-  /// 图片宽高比（w / h）。解码后从全局 [_imageRatioCache] 拿到；比例未知
-  /// 前为 null，高度先用 galleryContentHeight 兜底（与懒挂载占位一致）。
+  /// 图片宽高比（w / h），非行内模式撑满高度用。
   double? _ratio;
+
+  /// 解码后的像素宽高，行内模式按原图尺寸显示用。
+  double? _decodedW;
+  double? _decodedH;
   bool _probing = false;
 
   @override
   void initState() {
     super.initState();
-    final cached = _imageRatioCache[widget.url];
-    if (cached != null) _ratio = cached;
+    // 行内模式需要像素宽高（而不只是比例），缓存里没有，必须重新解码。
+    if (!widget.inline) {
+      final cached = _imageRatioCache[widget.url];
+      if (cached != null) _ratio = cached;
+    }
   }
 
-  /// 比例未知时触发一次解码，拿到宽高比写进全局缓存并更新高度。
+  /// 触发一次解码：拿到宽高比（非行内）或像素宽高（行内）。
   ///
   /// 用与显示一致的 maxWidth 解码，磁盘缓存键相同，不会重复下载。
-  void _ensureRatio(double w) {
-    if (_ratio != null || _probing) return;
+  void _ensureSize(double w) {
+    if (_probing) return;
+    if (widget.inline ? _decodedW != null : _ratio != null) return;
     _probing = true;
     final decodeWidth = (w * 2).round().clamp(480, 1600);
     final stream = CachedNetworkImageProvider(
@@ -1170,7 +1292,13 @@ class _HtmlImageState extends State<_HtmlImage> {
         if (iw <= 0 || ih <= 0) return;
         final r = iw / ih;
         _imageRatioCache[widget.url] = r;
-        if (mounted) setState(() => _ratio = r);
+        if (mounted) {
+          setState(() {
+            _ratio = r;
+            _decodedW = iw;
+            _decodedH = ih;
+          });
+        }
       },
       onError: (_, __) {
         if (done) return;
@@ -1185,21 +1313,44 @@ class _HtmlImageState extends State<_HtmlImage> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
+      padding: EdgeInsets.symmetric(vertical: widget.inline ? 2 : 6),
       child: GestureDetector(
         onTap: widget.onTap,
         onLongPress: () => _saveImage(context),
         behavior: HitTestBehavior.opaque,
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(widget.inline ? 4 : 8),
           child: LayoutBuilder(
             builder: (context, constraints) {
               final w = constraints.maxWidth.isFinite && constraints.maxWidth > 0
                   ? constraints.maxWidth
                   : MediaQuery.of(context).size.width;
-              _ensureRatio(w);
-              // 高度按图片真实比例撑开：横图不再上下留白，竖图自然撑满居中。
-              // 比例未知前用 galleryContentHeight 兜底，和懒挂载占位一致。
+              _ensureSize(w);
+              final cacheW = (w * 2).round().clamp(480, 1600);
+
+              if (widget.inline) {
+                // 行内小图：按解码像素尺寸显示，超宽才缩到正文宽度。
+                // 小图不再被放大成全宽大图（网页端小按钮截图就这样）。
+                final double dispW;
+                final double dispH;
+                if (_decodedW != null && _decodedH != null) {
+                  dispW = _decodedW!.clamp(1.0, w);
+                  dispH = dispW * _decodedH! / _decodedW!;
+                } else {
+                  dispW = 80.0;
+                  dispH = 60.0;
+                }
+                return Align(
+                  alignment: Alignment.centerLeft,
+                  child: SizedBox(
+                    width: dispW,
+                    height: dispH,
+                    child: _image(scheme, cacheW),
+                  ),
+                );
+              }
+
+              // 独立大图：高度按真实比例撑开，横图不上下留白、竖图自然撑满。
               final double h;
               if (_ratio == null) {
                 h = galleryContentHeight(w);
@@ -1212,38 +1363,37 @@ class _HtmlImageState extends State<_HtmlImage> {
                 child: SizedBox(
                   width: w,
                   height: h,
-                  child: CachedNetworkImage(
-                    imageUrl: widget.url,
-                    cacheManager: AppImageCache.manager,
-                    maxWidthDiskCache: (w * 2).round().clamp(480, 1600),
-                    memCacheWidth: (w * 2).round().clamp(480, 1600),
-                    fit: BoxFit.contain,
-                    alignment: Alignment.center,
-                    placeholder: (_, __) => Container(
-                      width: w,
-                      height: h,
-                      color: scheme.onSurface.withOpacity(0.06),
-                      alignment: Alignment.center,
-                      child: const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    ),
-                    errorWidget: (_, __, ___) => Container(
-                      width: w,
-                      height: h,
-                      color: scheme.onSurface.withOpacity(0.06),
-                      alignment: Alignment.center,
-                      child: Icon(Icons.broken_image_outlined,
-                          color: scheme.onSurfaceVariant),
-                    ),
-                  ),
+                  child: _image(scheme, cacheW),
                 ),
               );
             },
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _image(ColorScheme scheme, int cacheW) {
+    return CachedNetworkImage(
+      imageUrl: widget.url,
+      cacheManager: AppImageCache.manager,
+      maxWidthDiskCache: cacheW,
+      memCacheWidth: cacheW,
+      fit: BoxFit.contain,
+      alignment: Alignment.center,
+      placeholder: (_, __) => Container(
+        color: scheme.onSurface.withOpacity(0.06),
+        alignment: Alignment.center,
+        child: const SizedBox(
+          width: 22,
+          height: 22,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+      ),
+      errorWidget: (_, __, ___) => Container(
+        color: scheme.onSurface.withOpacity(0.06),
+        alignment: Alignment.center,
+        child: Icon(Icons.broken_image_outlined, color: scheme.onSurfaceVariant),
       ),
     );
   }

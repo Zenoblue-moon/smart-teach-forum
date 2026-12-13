@@ -217,7 +217,13 @@ class _DiscussionPageState extends State<DiscussionPage> {
     return _floorOrder = _keys.keys.toList()..sort();
   }
 
-  /// 追踪当前视口顶部的楼层号（用于快速跳转面板显示 x / y 条）。
+  /// 追踪当前阅读进度所在的楼层（用于快速跳转面板显示 x / y 条）。
+  ///
+  /// 进度以「视口中心线」所在的楼层为准：中心线所在那一层才是用户真正在
+  /// 看的楼层。旧实现按「楼层顶部一露进视口底边」就算已读，会把只露出
+  /// 一个头的下一层提前记为已读，导致进度超前、退出重进时被带到更靠后的
+  /// 位置。例外：已经滚到页面底部时，页尾内容已全部露出，此时把最深的
+  /// 一层记为已读（否则中心线永远够不到短帖的最后几层，读不完）。
   void _updateCurrentFloor() {
     if (!_scroll.hasClients || !mounted) return;
     final now = DateTime.now();
@@ -228,12 +234,15 @@ class _DiscussionPageState extends State<DiscussionPage> {
     final viewportCtx = position.context.storageContext;
     final viewportBox = viewportCtx.findRenderObject() as RenderBox?;
     if (viewportBox == null || !viewportBox.attached) return;
-    final viewportBottom =
-        viewportBox.localToGlobal(Offset.zero).dy + viewportDim;
+    final viewportTop = viewportBox.localToGlobal(Offset.zero).dy;
+
+    // 参考线：默认取视口中心；已贴底（内容不足一屏或已滚到最底）时取底边。
+    final atBottom = position.maxScrollExtent <= 0 ||
+        position.pixels >= position.maxScrollExtent - 1;
+    final referenceY =
+        viewportTop + (atBottom ? viewportDim : viewportDim / 2);
 
     int? current;
-    // 视口里「最靠下、已经露头」的楼层：它才是「读到这里」的位置。
-    // 只看最上面那层的话，一屏能装下整帖时会永远停在 1 楼，永远读不完。
     int? deepest;
     final numbers = _sortedFloors;
     for (final n in numbers) {
@@ -242,7 +251,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
       final box = ctx.findRenderObject() as RenderBox?;
       if (box == null || !box.attached || !box.hasSize) continue;
       final top = box.localToGlobal(Offset.zero).dy;
-      if (top < viewportBottom) {
+      if (top <= referenceY) {
         current ??= n;
         deepest = n;
       }
@@ -465,12 +474,15 @@ class _DiscussionPageState extends State<DiscussionPage> {
   ///
   /// ListView 只会构建视口附近的项，目标楼层即使数据已加载也可能还没有
   /// 对应的 RenderObject。进入帖子恢复阅读位置时，目标楼层还没构建，这里
-  /// 先按「目标楼层在已加载楼层里的位置 × 平均层高」一次性估算偏移并
-  /// jumpTo 过去，再靠 ensureVisible 微调；避免像之前那样逐屏 jumpTo，
-  /// 让用户看到「点进帖子后页面自己一段段往上滑」。
+  /// 先按「目标楼层在已加载楼层里的位置 × 实测平均层高」一次性估算偏移并
+  /// jumpTo 过去，把目标楼层拉进构建范围，再靠 ensureVisible 精确对齐。
+  ///
+  /// 平均层高取「当前已布局楼层的实测高度」，而不是 `maxScrollExtent /
+  /// _posts.length`——后者会随着懒构建不断变大，估算值一路漂移，表现为
+  /// 恢复阅读位置时页面反复跳闪、像被卡住。
   Future<void> _scrollToPost(int number, {bool instant = true}) async {
-    for (var attempt = 0; attempt < 12; attempt++) {
-      await WidgetsBinding.instance.endOfFrame;
+    await WidgetsBinding.instance.endOfFrame;
+    for (var attempt = 0; attempt < 24; attempt++) {
       if (!mounted) return;
 
       final ctx = _keys[number]?.currentContext;
@@ -479,7 +491,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
           ctx,
           duration: instant ? Duration.zero : const Duration(milliseconds: 300),
           curve: Curves.easeInOut,
-          alignment: 0.08,
+          alignment: 0.05,
         );
         return;
       }
@@ -496,17 +508,33 @@ class _DiscussionPageState extends State<DiscussionPage> {
         // 头部（标题 + 板块 + 作者）约 150px，加上「加载更早」入口与
         // 目标楼层前面已经加载出来的楼层。
         final head = 150.0 + (_hasMoreBefore ? 48.0 : 0.0);
-        final avg = _posts.isEmpty
-            ? 220.0
-            : (pos.maxScrollExtent / _posts.length).clamp(60.0, 900.0);
-        target = head + index * avg;
+        target = head + index * _averagePostHeight();
       } else {
         // 数据里没有该楼层（正常不会发生）：退化为按方向翻一屏。
         target = pos.pixels + pos.viewportDimension * 0.85;
       }
       target = target.clamp(0.0, pos.maxScrollExtent);
-      _scroll.jumpTo(target);
+      if ((target - pos.pixels).abs() > 1) {
+        _scroll.jumpTo(target);
+      }
+      await WidgetsBinding.instance.endOfFrame;
     }
+  }
+
+  /// 当前已布局楼层的实测平均高度，用于估算目标楼层的滚动偏移。
+  /// 一条纯文本楼层的常见高度约 220，拿不到实测值时用它兜底。
+  double _averagePostHeight() {
+    double sum = 0;
+    int count = 0;
+    for (final n in _sortedFloors) {
+      final ctx = _keys[n]?.currentContext;
+      if (ctx == null) continue;
+      final box = ctx.findRenderObject() as RenderBox?;
+      if (box == null || !box.attached || !box.hasSize) continue;
+      sum += box.size.height;
+      count++;
+    }
+    return count > 0 ? (sum / count).clamp(60.0, 900.0) : 220.0;
   }
 
   /// 补载目标楼层（先向后、再向前），直到数据到位。
