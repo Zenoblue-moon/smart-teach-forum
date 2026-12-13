@@ -173,15 +173,28 @@ class _EditProfilePageState extends State<EditProfilePage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('编辑资料')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          _buildAvatarSection(),
-          const SizedBox(height: 16),
-          _buildCoverSection(),
-          const SizedBox(height: 16),
-          _buildStatusSection(),
-        ],
+      body: Theme(
+        data: Theme.of(context).copyWith(
+          // 与「我的」页保持一致：卡片左右留白交给列表本身，不再叠一层
+          // 全局 cardTheme 的 16 横向 margin（那样整页会比「我的」页窄
+          // 32px，两张页面的卡片边线对不上），同时去掉描边、圆角 12。
+          cardTheme: Theme.of(context).cardTheme.copyWith(
+                margin: const EdgeInsets.symmetric(vertical: 6),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+        ),
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            _buildAvatarSection(),
+            const SizedBox(height: 16),
+            _buildCoverSection(),
+            const SizedBox(height: 16),
+            _buildStatusSection(),
+          ],
+        ),
       ),
     );
   }

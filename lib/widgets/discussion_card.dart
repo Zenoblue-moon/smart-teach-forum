@@ -231,9 +231,10 @@ class DiscussionCard extends StatelessWidget {
           ),
           // 时间戳：落在左下角的底边距里，左边与作者名对齐
           // （16 内边距 + 32 头像 + 10 间距），不跟底栏抢宽度。
+          // 底边距里略微上提，让它与底栏之间松一点、不显得贴边。
           Positioned(
             left: discussion.author != null ? 48 : 16,
-            bottom: 4,
+            bottom: 8,
             child: Text(
               timeAgo(discussion.lastPostedAt ?? discussion.createdAt),
               key: const ValueKey('card-time'),
