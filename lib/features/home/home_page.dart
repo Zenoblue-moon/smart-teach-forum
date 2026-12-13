@@ -5,7 +5,6 @@ import '../../core/models.dart';
 import '../../core/services/app_state.dart';
 import '../../widgets/checkin_banner.dart';
 import '../../widgets/discussion_list.dart';
-import '../../widgets/home_carousel.dart';
 import '../../widgets/user_avatar.dart';
 import '../auth/web_login_page.dart';
 import '../checkin/checkin_sheet.dart';
@@ -47,9 +46,6 @@ class _HomePageState extends State<HomePage>
     // 上滑，也只会被标题栏盖住。
     final banner =
         settings.showCheckinBanner ? const CheckinBanner() : null;
-    // 论坛信息入口 + 签到横幅合成轮播，只挂在「最新」Tab（其余 Tab
-    // 继续用独立签到横幅，避免每个 Tab 各起一个轮播计时器）。
-    final carousel = HomeCarousel(showCheckin: settings.showCheckinBanner);
     return Scaffold(
       // 标题栏与三个 Tab 固定在顶部：往下翻时只有列表（含顶部横幅）向上
       // 滚走，不再是整段头部折叠。NestedScrollView 让三个 Tab 共用同一段
@@ -104,7 +100,7 @@ class _HomePageState extends State<HomePage>
                   sort: '-createdAt',
                   showTags: settings.showDiscussionTags,
                   overlapHandle: handle,
-                  header: carousel,
+                  header: banner,
                 )),
             _tab((handle) => DiscussionList(
                   sort: '-commentCount',

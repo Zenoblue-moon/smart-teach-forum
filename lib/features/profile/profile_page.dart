@@ -278,7 +278,6 @@ class _ProfilePageState extends State<ProfilePage> {
           ListTile(
             leading: const Icon(Icons.article_outlined),
             title: const Text('运行日志'),
-            subtitle: const Text('反馈问题时可复制日志'),
             trailing: const Icon(Icons.chevron_right, size: 20),
             onTap: () => Navigator.of(context)
                 .push(MaterialPageRoute(builder: (_) => const LogsPage())),

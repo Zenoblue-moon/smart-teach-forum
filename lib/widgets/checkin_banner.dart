@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -20,10 +22,7 @@ import '../core/services/forum_service.dart';
 ///
 /// 颜色取自当前 [ColorScheme]，自动适配深浅色与 6 套主题预设。
 class CheckinBanner extends StatefulWidget {
-  const CheckinBanner({Key? key, this.onVisibilityChanged}) : super(key: key);
-
-  /// 横幅可见性变化时回调：轮播容器据此决定要不要轮播签到页。
-  final ValueChanged<bool>? onVisibilityChanged;
+  const CheckinBanner({Key? key}) : super(key: key);
 
   @override
   State<CheckinBanner> createState() => _CheckinBannerState();
@@ -41,14 +40,23 @@ class _CheckinBannerState extends State<CheckinBanner> {
   /// 上一次 build 看到的登录状态：用来发现「刚登录 / 刚退出」。
   bool? _lastLoggedIn;
 
-  /// 上次通知给外部的可见性，避免重复回调。
-  bool? _lastNotifiedVisible;
+  /// 点击签到后紧凑态已展示，5 秒后自动收起的标志。
+  bool _autoDismissed = false;
+
+  /// 紧凑态自动关闭计时器。
+  Timer? _compactTimer;
 
   @override
   void initState() {
     super.initState();
     _restoreDismissed();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _compactTimer?.cancel();
+    super.dispose();
   }
 
   /// 今天已经关过就保持隐藏；换天自动失效。
@@ -116,6 +124,12 @@ class _CheckinBannerState extends State<CheckinBanner> {
         _checking = false;
         _justCheckedIn = true;
       });
+      // 签到后的紧凑态展示 5 秒后自动收起，不长期占首屏。
+      _compactTimer?.cancel();
+      _compactTimer = Timer(const Duration(seconds: 5), () {
+        if (!mounted) return;
+        setState(() => _autoDismissed = true);
+      });
     } catch (e) {
       if (!mounted) return;
       setState(() => _checking = false);
@@ -162,19 +176,10 @@ class _CheckinBannerState extends State<CheckinBanner> {
     final checkedIn = !canCheckin && (_justCheckedIn || continuous > 0);
     final visible = !_loading &&
         !_dismissed &&
+        !_autoDismissed &&
         auth.isLoggedIn &&
         user != null &&
         (canCheckin || checkedIn);
-
-    if (_lastNotifiedVisible != visible) {
-      _lastNotifiedVisible = visible;
-      final notify = widget.onVisibilityChanged;
-      if (notify != null) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) notify(visible);
-        });
-      }
-    }
 
     return AnimatedSize(
       duration: const Duration(milliseconds: 450),
@@ -190,7 +195,6 @@ class _CheckinBannerState extends State<CheckinBanner> {
       BuildContext context, AuthState auth, ForumUser user, bool compact) {
     final scheme = Theme.of(context).colorScheme;
     final continuous = user.totalContinuousCheckIn;
-    final deep = Color.lerp(scheme.primary, scheme.onSurface, 0.25)!;
 
     return AnimatedContainer(
       duration: const Duration(milliseconds: 450),
@@ -201,14 +205,9 @@ class _CheckinBannerState extends State<CheckinBanner> {
         vertical: compact ? 6 : 17,
       ),
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: compact
-              ? [AppTokens.soft(scheme.primary, 0.14),
-                 AppTokens.soft(scheme.primary, 0.14)]
-              : [scheme.primary, deep],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
+        color: compact
+            ? AppTokens.soft(scheme.primary, 0.14)
+            : scheme.primary,
         borderRadius: BorderRadius.circular(compact ? 12 : AppTokens.radiusLg),
       ),
       child: compact
@@ -276,6 +275,12 @@ class _CheckinBannerState extends State<CheckinBanner> {
             ),
           ),
         ),
+        // 叉按钮固定在右上角，不随问候语文字流移动。
+        Positioned(
+          right: 4,
+          top: 4,
+          child: _closeButton(onPrimary),
+        ),
         Column(
           // 高度跟着内容走：放进 Column / Expanded 时也不会把整屏撑满。
           mainAxisSize: MainAxisSize.min,
@@ -303,8 +308,9 @@ class _CheckinBannerState extends State<CheckinBanner> {
                     ),
                   ),
                 ),
-                // 叉放右上角，和问候语同一行，不额外占高度。
-                _closeButton(onPrimary),
+                // 右上角已被 Positioned 叉按钮占用，这里留等宽占位，
+                // 避免长名字被 Ellipsis 后仍压到叉上。
+                const SizedBox(width: 26),
               ],
             ),
             const SizedBox(height: 7),
