@@ -126,6 +126,14 @@ class _DiscussionPageState extends State<DiscussionPage> {
   double _anchorPixels = 0;
   bool _restoringAnchor = false;
 
+  /// 上次纠正的时间点。给纠偏上频率闸门：ListView 一帧能滚几百像素，
+  /// 没有闸门时惯性滑动会每帧触发一次 jumpTo，把手势按住。
+  DateTime _lastAnchorFix = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// 锚点楼的像素高度。高度没变说明这一楼自身没变高变矮，
+  /// 屏幕位置却偏了，才可能是别处插入内容把它顶走。
+  double _anchorExtent = 0;
+
   @override
   void initState() {
     super.initState();
@@ -323,41 +331,67 @@ class _DiscussionPageState extends State<DiscussionPage> {
       _anchorFloor = found;
       _anchorOffset = offset;
       _anchorPixels = position.pixels;
+      _anchorExtent = _anchorHeightOf(found);
       return;
     }
 
     final prev = _anchorFloor;
     final prevOffset = _anchorOffset;
     final prevPixels = _anchorPixels;
+    final prevExtent = _anchorExtent;
+    final extentNow = _anchorHeightOf(found);
     _anchorFloor = found;
     _anchorOffset = offset;
     _anchorPixels = position.pixels;
+    _anchorExtent = extentNow;
 
-    // 还是同一楼、滚动偏移也没被用户改过，屏幕位置却变了：
-    // 只可能是总高度重算把这一楼挪了位置。
+    // 只有「同一楼、自身高度没变、却在屏幕上挪了位置」才值得纠偏。
     //
-    // 判据是「pixels 变了，但锚点楼没变」——正常滑动时 pixels 变化会带
-    // 来不同的顶楼，只有内容被整体顶走时才会出现「pixels 变了、楼还是
-    // 那层，可它在屏幕上的位置也变了」。这种情况把楼拉回原处。
-    final pixelsMoved = (position.pixels - prevPixels).abs();
-    if (prev == found && pixelsMoved > 1) {
-      final drift = offset - prevOffset;
-      if (drift.abs() > 8) {
-        _restoringAnchor = true;
-        _expectingJump = true;
-        position.jumpTo(
-          (position.pixels + drift).clamp(0.0, position.maxScrollExtent),
-        );
-        AppLogger.instance.i(
-          'scroll',
-          '锚点纠偏 ${drift.toStringAsFixed(0)}px',
-          detail: 'floor=$found offset=${offset.toStringAsFixed(0)}',
-        );
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          _restoringAnchor = false;
-        });
-      }
+    // 上一版判据是 pixelsMoved < 1，回弹时 pixels 必然会变，条件永远为假，
+    // 等于从来没生效过；反过来写成 > 1 又会把惯性滑动当成复位——fling 时
+    // 顶楼能在同一楼里停留十几帧、每帧 pixels 都在变，那样会每帧把用户
+    // 的手势拽回来。所以这里换成语义更准的三重判据：
+    //
+    //   1. 锚点楼没变（还在看同一层）；
+    //   2. 这一楼自身高度没变（不是它膨胀/收缩把别处顶走）；
+    //   3. 它在屏幕上的位置偏了超过 8px。
+    //
+    // 正常滑动时顶楼会不停切换，第 1 条就不成立，不会误判。
+    if (prev != found) return;
+    if (prevExtent <= 0 || (extentNow - prevExtent).abs() > 1) return;
+    if ((DateTime.now().difference(_lastAnchorFix)).inMilliseconds < 300) {
+      return;
     }
+    final drift = offset - prevOffset;
+    if (drift.abs() < 8) return;
+    // 偏得比一整屏还多，多半是用户刚跳转或手势还没结算，别硬拽。
+    final viewportHeight = position.viewportDimension;
+    if (drift.abs() > viewportHeight) return;
+
+    _restoringAnchor = true;
+    _expectingJump = true;
+    _lastAnchorFix = DateTime.now();
+    position.jumpTo(
+      (position.pixels + drift).clamp(0.0, position.maxScrollExtent),
+    );
+    AppLogger.instance.i(
+      'scroll',
+      '锚点纠偏 ${drift.toStringAsFixed(0)}px',
+      detail: 'floor=$found offset=${offset.toStringAsFixed(0)} '
+          'pixelsMoved=${(position.pixels - prevPixels).abs().toStringAsFixed(0)}',
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _restoringAnchor = false;
+    });
+  }
+
+  /// 取某一楼当前的布局高度，取不到时返回 0。
+  double _anchorHeightOf(int number) {
+    final ctx = _keys[number]?.currentContext;
+    if (ctx == null) return 0;
+    final box = ctx.findRenderObject() as RenderBox?;
+    if (box == null || !box.attached || !box.hasSize) return 0;
+    return box.size.height;
   }
 
   /// 楼层号升序缓存，key 数量变化（翻页）时才重排。
