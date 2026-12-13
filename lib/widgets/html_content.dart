@@ -8,7 +8,6 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../core/image_saver.dart';
-import '../core/logger.dart';
 import '../core/services/github_repo_service.dart';
 import '../core/services/link_preview_service.dart';
 import '../core/services/image_cache.dart';
@@ -145,6 +144,7 @@ class _HtmlContentState extends State<HtmlContent> {
             // 图片按「快滚到了才创建」：一进帖子就把十几张图全挂上，带宽会
             // 被下面的图抢走，正在看的那张反而最后才出来。
             children.add(_LazyMount(
+              key: ValueKey('lazy-img:$i:${info.url}'),
               estimatedHeight: _estimateImageHeight(width),
               child: _HtmlImage(
                 key: ValueKey('img:$i:${info.url}'),
@@ -155,6 +155,7 @@ class _HtmlContentState extends State<HtmlContent> {
           } else if (block.isImageGroup) {
             final list = block.images!;
             children.add(_LazyMount(
+              key: ValueKey('lazy-imgs:$i:${list.first.url}'),
               estimatedHeight: _estimateImageHeight(width),
               child: _ImageCarousel(
                 key: ValueKey('imgs:$i:${list.first.url}'),
@@ -237,6 +238,7 @@ class _HtmlContentState extends State<HtmlContent> {
       _htmlWidget(context, chunks.first, imageUrls),
       for (var i = 1; i < chunks.length; i++)
         _LazyMount(
+          key: ValueKey('lazy-text:${segment.hashCode}:$i'),
           estimatedHeight: _estimateTextHeight(chunks[i], width),
           child: _htmlWidget(context, chunks[i], imageUrls),
         ),
@@ -1206,14 +1208,12 @@ class _LazyMountState extends State<_LazyMount> {
     final box = context.findRenderObject();
     if (box is! RenderBox || !box.hasSize || !box.attached) return;
     final top = box.localToGlobal(Offset.zero).dy;
+    final bottom = top + box.size.height;
     final viewport = MediaQuery.of(context).size.height;
-    // 提前一屏开始：滚到位时内容已经在，不会露出占位空白。
-    if (top < viewport * 1.6) {
-      AppLogger.instance.i(
-        'gallery',
-        '挂载懒加载块：占位 ${widget.estimatedHeight.toStringAsFixed(0)} '
-        'top=${top.toStringAsFixed(0)} viewport=${viewport.toStringAsFixed(0)}',
-      );
+    // 提前一屏加载；已经滚到视口上方两屏外的块不再挂载。
+    // 之前只判断 `top < viewport * 1.6`，所有历史图片（top 是大负数）
+    // 都会被误判为「快到了」，长帖几十张图同时解码，高度暴增、滚动卡死。
+    if (bottom > -viewport * 2 && top < viewport * 1.6) {
       setState(() => _visible = true);
     }
   }

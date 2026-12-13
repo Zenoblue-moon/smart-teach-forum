@@ -13,10 +13,13 @@ String _longHtml({required bool imageFirst}) {
   return imageFirst ? '$img$filler' : '$filler$img';
 }
 
-Widget _host(String html) {
+Widget _host(String html, {ScrollController? controller}) {
   return MaterialApp(
     home: Scaffold(
-      body: ListView(children: [HtmlContent(html: html)]),
+      body: ListView(
+        controller: controller,
+        children: [HtmlContent(html: html)],
+      ),
     ),
   );
 }
@@ -64,5 +67,34 @@ void main() {
 
     await gesture.up();
     await tester.pump(const Duration(milliseconds: 60));
+  });
+
+  testWidgets('直接跳到图片下方，已跳到视口上方的图不再挂载', (tester) async {
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+
+    // 图片放在正文中间：首屏看不到，直接跳到底部后它已远在视口上方。
+    final before = List.generate(
+      100,
+      (i) => '<p>图片前面第 $i 段正文，用来把图片推到首屏之外。</p>',
+    ).join();
+    final after = List.generate(
+      200,
+      (i) => '<p>图片后面第 $i 段正文，用来把图片推到视口上方。</p>',
+    ).join();
+    final html = '$before<p><img src="https://x/middle.png"></p>$after';
+
+    await tester.pumpWidget(_host(html, controller: controller));
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(find.byType(CachedNetworkImage), findsNothing,
+        reason: '首屏看不到图片时应保持占位');
+
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+
+    expect(find.byType(CachedNetworkImage), findsNothing,
+        reason: '已经跳到视口上方两屏外的图片不应再被挂载');
   });
 }
