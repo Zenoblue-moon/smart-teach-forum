@@ -766,7 +766,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
     if (!_loggedIn) return _requireLogin();
     final result = await showDialog<Map<String, String?>>(
       context: context,
-      builder: (ctx) => _FlagDialog(postNumber: post.number ?? 0),
+      builder: (ctx) => FlagDialog(postNumber: post.number ?? 0),
     );
     if (result == null || !mounted) return;
     try {
@@ -1662,7 +1662,7 @@ class PostTile extends StatelessWidget {
                       InkWell(
                         onTap: onAuthorTap,
                         borderRadius: BorderRadius.circular(999),
-                        child: UserAvatar(user: post.author!, radius: 16),
+                        child: UserAvatar(user: post.author!, radius: 15),
                       ),
                       const SizedBox(width: 10),
                     ],
@@ -1674,8 +1674,10 @@ class PostTile extends StatelessWidget {
                             onTap: onAuthorTap,
                             child: Text(
                               post.author?.displayName ?? '未知用户',
+                              // 与楼主的作者块统一：头像 15、昵称 13.5、时间 11.5。
                               style: const TextStyle(
-                                  fontSize: 14, fontWeight: FontWeight.w600),
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600),
                             ),
                           ),
                           Wrap(
@@ -1683,13 +1685,14 @@ class PostTile extends StatelessWidget {
                             children: [
                               Text(
                                 formatDateTime(post.createdAt),
-                                style: const TextStyle(
-                                    fontSize: 12, color: Colors.grey),
+                                style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: scheme.onSurfaceVariant),
                               ),
                               if (post.editedAt != null) ...[
                                 const Text(' · ',
                                     style: TextStyle(
-                                        fontSize: 12, color: Colors.grey)),
+                                        fontSize: 11.5, color: Colors.grey)),
                                 if (onEditHistory != null)
                                   InkWell(
                                     onTap: onEditHistory,
@@ -1702,7 +1705,7 @@ class PostTile extends StatelessWidget {
                                             ? '已编辑 ${post.revisionCount} 次'
                                             : '已编辑',
                                         style: TextStyle(
-                                          fontSize: 12,
+                                          fontSize: 11.5,
                                           color: scheme.primary,
                                           decoration:
                                               TextDecoration.underline,
@@ -1715,7 +1718,7 @@ class PostTile extends StatelessWidget {
                                 else
                                   const Text('已编辑',
                                       style: TextStyle(
-                                          fontSize: 12, color: Colors.grey)),
+                                          fontSize: 11.5, color: Colors.grey)),
                               ],
                             ],
                           ),
@@ -2082,16 +2085,16 @@ class _WarningBanner extends StatelessWidget {
 ///
 /// 返回 `{'reason': ..., 'detail': ...}`；`reason` 为 null 表示「其他」，
 /// 此时 detail 必填。
-class _FlagDialog extends StatefulWidget {
-  const _FlagDialog({required this.postNumber});
+class FlagDialog extends StatefulWidget {
+  const FlagDialog({Key? key, required this.postNumber}) : super(key: key);
 
   final int postNumber;
 
   @override
-  State<_FlagDialog> createState() => _FlagDialogState();
+  State<FlagDialog> createState() => _FlagDialogState();
 }
 
-class _FlagDialogState extends State<_FlagDialog> {
+class _FlagDialogState extends State<FlagDialog> {
   static const _reasons = <List<String>>[
     ['spam', '垃圾信息', '广告、刷屏、无意义的重复内容'],
     ['inappropriate', '不当内容', '辱骂、攻击或令人不适的内容'],
@@ -2126,9 +2129,22 @@ class _FlagDialogState extends State<_FlagDialog> {
                 groupValue: _reason,
                 dense: true,
                 onChanged: (v) => setState(() => _reason = v ?? 'spam'),
-                title: Text(r[1], style: const TextStyle(fontSize: 14)),
+                // 选中项的标题默认会继承 ListTile 的 selectedColor（主色），
+                // 看上去跟「提交举报」按钮一个颜色；这里显式压回正文色，
+                // 选中与否只靠圆点和字重区分。
+                title: Text(
+                  r[1],
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: scheme.onSurface,
+                    fontWeight: _reason == r[0]
+                        ? FontWeight.w600
+                        : FontWeight.w400,
+                  ),
+                ),
                 subtitle: Text(r[2],
-                    style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                    style: TextStyle(
+                        fontSize: 11, color: scheme.onSurfaceVariant)),
               ),
             if (isOther)
               Padding(
@@ -2150,6 +2166,7 @@ class _FlagDialogState extends State<_FlagDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
+          style: TextButton.styleFrom(primary: scheme.onSurfaceVariant),
           child: const Text('取消'),
         ),
         ElevatedButton(

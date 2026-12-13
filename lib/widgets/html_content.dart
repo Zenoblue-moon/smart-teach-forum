@@ -262,7 +262,7 @@ class _HtmlContentState extends State<HtmlContent> {
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Html(
-      data: segment,
+      data: localizeHtmlLabels(segment),
       onLinkTap: (url, ctx, attributes, element) {
         _handleLink(context, url, imageUrls);
       },
@@ -382,6 +382,18 @@ class _HtmlContentState extends State<HtmlContent> {
         ),
         'p': Style(margin: const EdgeInsets.symmetric(vertical: 4)),
         'a': Style(color: scheme.primary, textDecoration: TextDecoration.none),
+        // [details] 折叠块：flutter_html 不认这个标签，把 summary 当正文画，
+        // 这里至少让它单独成行、加粗，和下面的内容区分开。
+        'details': Style(
+          display: Display.BLOCK,
+          margin: const EdgeInsets.symmetric(vertical: 6),
+        ),
+        'summary': Style(
+          display: Display.BLOCK,
+          fontWeight: FontWeight.w600,
+          color: scheme.onSurfaceVariant,
+          margin: const EdgeInsets.only(bottom: 4),
+        ),
         'blockquote': Style(
           backgroundColor: scheme.primary.withOpacity(0.09),
           border: Border(

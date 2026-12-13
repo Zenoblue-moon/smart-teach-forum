@@ -1039,6 +1039,19 @@ const Set<String> _kHtmlVoidTags = {
 /// 只在标签配平、切点位于顶层两个块级元素之间时才切：遇到畸形 HTML
 /// （深度变负、收尾仍未闭合、或根本切不出两段）就原样返回，宁可慢一点，
 /// 也不能把列表、引用、代码块从中间劈开。
+/// 正文里的英文默认标签本地化。
+///
+/// s9e/TextFormatter 的 `[details]` 不带标题时会写死 `<summary>Details</summary>`，
+/// 这是服务端产出、跟界面语言无关，所以只能在展示层改。只替换「整段就是
+/// 这个默认词」的 summary，用户自己写的 `[details=标题]` 原样保留。
+String localizeHtmlLabels(String html) {
+  if (html.isEmpty || !html.contains('<summary')) return html;
+  return html.replaceAllMapped(
+    RegExp(r'(<summary\b[^>]*>)\s*details\s*(</summary>)', caseSensitive: false),
+    (m) => '${m[1]}详情${m[2]}',
+  );
+}
+
 List<String> splitLongHtml(String html, {int chunkSize = 2400}) {
   if (html.length <= chunkSize) return [html];
 
