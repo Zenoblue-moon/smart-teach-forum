@@ -732,6 +732,69 @@ class ForumService {
     return Post.fromJson(doc.data!, doc);
   }
 
+  /// 编辑已有回复（Flarum 核心的 `PATCH /api/posts/{id}`）。
+  ///
+  /// `content` 是原始 Markdown/BBCode，不是 HTML——服务端会用编辑器规则
+  /// 重新解析。只有作者本人或有编辑权限的人能调通。
+  Future<Post> updatePost(String postId, String content) async {
+    final doc = await _api.patch(
+      '/posts/$postId',
+      query: {'include': 'user'},
+      body: {
+        'data': {
+          'type': 'posts',
+          'id': postId,
+          'attributes': {'content': content},
+        },
+      },
+    );
+    return Post.fromJson(doc.data!, doc);
+  }
+
+  /// 设置对某个主题的关注方式（flarum-subscriptions）。
+  ///
+  /// 与 Web 端一致：`discussion.save({subscription})` →
+  /// `PATCH /api/discussions/{id}`。取值 `null`（不关注）/ `follow` / `ignore`。
+  Future<Discussion> setDiscussionSubscription(
+    String discussionId,
+    String? subscription,
+  ) async {
+    final doc = await _api.patch('/discussions/$discussionId', body: {
+      'data': {
+        'type': 'discussions',
+        'id': discussionId,
+        'attributes': {'subscription': subscription},
+      },
+    });
+    return Discussion.fromJson(doc.data!, doc);
+  }
+
+  /// 举报一条回复（flarum-flags）。
+  ///
+  /// Web 端是 `store.createRecord('flags').save({reason, reasonDetail,
+  /// relationships: {post}})`，落到接口就是 `POST /api/flags`。
+  Future<void> flagPost(
+    String postId, {
+    String? reason,
+    String? reasonDetail,
+  }) async {
+    await _api.post('/flags', body: {
+      'data': {
+        'type': 'flags',
+        'attributes': {
+          if (reason != null) 'reason': reason,
+          if (reasonDetail != null && reasonDetail.isNotEmpty)
+            'reasonDetail': reasonDetail,
+        },
+        'relationships': {
+          'post': {
+            'data': {'type': 'posts', 'id': postId},
+          },
+        },
+      },
+    });
+  }
+
   // ---------------------------------------------------------------------
   // 图片上传（foF Upload 扩展）
   // ---------------------------------------------------------------------

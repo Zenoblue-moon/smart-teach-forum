@@ -328,11 +328,12 @@ class _RevisionTile extends StatelessWidget {
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: isCurrent
-                            ? scheme.primary.withOpacity(0.45)
-                            : scheme.outline.withOpacity(0.4),
-                      ),
+                      // 不用描边：当前版本只给一层极浅的主色底，其余版本
+                      // 用卡面色。描边在这张时间轴里显得脏，也和列表卡片
+                      // 的「无边框」风格不一致。
+                      color: isCurrent
+                          ? scheme.primary.withOpacity(0.06)
+                          : null,
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,

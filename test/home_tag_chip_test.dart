@@ -187,9 +187,11 @@ void main() {
     final card = tester.getRect(find.byType(DiscussionCard).first);
     final time = tester.getRect(find.byKey(const ValueKey('card-time')).first);
 
-    // 贴着卡片底边、靠左
+    // 贴着卡片底边、左边与作者名对齐
     expect(card.bottom - time.bottom, lessThan(12), reason: '时间应贴卡片底部');
-    expect(time.left - card.left, lessThan(24), reason: '时间应靠左');
+    final authorName = tester.getRect(find.text('HeyCrab3').first);
+    expect((time.left - authorName.left).abs(), lessThan(2),
+        reason: '时间左边缘应与作者名对齐（time=${time.left} name=${authorName.left}）');
     expect(time.top, greaterThan(card.center.dy), reason: '时间在下半部分');
 
     // 数据图标在右半区

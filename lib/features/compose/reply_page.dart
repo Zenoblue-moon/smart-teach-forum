@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/config.dart';
+import '../../core/models.dart';
 import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
 import '../../widgets/markdown_editor.dart';
@@ -19,6 +20,7 @@ class ReplyPage extends StatefulWidget {
     this.quoteContent,
     this.quoteAuthor,
     this.postId,
+    this.editingPost,
   }) : super(key: key);
 
   final String discussionId;
@@ -28,6 +30,10 @@ class ReplyPage extends StatefulWidget {
 
   /// 被回复楼层的帖子 id，用于生成帖子提及（@xxx#p{id}）。
   final String? postId;
+
+  /// 非空时进入「编辑回复」模式：预填原文，提交走 PATCH，成功后把
+  /// 服务端返回的新楼层 pop 回去，由列表就地替换。
+  final Post? editingPost;
 
   @override
   State<ReplyPage> createState() => _ReplyPageState();
@@ -41,12 +47,22 @@ class _ReplyPageState extends State<ReplyPage> {
 
   String get _draftKey => '${AppConfig.kDraftReplyPrefix}${widget.discussionId}';
 
+  bool get _isEditing => widget.editingPost != null;
+
   @override
   void initState() {
     super.initState();
     _contentCtrl = TextEditingController();
-    _restoreDraft();
-    _contentCtrl.addListener(_scheduleDraftSave);
+    if (_isEditing) {
+      // 编辑模式用原文回填，不读草稿：草稿是「新回复」的，混进来会串内容。
+      final raw = widget.editingPost!.rawContent ?? '';
+      _contentCtrl.text = raw;
+      _contentCtrl.selection =
+          TextSelection.collapsed(offset: _contentCtrl.text.length);
+    } else {
+      _restoreDraft();
+      _contentCtrl.addListener(_scheduleDraftSave);
+    }
   }
 
   @override
@@ -137,12 +153,20 @@ class _ReplyPageState extends State<ReplyPage> {
 
     final content = _contentCtrl.text.trim();
     if (content.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('请输入回复内容')));
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(_isEditing ? '内容不能为空' : '请输入回复内容')));
       return;
     }
 
     setState(() => _submitting = true);
     try {
+      if (_isEditing) {
+        final updated = await ForumService.instance
+            .updatePost(widget.editingPost!.id, content);
+        if (!mounted) return;
+        Navigator.of(context).pop(updated);
+        return;
+      }
       await ForumService.instance.createPost(
         discussionId: widget.discussionId,
         content: content,
@@ -153,7 +177,7 @@ class _ReplyPageState extends State<ReplyPage> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('回复失败：$e')),
+        SnackBar(content: Text('${_isEditing ? '保存' : '回复'}失败：$e')),
       );
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -164,7 +188,7 @@ class _ReplyPageState extends State<ReplyPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('回复'),
+        title: Text(_isEditing ? '编辑回复' : '回复'),
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 8),
@@ -176,7 +200,7 @@ class _ReplyPageState extends State<ReplyPage> {
                       height: 16,
                       child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                     )
-                  : const Text('回复'),
+                  : Text(_isEditing ? '保存' : '回复'),
             ),
           ),
         ],
@@ -193,8 +217,11 @@ class _ReplyPageState extends State<ReplyPage> {
             ),
             const SizedBox(height: 12),
           ],
-          MarkdownEditor(controller: _contentCtrl, hint: '输入回复内容…'),
-          if (_hasQuote) ...[
+          MarkdownEditor(
+            controller: _contentCtrl,
+            hint: _isEditing ? '修改回复内容…' : '输入回复内容…',
+          ),
+          if (!_isEditing && _hasQuote) ...[
             const SizedBox(height: 12),
             SwitchListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 4),

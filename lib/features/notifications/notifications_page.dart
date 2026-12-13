@@ -125,6 +125,10 @@ class _NotificationsPageState extends State<NotificationsPage>
   /// 关系，则按帖子 id 再查一次兜底。用户类通知（关注、封禁等）进入
   /// 该用户主页，保证每条通知都可点击。
   Future<void> _openNotification(NotificationItem n) async {
+    // 点开即视为已读：不 await，避免网络慢时卡住跳转；
+    // 失败也没关系，下次右滑或重新进页面还能补。
+    _markRead(n);
+
     var discussionId = n.discussionId;
     final subjectType = n.subjectType;
     final subjectId = n.subjectId;

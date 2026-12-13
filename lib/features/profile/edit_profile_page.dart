@@ -318,7 +318,6 @@ class _EditProfilePageState extends State<EditProfilePage> {
             decoration: const InputDecoration(
               labelText: '状态表情 (Emoji)',
               hintText: '如 😆',
-              border: OutlineInputBorder(),
               counterText: '',
             ),
           ),
@@ -356,7 +355,6 @@ class _EditProfilePageState extends State<EditProfilePage> {
             decoration: const InputDecoration(
               labelText: '状态文字',
               hintText: '最近在做什么？',
-              border: OutlineInputBorder(),
               alignLabelWithHint: true,
             ),
           ),

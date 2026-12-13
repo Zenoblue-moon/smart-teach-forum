@@ -81,6 +81,10 @@ class _DiscussionPageState extends State<DiscussionPage> {
   /// 当前会话能否把进度写到服务端；游客只能存本地。
   bool _canSyncProgress = false;
 
+  /// 当前用户对该主题的关注方式：null / follow / ignore。
+  String? _subscription;
+  bool _savingSubscription = false;
+
   /// 上次追踪视口楼层的时刻。
   ///
   /// `_updateCurrentFloor` 要对每个已渲染楼层做一次全局坐标换算，长贴里
@@ -273,6 +277,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
       // （刚读完但同步请求失败了），所以取两者较大者。
       final server = discussion.lastReadPostNumber;
       _serverReadFloor = server;
+      _subscription = discussion.subscription;
       final local = prefs.getInt(_progressKey) ?? 0;
       final saved = local > server ? local : server;
       // 重新加载（如回复后刷新）时不能把已读位置改小。
@@ -730,6 +735,151 @@ class _DiscussionPageState extends State<DiscussionPage> {
     );
   }
 
+  /// 编辑自己的回复：重新打开回复页并预填原文，成功后就地替换该楼层。
+  Future<void> _openEdit(Post post) async {
+    if (!_loggedIn) return _requireLogin();
+    if (post.rawContent == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('没有取到原文，请到网页端编辑这条回复')),
+      );
+      return;
+    }
+    final updated = await Navigator.of(context).push<Post>(
+      MaterialPageRoute<Post>(
+        builder: (_) => ReplyPage(
+          discussionId: widget.discussionId,
+          discussionTitle: _title,
+          editingPost: post,
+        ),
+      ),
+    );
+    if (!mounted || updated == null) return;
+    final idx = _posts.indexWhere((p) => p.id == post.id);
+    if (idx >= 0) setState(() => _posts[idx] = updated);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('修改已保存'), duration: Duration(seconds: 2)),
+    );
+  }
+
+  /// 举报一条回复（flarum-flags）：选原因 + 可选补充说明。
+  Future<void> _reportPost(Post post) async {
+    if (!_loggedIn) return _requireLogin();
+    final result = await showDialog<Map<String, String?>>(
+      context: context,
+      builder: (ctx) => _FlagDialog(postNumber: post.number ?? 0),
+    );
+    if (result == null || !mounted) return;
+    try {
+      await ForumService.instance.flagPost(
+        post.id,
+        reason: result['reason'],
+        reasonDetail: result['detail'],
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('已提交举报，感谢反馈')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('举报失败：$e')),
+      );
+    }
+  }
+
+  /// 设置该主题的关注方式：不关注 / 关注 / 忽略（核心 flarum-subscriptions）。
+  Future<void> _setSubscription(String? value) async {
+    if (!_loggedIn) return _requireLogin();
+    if (_savingSubscription) return;
+    setState(() => _savingSubscription = true);
+    try {
+      final updated = await ForumService.instance
+          .setDiscussionSubscription(widget.discussionId, value);
+      if (!mounted) return;
+      setState(() {
+        _discussion = updated;
+        _subscription = updated.subscription;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('关注方式已更新：${_subscriptionLabel(_subscription)}'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('设置失败：$e')),
+      );
+    } finally {
+      if (mounted) setState(() => _savingSubscription = false);
+    }
+  }
+
+  String _subscriptionLabel(String? v) {
+    if (v == 'follow') return '关注';
+    if (v == 'ignore') return '忽略';
+    return '不关注';
+  }
+
+  /// 顶栏的关注按钮：图标即当前状态，点开三选一。
+  Widget _subscriptionAction(ColorScheme scheme) {
+    final v = _subscription;
+    final icon = v == 'follow'
+        ? Icons.star
+        : (v == 'ignore' ? Icons.visibility_off_outlined : Icons.star_border);
+    return PopupMenuButton<String>(
+      icon: Icon(icon),
+      tooltip: '关注设置：${_subscriptionLabel(v)}',
+      onSelected: (choice) =>
+          _setSubscription(choice == 'none' ? null : choice),
+      itemBuilder: (_) => [
+        _subscriptionItem('none', Icons.star_border, '不关注', '仅在被提及时通知我', v),
+        _subscriptionItem('follow', Icons.star, '关注', '有新回复时通知我', v),
+        _subscriptionItem(
+            'ignore', Icons.visibility_off_outlined, '忽略', '不再收到该主题的通知', v),
+      ],
+    );
+  }
+
+  PopupMenuItem<String> _subscriptionItem(
+    String value,
+    IconData icon,
+    String label,
+    String hint,
+    String? current,
+  ) {
+    final selected = (value == 'none' ? null : value) == current;
+    return PopupMenuItem<String>(
+      value: value,
+      child: Row(
+        children: [
+          Icon(icon,
+              size: 19,
+              color: selected ? Theme.of(context).colorScheme.primary : null),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(label,
+                    style: TextStyle(
+                        fontWeight:
+                            selected ? FontWeight.w700 : FontWeight.w500)),
+                Text(hint,
+                    style: const TextStyle(fontSize: 11, color: Colors.grey)),
+              ],
+            ),
+          ),
+          if (selected)
+            Icon(Icons.check,
+                size: 16, color: Theme.of(context).colorScheme.primary),
+        ],
+      ),
+    );
+  }
+
   /// 删除回复（软删除）。首帖删除会连带删除整个主题，需要额外确认。
   Future<void> _confirmDelete(Post post) async {
     if (!_loggedIn) return _requireLogin();
@@ -973,6 +1123,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
           ),
         ),
         actions: [
+          if (_loggedIn) _subscriptionAction(Theme.of(context).colorScheme),
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert),
             tooltip: '更多',
@@ -1095,10 +1246,14 @@ class _DiscussionPageState extends State<DiscussionPage> {
           onReply: () => _openReply(quote: post),
           onCopyLink: () => _copyLink(postNumber: number),
           onEditHistory:
-              post.canViewEditHistory && post.revisionCount > 0
+              // 只编辑过一次的帖子不提供编辑记录：里面只有初始版本，
+              // 打开也是空信息，反而多一层跳转。
+              post.canViewEditHistory && post.revisionCount > 1
                   ? () => _openEditHistory(post)
                   : null,
+          onEdit: post.canEdit == true ? () => _openEdit(post) : null,
           onDelete: post.canDelete == true ? () => _confirmDelete(post) : null,
+          onReport: post.canFlag ? () => _reportPost(post) : null,
           onVote: (up, down) => _onVote(post, upvote: up, downvote: down),
           onReact: () => _showReactions(post),
           currentReactionEmoji: _reactionEmoji(post.userReactionIdentifier),
@@ -1448,8 +1603,10 @@ class PostTile extends StatelessWidget {
     required this.onCopyLink,
     required this.onVote,
     required this.onReact,
+    this.onEdit,
     this.onEditHistory,
     this.onDelete,
+    this.onReport,
     this.currentReactionEmoji,
     this.reactionEmojis = const {},
     this.isOwnPost = false,
@@ -1466,11 +1623,17 @@ class PostTile extends StatelessWidget {
   final void Function(bool upvote, bool downvote) onVote;
   final VoidCallback onReact;
 
-  /// 查看编辑记录（无权限或没有编辑过时为 null）。
+  /// 编辑该回复（无权限时为 null）。
+  final VoidCallback? onEdit;
+
+  /// 查看编辑记录（无权限或编辑次数不足时为 null）。
   final VoidCallback? onEditHistory;
 
   /// 删除该回复（无权限时为 null）。
   final VoidCallback? onDelete;
+
+  /// 举报该回复（无权限时为 null）。
+  final VoidCallback? onReport;
 
   /// 当前用户所选表情的 Emoji（用于在按钮上显示）。
   final String? currentReactionEmoji;
@@ -1695,10 +1858,23 @@ class PostTile extends StatelessWidget {
       constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
       tooltip: '楼层操作',
       onSelected: (v) {
+        if (v == 'edit') onEdit?.call();
         if (v == 'history') onEditHistory?.call();
         if (v == 'delete') onDelete?.call();
+        if (v == 'report') onReport?.call();
       },
       itemBuilder: (_) => [
+        if (onEdit != null)
+          PopupMenuItem<String>(
+            value: 'edit',
+            child: Row(
+              children: const [
+                Icon(Icons.edit_outlined, size: 19),
+                SizedBox(width: 10),
+                Text('编辑'),
+              ],
+            ),
+          ),
         if (onEditHistory != null)
           PopupMenuItem<String>(
             value: 'history',
@@ -1707,6 +1883,17 @@ class PostTile extends StatelessWidget {
                 Icon(Icons.history, size: 19),
                 SizedBox(width: 10),
                 Text('编辑记录'),
+              ],
+            ),
+          ),
+        if (onReport != null)
+          PopupMenuItem<String>(
+            value: 'report',
+            child: Row(
+              children: const [
+                Icon(Icons.flag_outlined, size: 19),
+                SizedBox(width: 10),
+                Text('举报'),
               ],
             ),
           ),
@@ -1885,6 +2072,95 @@ class _WarningBanner extends StatelessWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+/// 举报对话框（flarum-flags 的四档原因）。
+///
+/// 返回 `{'reason': ..., 'detail': ...}`；`reason` 为 null 表示「其他」，
+/// 此时 detail 必填。
+class _FlagDialog extends StatefulWidget {
+  const _FlagDialog({required this.postNumber});
+
+  final int postNumber;
+
+  @override
+  State<_FlagDialog> createState() => _FlagDialogState();
+}
+
+class _FlagDialogState extends State<_FlagDialog> {
+  static const _reasons = <List<String>>[
+    ['spam', '垃圾信息', '广告、刷屏、无意义的重复内容'],
+    ['inappropriate', '不当内容', '辱骂、攻击或令人不适的内容'],
+    ['off_topic', '偏离主题', '与当前主题无关的讨论'],
+    ['other', '其他', '其他需要版主处理的情况'],
+  ];
+
+  String _reason = 'spam';
+  final TextEditingController _detailCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _detailCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isOther = _reason == 'other';
+    final canSubmit = !isOther || _detailCtrl.text.trim().isNotEmpty;
+    return AlertDialog(
+      title: Text('举报 #${widget.postNumber} 楼'),
+      contentPadding: const EdgeInsets.fromLTRB(8, 12, 8, 0),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final r in _reasons)
+              RadioListTile<String>(
+                value: r[0],
+                groupValue: _reason,
+                dense: true,
+                onChanged: (v) => setState(() => _reason = v ?? 'spam'),
+                title: Text(r[1], style: const TextStyle(fontSize: 14)),
+                subtitle: Text(r[2],
+                    style: const TextStyle(fontSize: 11, color: Colors.grey)),
+              ),
+            if (isOther)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                child: TextField(
+                  controller: _detailCtrl,
+                  maxLines: 3,
+                  maxLength: 200,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(
+                    hintText: '请说明举报原因',
+                    border: InputBorder.none,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        ElevatedButton(
+          onPressed: canSubmit
+              ? () => Navigator.of(context).pop({
+                    'reason': isOther ? null : _reason,
+                    'detail': _detailCtrl.text.trim(),
+                  })
+              : null,
+          style: ElevatedButton.styleFrom(primary: scheme.primary),
+          child: const Text('提交举报'),
+        ),
+      ],
     );
   }
 }

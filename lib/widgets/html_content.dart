@@ -325,6 +325,16 @@ class _HtmlContentState extends State<HtmlContent> {
         // 板块标签（TagMention）：圆形色底图标 + 名称的 App 风格胶囊。
         'span': (RenderContext context, Widget parsedChild) {
           final tree = context.tree;
+          // 黑幕（s9e/bbcode 的 [spoiler]）：Web 端是 background:#444 +
+          // 透明文字，点一下才显示。这里复刻成同样的黑条，点击展开。
+          if (tree.elementClasses.contains('spoiler')) {
+            final text = (tree.element?.text ?? '').trim();
+            if (text.isEmpty) return null;
+            return WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: _SpoilerInline(text: text, dark: isDark),
+            );
+          }
           if (!tree.elementClasses.contains('st-tagxb')) return null;
           final name = tree.attributes['data-name'] ?? '';
           if (name.isEmpty) return null;
@@ -1580,7 +1590,7 @@ class _TagMentionChip extends StatelessWidget {
         decoration: BoxDecoration(
           color: color.withOpacity(isDark ? 0.18 : 0.12),
           borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: color.withOpacity(isDark ? 0.42 : 0.26)),
+          // 去掉细描边，靠底色区分即可。
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -2312,6 +2322,56 @@ class _CloudCard extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+
+/// 行内黑幕：默认一条黑底，点击后显示原文（再点收起）。
+class _SpoilerInline extends StatefulWidget {
+  const _SpoilerInline({required this.text, required this.dark});
+
+  final String text;
+  final bool dark;
+
+  @override
+  State<_SpoilerInline> createState() => _SpoilerInlineState();
+}
+
+class _SpoilerInlineState extends State<_SpoilerInline> {
+  bool _revealed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = _revealed
+        ? (widget.dark ? Colors.white10 : Colors.black.withOpacity(0.06))
+        : (widget.dark ? const Color(0xFF444444) : const Color(0xFF3A3A3A));
+    return GestureDetector(
+      onTap: () => setState(() => _revealed = !_revealed),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(4),
+        ),
+        // WidgetSpan 的宽度不受行内约束，长黑幕会顶出屏幕；
+        // 给一个屏宽上限让它自己换行。
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: (MediaQuery.of(context).size.width - 72).clamp(80.0, 560.0),
+          ),
+          child: Text(
+            widget.text,
+            style: TextStyle(
+              fontSize: 14,
+              height: 1.5,
+              color: _revealed
+                  ? (widget.dark ? Colors.white : Colors.black87)
+                  : Colors.transparent,
+            ),
+          ),
         ),
       ),
     );

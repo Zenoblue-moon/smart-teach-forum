@@ -77,10 +77,7 @@ class TagChip extends StatelessWidget {
       decoration: BoxDecoration(
         color: selected ? color : AppTokens.soft(color, isDark ? 0.20 : 0.12),
         borderRadius: BorderRadius.circular(AppTokens.radiusPill),
-        border: Border.all(
-          color: selected ? color : AppTokens.soft(color, isDark ? 0.48 : 0.3),
-          width: 0.8,
-        ),
+        // 不再描边：细边在浅色底上会显脏，胶囊靠底色区分就够了。
       ),
       child: content,
     );

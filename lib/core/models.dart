@@ -342,6 +342,19 @@ class Discussion {
   bool get hasBestAnswer => (attributes['hasBestAnswer'] ?? false) == true;
   bool get isLocked => (attributes['isLocked'] ?? false) == true;
   bool get canReply => (attributes['canReply'] ?? false) == true;
+
+  /// 当前用户对这个主题的关注方式（flarum-subscriptions）。
+  ///
+  /// `null` = 不关注，`follow` = 关注，`ignore` = 忽略。游客恒为 null，
+  /// 服务端不会给游客下发该字段。
+  String? get subscription {
+    final v = attributes['subscription'];
+    if (v == null) return null;
+    final s = v.toString();
+    if (s.isEmpty || s == 'not_follow') return null;
+    return s;
+  }
+
   String get shareUrl =>
       (attributes['shareUrl'] ?? '${_docUrl()}/d/$id').toString();
 
@@ -588,6 +601,15 @@ class Post {
   String? get editedAt => attributes['editedAt'] as String?;
   bool? get canEdit => (attributes['canEdit'] ?? false) == true;
   bool? get canDelete => (attributes['canDelete'] ?? false) == true;
+
+  /// 原始内容（Markdown/BBCode），不是渲染后的 HTML。
+  ///
+  /// Flarum 只在当前用户「有编辑权限」时下发该字段，所以它在别人的楼层上
+  /// 恒为 null——正好可以用来判断编辑页能否拿到原文。
+  String? get rawContent => attributes['content'] as String?;
+
+  /// 当前用户能否举报这条回复（flarum-flags）。
+  bool get canFlag => (attributes['canFlag'] ?? false) == true;
 
   // --- the-turk/flarum-diff：编辑历史 ---
 

@@ -63,9 +63,10 @@ class DiscussionCard extends StatelessWidget {
       child: Stack(
         children: [
           Padding(
-            // 底部留 18：左下角那行时间戳（10px）落在底边距里，不占底栏
-            // 宽度；比原来只高 4px，视觉高度基本不变。
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+            // 上下留白比早先更宽松：首页卡片此前偏扁，标题、摘要、底栏
+            // 挤在一起；底部仍要留出时间戳（10px）的位置，所以下边距
+            // 比上边距多 6。
+            padding: const EdgeInsets.fromLTRB(16, 17, 16, 23),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -228,9 +229,10 @@ class DiscussionCard extends StatelessWidget {
               ],
             ),
           ),
-          // 时间戳：落在左下角的底边距里，不跟底栏抢宽度。
+          // 时间戳：落在左下角的底边距里，左边与作者名对齐
+          // （16 内边距 + 32 头像 + 10 间距），不跟底栏抢宽度。
           Positioned(
-            left: 16,
+            left: discussion.author != null ? 48 : 16,
             bottom: 4,
             child: Text(
               timeAgo(discussion.lastPostedAt ?? discussion.createdAt),
