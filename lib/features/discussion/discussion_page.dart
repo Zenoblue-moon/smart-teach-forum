@@ -68,6 +68,19 @@ class _DiscussionPageState extends State<DiscussionPage> {
   /// 上次持久化阅读进度的时间（节流用）。
   DateTime? _lastProgressSave;
 
+  /// 服务端已确认的阅读楼层（Flarum 的 `lastReadPostNumber`）。
+  int _serverReadFloor = 0;
+
+  /// 读到过的最深楼层。进度只前进不后退，与论坛 Web 端一致：
+  /// 向上翻回去再退出，不会把「已读到第几楼」改小。
+  int _maxReadFloor = 0;
+
+  /// 上次向服务端同步进度的时刻（节流用，写接口比写盘贵得多）。
+  DateTime? _lastServerSync;
+
+  /// 当前会话能否把进度写到服务端；游客只能存本地。
+  bool _canSyncProgress = false;
+
   /// 上次追踪视口楼层的时刻。
   ///
   /// `_updateCurrentFloor` 要对每个已渲染楼层做一次全局坐标换算，长贴里
@@ -108,14 +121,45 @@ class _DiscussionPageState extends State<DiscussionPage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _canSyncProgress = context.read<AuthState>().isLoggedIn;
+  }
+
+  @override
   void dispose() {
-    // 记录最终阅读位置，供下次进入恢复（强制写盘，跳过节流）。
-    _persistProgress(_currentFloor, force: true);
+    // 记录最终阅读位置：本地强制写盘跳过节流，服务端再补一次，
+    // 避免「刚看完就退出」的那一段进度丢掉。
+    _persistProgress(_maxReadFloor, force: true);
+    _syncServerProgress(_maxReadFloor, force: true);
     _scroll.dispose();
     super.dispose();
   }
 
   String get _progressKey => '${AppConfig.kReadProgressPrefix}${widget.discussionId}';
+
+  /// 把进度写到服务端（Flarum 的 `lastReadPostNumber`）。
+  ///
+  /// 节流 5 秒 + 只提交更大的楼层：滚动时每帧都发请求既没必要，也会让
+  /// 长贴的滚动被网络抖动带出卡顿。失败就回退标记，下次滚动再试。
+  void _syncServerProgress(int floor, {bool force = false}) {
+    if (!_canSyncProgress || floor <= 1 || floor <= _serverReadFloor) return;
+    final now = DateTime.now();
+    if (!force &&
+        _lastServerSync != null &&
+        now.difference(_lastServerSync!).inSeconds < 5) {
+      return;
+    }
+    _lastServerSync = now;
+    final previous = _serverReadFloor;
+    _serverReadFloor = floor;
+    ForumService.instance
+        .saveReadProgress(widget.discussionId, floor)
+        .catchError((Object _) {
+      // 同步失败不影响阅读，回退后下次滚动会重新提交这一段。
+      if (_serverReadFloor == floor) _serverReadFloor = previous;
+    });
+  }
 
   /// 持久化阅读进度（节流：楼层变化且距上次保存 >1.5s 才写盘）。
   Future<void> _persistProgress(int floor, {bool force = false}) async {
@@ -181,6 +225,9 @@ class _DiscussionPageState extends State<DiscussionPage> {
         viewportBox.localToGlobal(Offset.zero).dy + viewportDim;
 
     int? current;
+    // 视口里「最靠下、已经露头」的楼层：它才是「读到这里」的位置。
+    // 只看最上面那层的话，一屏能装下整帖时会永远停在 1 楼，永远读不完。
+    int? deepest;
     final numbers = _sortedFloors;
     for (final n in numbers) {
       final ctx = _keys[n]?.currentContext;
@@ -189,15 +236,19 @@ class _DiscussionPageState extends State<DiscussionPage> {
       if (box == null || !box.attached || !box.hasSize) continue;
       final top = box.localToGlobal(Offset.zero).dy;
       if (top < viewportBottom) {
-        current = n;
-        break;
+        current ??= n;
+        deepest = n;
       }
     }
     if (current != null && current != _currentFloor) {
       // 只记录位置，不 setState：楼层变化在滚动时非常频繁，重建整页会让
       // 每个可见楼层把正文 HTML 重新解析一遍，这正是长文滚动卡顿的来源。
       _currentFloor = current;
-      _persistProgress(current);
+    }
+    if (deepest != null && deepest > _maxReadFloor) {
+      _maxReadFloor = deepest;
+      _persistProgress(deepest);
+      _syncServerProgress(deepest);
     }
   }
 
@@ -217,7 +268,15 @@ class _DiscussionPageState extends State<DiscussionPage> {
       final discussion = results[0] as Discussion;
       final prefs = results[1] as SharedPreferences;
       final total = discussion.lastPostNumber;
-      final saved = prefs.getInt(_progressKey) ?? 0;
+      // 服务端进度是权威值：在网页端或别的设备读到第 30 楼，换到手机上
+      // 也要能从 30 楼接着读。本地值只做离线/游客兜底，可能比服务端新
+      // （刚读完但同步请求失败了），所以取两者较大者。
+      final server = discussion.lastReadPostNumber;
+      _serverReadFloor = server;
+      final local = prefs.getInt(_progressKey) ?? 0;
+      final saved = local > server ? local : server;
+      // 重新加载（如回复后刷新）时不能把已读位置改小。
+      if (saved > _maxReadFloor) _maxReadFloor = saved;
 
       int? target;
       if ((widget.initialPostNumber ?? 0) > 0) {

@@ -324,6 +324,17 @@ class Discussion {
     return v is num ? v.toInt() : 0;
   }
 
+  /// 服务端记录的「已读到第几楼」（Flarum 的 `discussion_user.last_read_post_number`）。
+  ///
+  /// 只有登录用户才会下发；游客拿到的恒为 0，进度只能存在本地。
+  int get lastReadPostNumber {
+    final v = attributes['lastReadPostNumber'];
+    return v is num ? v.toInt() : 0;
+  }
+
+  /// 服务端记录的最近阅读时刻，游客为空。
+  String? get lastReadAt => attributes['lastReadAt'] as String?;
+
   int get views => _int(attributes['views']);
   bool get isSticky => (attributes['isSticky'] ?? false) == true;
   bool get isStickiest => (attributes['isStickiest'] ?? false) == true;

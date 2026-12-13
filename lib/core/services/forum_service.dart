@@ -132,6 +132,29 @@ class ForumService {
     return Discussion.fromJson(doc.data!, doc);
   }
 
+  /// 把阅读进度同步到服务端，写法与论坛 Web 端完全一致。
+  ///
+  /// Web 端在讨论页滚动时执行 `discussion.save({lastReadPostNumber: n})`，
+  /// 落到 API 上就是 `PATCH /api/discussions/{id}` 带
+  /// `attributes.lastReadPostNumber`；服务端由 Flarum 的 `ReadDiscussion`
+  /// 命令写进 `discussion_user.last_read_post_number`。
+  ///
+  /// 服务端 `UserState::read()` 只在传入值更大时才更新，所以重复提交、
+  /// 乱序提交都不会把进度改小，客户端不需要做额外保护。
+  Future<void> saveReadProgress(
+    String discussionId,
+    int lastReadPostNumber,
+  ) async {
+    if (lastReadPostNumber <= 0) return;
+    await _api.patch('/discussions/$discussionId', body: {
+      'data': {
+        'type': 'discussions',
+        'id': discussionId,
+        'attributes': {'lastReadPostNumber': lastReadPostNumber},
+      },
+    });
+  }
+
   /// 帖子列表统一 include：
   /// - `user`：作者；
   /// - `warnings.*`：askvortsov/flarum-moderator-warnings 的站务警告，
