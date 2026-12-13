@@ -796,10 +796,9 @@ class _DiscussionPageState extends State<DiscussionPage> {
       final updated = await ForumService.instance
           .setDiscussionSubscription(widget.discussionId, value);
       if (!mounted) return;
-      setState(() {
-        _discussion = updated;
-        _subscription = updated.subscription;
-      });
+      // 只更新关注状态：PATCH 的返回体不含 tags/firstPost 等关系，
+      // 整个替换会把页头的板块胶囊冲掉。
+      setState(() => _subscription = updated.subscription);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('关注方式已更新：${_subscriptionLabel(_subscription)}'),
