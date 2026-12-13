@@ -703,7 +703,12 @@ class _DiscussionPageState extends State<DiscussionPage> {
     String? quotePostId;
     if (quote != null) {
       quoteContent = stripHtml(quote.contentHtml);
-      quoteAuthor = quote.author?.username;
+      // 帖子提及必须用「显示名」：`@"显示名"#p{id}`。用 username 时，昵称
+      // 与用户名不一致的账号会被服务端解析成用户提及或纯文本，分类就错了。
+      final author = quote.author;
+      quoteAuthor = (author == null || author.displayName.isEmpty)
+          ? author?.username
+          : author.displayName;
       quotePostId = quote.id;
     }
     Navigator.of(context)

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/config.dart';
+import '../../core/follow_level.dart';
 import '../../core/models.dart';
 import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
@@ -35,8 +36,8 @@ class _UserPageState extends State<UserPage>
   late ForumUser _user;
   late TabController _tab;
 
-  /// 关注状态的本地覆盖：点完按钮立即变，不必整页重拉。
-  bool? _followOverride;
+  /// 关注级别的本地覆盖：点完立即变，不必整页重拉。
+  FollowLevel? _followOverride;
   bool _followBusy = false;
 
   @override
@@ -117,10 +118,29 @@ class _UserPageState extends State<UserPage>
     );
   }
 
-  bool get _following => _followOverride ?? _user.followed;
+  FollowLevel get _followLevel => _followOverride ?? _user.followLevel;
 
-  /// 关注 / 取消关注（fof/follow-users，PATCH users/{id}.followed）。
-  Future<void> _toggleFollow() async {
+  /// 去重后的身份组。
+  ///
+  /// 站点会把同一身份同时挂在多个组上（例如「站长」既是一个组，又由 staff
+  /// badge 再标一次），直接遍历会出现两个一模一样的「站长」胶囊。这里按组
+  /// 名去重，徽章区与名字区共用同一份结果。
+  List<UserGroup> get _identityGroups {
+    final seen = <String>{};
+    final out = <UserGroup>[];
+    for (final g in _user.groups) {
+      if (g.name.isEmpty || !seen.add(g.name)) continue;
+      out.add(g);
+    }
+    return out;
+  }
+
+  /// staff badge 只有在该身份还没有对应组时才单独补一枚，避免重复。
+  bool get _showStaffBadge =>
+      _user.staffBadge && !_identityGroups.any((g) => g.name.contains('站长'));
+
+  /// 弹出关注级别选择（与网页端 ianm/follow-users 三档一致）。
+  Future<void> _pickFollowLevel() async {
     final auth = context.read<AuthState>();
     if (!auth.isLoggedIn) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -129,13 +149,60 @@ class _UserPageState extends State<UserPage>
       return;
     }
     if (_followBusy) return;
-    final target = !_following;
+    final current = _followLevel;
+    final picked = await showModalBottomSheet<FollowLevel>(
+      context: context,
+      builder: (ctx) {
+        final scheme = Theme.of(ctx).colorScheme;
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Text(
+                  '关注 ${_user.displayName}',
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+              ),
+              for (final level in FollowLevel.values)
+                ListTile(
+                  leading: Icon(
+                    level.icon,
+                    color: level == current ? scheme.primary : null,
+                  ),
+                  title: Text(
+                    level.label,
+                    style: TextStyle(
+                      fontWeight:
+                          level == current ? FontWeight.w700 : FontWeight.w400,
+                    ),
+                  ),
+                  subtitle: Text(level.description),
+                  trailing: level == current
+                      ? Icon(Icons.check_rounded, color: scheme.primary)
+                      : null,
+                  onTap: () => Navigator.pop(ctx, level),
+                ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
+    );
+    if (picked == null || picked == current) return;
+    await _setFollow(picked);
+  }
+
+  Future<void> _setFollow(FollowLevel level) async {
     setState(() => _followBusy = true);
     try {
-      await ForumService.instance.setFollowUser(_user.id, target);
+      await ForumService.instance.setFollowUser(_user.id, level);
       if (!mounted) return;
       setState(() {
-        _followOverride = target;
+        _followOverride = level;
         _followBusy = false;
       });
     } catch (e) {
@@ -391,12 +458,8 @@ class _UserPageState extends State<UserPage>
                                       fontWeight: FontWeight.bold),
                                 ),
                               ),
-                              // 名字右侧的组图标：和网页版一致，扳手=管理、
-                              // 沙发=站长，最多画两个，再多就把名字挤没了。
-                              for (final g in u.groups.take(2)) ...[
-                                const SizedBox(width: 5),
-                                UserGroupChip(group: g, compact: true),
-                              ],
+                              // 身份图标已经画在头像右下角（全局统一），
+                              // 名字右侧不再重复一遍。
                             ],
                           ),
                           if (u.username.isNotEmpty &&
@@ -408,15 +471,16 @@ class _UserPageState extends State<UserPage>
                                 style: const TextStyle(
                                     fontSize: 13, color: Colors.grey)),
                           ],
-                          if (u.groups.isNotEmpty || u.staffBadge) ...[
+                          if (_identityGroups.isNotEmpty ||
+                              _showStaffBadge) ...[
                             const SizedBox(height: 6),
                             Wrap(
                               spacing: 6,
                               runSpacing: 6,
                               children: [
-                                for (final g in u.groups.take(2))
+                                for (final g in _identityGroups.take(3))
                                   UserGroupChip(group: g),
-                                if (u.staffBadge) const StaffBadgeChip(),
+                                if (_showStaffBadge) const StaffBadgeChip(),
                               ],
                             ),
                           ],
@@ -490,37 +554,46 @@ class _UserPageState extends State<UserPage>
 
   Widget _followButton() {
     final scheme = Theme.of(context).colorScheme;
-    final following = _following;
+    final level = _followLevel;
+    final active = level != FollowLevel.unfollow;
+    final label = level == FollowLevel.follow
+        ? '已关注'
+        : level == FollowLevel.lurk
+            ? '默默关注'
+            : '关注';
+    final icon = level == FollowLevel.follow
+        ? Icons.check_rounded
+        : level == FollowLevel.lurk
+            ? Icons.visibility_outlined
+            : Icons.person_add_alt_1;
     final child = _followBusy
         ? SizedBox(
             width: 14,
             height: 14,
             child: CircularProgressIndicator(
               strokeWidth: 2,
-              color: following ? scheme.outline : Colors.white,
+              color: active ? scheme.onSurfaceVariant : Colors.white,
             ),
           )
         : Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                following ? Icons.check_rounded : Icons.person_add_alt_1,
-                size: 15,
-              ),
+              Icon(icon, size: 15),
               const SizedBox(width: 4),
               Text(
-                following ? '已关注' : '关注',
+                label,
                 style: const TextStyle(
                     fontSize: 12.5, fontWeight: FontWeight.w600),
               ),
             ],
           );
 
+    // 点按钮不是直接切换，而是弹出和网页端一致的三档选择。
     return SizedBox(
       height: 30,
-      child: following
+      child: active
           ? OutlinedButton(
-              onPressed: _followBusy ? null : _toggleFollow,
+              onPressed: _followBusy ? null : _pickFollowLevel,
               style: OutlinedButton.styleFrom(
                 primary: scheme.onSurfaceVariant,
                 side: BorderSide(color: scheme.outline.withOpacity(0.45)),
@@ -531,7 +604,7 @@ class _UserPageState extends State<UserPage>
               child: child,
             )
           : ElevatedButton(
-              onPressed: _followBusy ? null : _toggleFollow,
+              onPressed: _followBusy ? null : _pickFollowLevel,
               style: ElevatedButton.styleFrom(
                 primary: scheme.primary,
                 onPrimary: scheme.onPrimary,

@@ -125,7 +125,8 @@ class _ReplyPageState extends State<ReplyPage> {
     final author = widget.quoteAuthor;
     if (widget.postId == null || widget.postId!.isEmpty) return '';
     final name = (author != null && author.isNotEmpty) ? author : '楼层';
-    return '@"$name"#p${widget.postId}';
+    // 显示名可能带引号，会把 `@"..."#p` 的语法截断。
+    return '@"${name.replaceAll('"', "'")}"#p${widget.postId}';
   }
 
   /// 引用块（> 前缀的 Markdown 引用）。
@@ -164,7 +165,10 @@ class _ReplyPageState extends State<ReplyPage> {
         final updated = await ForumService.instance
             .updatePost(widget.editingPost!.id, content);
         if (!mounted) return;
-        Navigator.of(context).pop(updated);
+        // 服务端返回 204 时 updated 为 null，用本地内容兜底：保存确实成功，
+        // 不能因为拿不到新楼层就报「保存失败」。
+        Navigator.of(context)
+            .pop(updated ?? widget.editingPost!.copyWithContent(content));
         return;
       }
       await ForumService.instance.createPost(

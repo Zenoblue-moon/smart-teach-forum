@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:ui' show Color;
 
+import 'follow_level.dart';
 import 'text_format.dart';
 import 'utils.dart';
 
@@ -241,8 +242,14 @@ class ForumUser {
       groups.any((g) =>
           g.name.contains('管理') || g.name.contains('版主') || g.name.contains('站长'));
 
-  /// 当前登录用户是否已关注此人（fof/follow-users）。
-  bool get followed => attributes['followed'] == true;
+  /// 当前登录用户对此人的关注级别（ianm/follow-users）。
+  ///
+  /// 接口 `followed` 在关注后是字符串 `follow` / `lurk`，未关注为 null；
+  /// 旧版布尔实现（true）按「关注」处理。
+  FollowLevel get followLevel => FollowLevel.fromApi(attributes['followed']);
+
+  /// 是否已关注（含默默关注）。
+  bool get followed => followLevel != FollowLevel.unfollow;
 
   /// 是否可以关注此人（需登录、非本人、站点允许）。
   bool get canBeFollowed => attributes['canBeFollowed'] == true;
@@ -559,6 +566,32 @@ class Post {
   }
 
   String get contentHtml => (attributes['contentHtml'] ?? '').toString();
+
+  /// 用编辑后的原文本地生成一份 Post。
+  ///
+  /// 仅在 `PATCH /posts/{id}` 返回 204（无响应体）时兜底：界面需要立刻把
+  /// 楼层替换成新内容，不能因为服务端没回传资源就当作保存失败。
+  Post copyWithContent(String raw) {
+    final attrs = Map<String, dynamic>.from(attributes);
+    attrs['content'] = raw;
+    attrs['contentHtml'] = _plainToHtml(raw);
+    attrs['editedAt'] = DateTime.now().toUtc().toIso8601String();
+    final json = Map<String, dynamic>.from(_json);
+    json['attributes'] = attrs;
+    return Post.fromJson(json, _doc);
+  }
+
+  static String _plainToHtml(String raw) {
+    String esc(String v) => v
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;');
+    final blocks = raw.split(RegExp(r'\n\s*\n'));
+    return blocks
+        .where((b) => b.trim().isNotEmpty)
+        .map((b) => '<p>${esc(b).replaceAll('\n', '<br>')}</p>')
+        .join();
+  }
   String get content =>
       (attributes['content'] ?? attributes['contentHtml'] ?? '').toString();
 

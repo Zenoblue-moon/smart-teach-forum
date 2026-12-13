@@ -91,7 +91,8 @@ void main() {
       });
     });
 
-    final updated = await ForumService.instance.updatePost('48078', '改过的内容');
+    final updated =
+        (await ForumService.instance.updatePost('48078', '改过的内容'))!;
 
     expect(seen?.method, 'PATCH');
     expect(seen?.url.path, '/api/posts/48078');
@@ -100,6 +101,34 @@ void main() {
     expect(data['type'], 'posts');
     expect((data['attributes'] as Map)['content'], '改过的内容');
     expect(updated.rawContent, '改过的内容');
+  });
+
+  test('updatePost 遇到 204 返回 null，不再误判为失败', () async {
+    // 回归：部分扩展/审核流程 PATCH 成功但无响应体，旧代码 `doc.data!`
+    // 会抛空指针，界面显示「保存失败」，其实内容已经改好了。
+    ApiClient.instance.httpClient = MockClient((request) async {
+      expect(request.method, 'PATCH');
+      return http.Response('', 204);
+    });
+
+    final updated = await ForumService.instance.updatePost('48078', '新内容');
+    expect(updated, isNull);
+  });
+
+  test('copyWithContent 用本地内容兜底并标记已编辑', () {
+    final doc = ApiDocument({
+      'data': _postJson(),
+      'included': <dynamic>[],
+    });
+    doc.indexIncluded();
+    final post = Post.fromJson(doc.data!, doc);
+
+    final updated = post.copyWithContent('第一行\n第二行\n\n新段落');
+    expect(updated.id, post.id);
+    expect(updated.rawContent, '第一行\n第二行\n\n新段落');
+    expect(updated.contentHtml, contains('<p>第一行<br>第二行</p>'));
+    expect(updated.contentHtml, contains('<p>新段落</p>'));
+    expect(updated.editedAt, isNotNull);
   });
 
   test('setDiscussionSubscription 用 PATCH /discussions/{id} 提交 subscription', () async {

@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:smart_teach_client/core/api_client.dart';
 import 'package:smart_teach_client/core/models.dart';
+import 'package:smart_teach_client/core/follow_level.dart';
 import 'package:smart_teach_client/core/services/app_state.dart';
 import 'package:smart_teach_client/core/services/forum_service.dart';
 import 'package:smart_teach_client/core/user_group_cache.dart';
@@ -130,7 +131,7 @@ void main() {
           'data': {
             'type': 'users',
             'id': '1',
-            'attributes': {'username': 'jiangyin14', 'followed': true},
+            'attributes': {'username': 'jiangyin14', 'followed': 'lurk'},
           },
         }),
         200,
@@ -138,13 +139,14 @@ void main() {
       );
     });
 
-    final user = await ForumService.instance.setFollowUser('1', true);
+    final user = await ForumService.instance.setFollowUser('1', FollowLevel.lurk);
 
     expect(seen?.path, endsWith('/api/users/1'));
     expect(seen?.queryParameters, isEmpty);
     final data = body?['data'] as Map<String, dynamic>;
     expect(data['type'], 'users');
-    expect((data['attributes'] as Map)['followed'], isTrue);
+    expect((data['attributes'] as Map)['followUsers'], 'lurk');
+    expect(user.followLevel, FollowLevel.lurk);
     expect(user.followed, isTrue);
   });
 
@@ -204,6 +206,50 @@ void main() {
       child: MaterialApp(home: UserPage(user: user)),
     ));
     await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('头像角标：有组时画在右下角，首页可关闭', (tester) async {
+    final doc = _doc();
+    final user = ForumUser.fromJson(doc.data!, doc);
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Column(
+          children: [
+            UserAvatar(user: user, radius: 15),
+            UserAvatar(user: user, radius: 15, showGroupBadge: false),
+          ],
+        ),
+      ),
+    ));
+    await tester.pump();
+
+    // 两个头像只出现一枚角标：关掉的那个不画。
+    expect(find.byKey(const ValueKey('avatar-group-badge')), findsOneWidget);
+    // 主组是管理员（扳手）。
+    expect(find.byIcon(Icons.build_rounded), findsOneWidget);
+  });
+
+  testWidgets('用户主页同一身份只显示一次', (tester) async {
+    final doc = _doc();
+    final user = ForumUser.fromJson(doc.data!, doc);
+
+    await tester.binding.setSurfaceSize(const Size(400, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider<AuthState>(create: (_) => AuthState()),
+      ],
+      child: MaterialApp(home: UserPage(user: user)),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // 组「站长」+ staff badge 只保留一枚；管理员也只有一枚。
+    expect(find.text('站长'), findsOneWidget);
+    expect(find.text('管理员'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

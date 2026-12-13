@@ -169,6 +169,9 @@ class DiscussionCard extends StatelessWidget {
                             child: UserAvatar(
                               user: discussion.author!,
                               radius: avatarSize / 2,
+                              // 首页卡片不画身份角标：这里已经有板块/AI 标
+                              // 签，再叠一个会把 36px 的头像挤得很花。
+                              showGroupBadge: false,
                             ),
                           ),
                           const SizedBox(width: avatarGap),

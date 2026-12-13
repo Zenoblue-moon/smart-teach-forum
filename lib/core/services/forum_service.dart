@@ -5,6 +5,7 @@ import 'package:http_parser/http_parser.dart';
 
 import '../api_client.dart';
 import '../config.dart';
+import '../follow_level.dart';
 import '../models.dart';
 import '../tag_subscription.dart';
 
@@ -237,12 +238,14 @@ class ForumService {
   /// 关注 / 取消关注某个用户（fof/follow-users）。
   ///
   /// 与网页端一致：`PATCH /users/{id}` 设置 `followed` 属性。
-  Future<ForumUser> setFollowUser(String userId, bool followed) async {
+  Future<ForumUser> setFollowUser(String userId, FollowLevel level) async {
     final doc = await _api.patch('/users/$userId', body: {
       'data': {
         'type': 'users',
         'id': userId,
-        'attributes': {'followed': followed},
+        // 与网页端 `user.save({followUsers})` 一致：字段名是 followUsers，
+        // 取消关注传 null 而不是 false。
+        'attributes': {'followUsers': level.apiValue},
       },
     });
     return ForumUser.fromJson(doc.data ?? {'id': userId}, doc);
@@ -754,7 +757,7 @@ class ForumService {
   ///
   /// `content` 是原始 Markdown/BBCode，不是 HTML——服务端会用编辑器规则
   /// 重新解析。只有作者本人或有编辑权限的人能调通。
-  Future<Post> updatePost(String postId, String content) async {
+  Future<Post?> updatePost(String postId, String content) async {
     final doc = await _api.patch(
       '/posts/$postId',
       query: {'include': 'user'},
@@ -766,7 +769,12 @@ class ForumService {
         },
       },
     );
-    return Post.fromJson(doc.data!, doc);
+    // 部分扩展/审核流程会返回 204（成功但无响应体）。此时 doc.data 为
+    // null，直接 `doc.data!` 会抛异常，界面就把「已保存」误报成失败。
+    // 返回 null 交给调用方用本地内容兜底。
+    final data = doc.data;
+    if (data == null) return null;
+    return Post.fromJson(data, doc);
   }
 
   /// 设置对某个主题的关注方式（flarum-subscriptions）。
