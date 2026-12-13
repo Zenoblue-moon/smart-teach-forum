@@ -468,10 +468,12 @@ class _DiscussionPageState extends State<DiscussionPage> {
   /// 滚动定位到指定楼层。
   ///
   /// ListView 只会构建视口附近的项，目标楼层即使数据已加载也可能还没有
-  /// 对应的 RenderObject。这里采用「等布局 → 逐屏逼近 → ensureVisible」
-  /// 的方式，直到目标楼层真正出现在屏幕上。
+  /// 对应的 RenderObject。进入帖子恢复阅读位置时，目标楼层还没构建，这里
+  /// 先按「目标楼层在已加载楼层里的位置 × 平均层高」一次性估算偏移并
+  /// jumpTo 过去，再靠 ensureVisible 微调；避免像之前那样逐屏 jumpTo，
+  /// 让用户看到「点进帖子后页面自己一段段往上滑」。
   Future<void> _scrollToPost(int number, {bool instant = true}) async {
-    for (var attempt = 0; attempt < 24; attempt++) {
+    for (var attempt = 0; attempt < 12; attempt++) {
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted) return;
 
@@ -492,30 +494,21 @@ class _DiscussionPageState extends State<DiscussionPage> {
       }
       final pos = _scroll.position;
 
-      int? minN;
-      int? maxN;
-      for (final n in _keys.keys) {
-        if (_keys[n]?.currentContext == null) continue;
-        if (minN == null || n < minN) minN = n;
-        if (maxN == null || n > maxN) maxN = n;
-      }
-
+      final index = _posts.indexWhere((p) => p.number == number);
       double target;
-      if (maxN != null && number > maxN) {
-        target = pos.pixels + pos.viewportDimension * 0.85;
-      } else if (minN != null && number < minN) {
-        target = pos.pixels - pos.viewportDimension * 0.85;
-      } else {
+      if (index >= 0) {
+        // 头部（标题 + 板块 + 作者）约 150px，加上「加载更早」入口与
+        // 目标楼层前面已经加载出来的楼层。
+        final head = 150.0 + (_hasMoreBefore ? 48.0 : 0.0);
         final avg = _posts.isEmpty
             ? 220.0
             : (pos.maxScrollExtent / _posts.length).clamp(60.0, 900.0);
-        target = pos.pixels + (number - (minN ?? number)) * avg;
+        target = head + index * avg;
+      } else {
+        // 数据里没有该楼层（正常不会发生）：退化为按方向翻一屏。
+        target = pos.pixels + pos.viewportDimension * 0.85;
       }
       target = target.clamp(0.0, pos.maxScrollExtent);
-      if ((target - pos.pixels).abs() < 1) {
-        await Future<void>.delayed(const Duration(milliseconds: 16));
-        continue;
-      }
       _scroll.jumpTo(target);
     }
   }

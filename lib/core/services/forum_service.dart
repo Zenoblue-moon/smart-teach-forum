@@ -931,4 +931,234 @@ class ForumService {
     if (lower.endsWith('.bmp')) return MediaType('image', 'bmp');
     return MediaType('image', 'jpeg');
   }
+
+  // ---------------------------------------------------------------------
+  // 首页论坛概览（在线用户 / 两处统计 / 月活榜单 / 管理员）
+  // ---------------------------------------------------------------------
+
+  /// 首页论坛概览：一次请求拿到在线用户、两处统计、月活榜单与管理组定义。
+  ///
+  /// 数据都在论坛根文档（`GET /api`）里：
+  /// - 在线用户：`relationships.onlineUsers` + `attributes.totalOnlineUsers`；
+  /// - 统计 A（afrux-forum-stats-widget）：`attributes['afrux-forum-stats-widget.stats']`；
+  /// - 统计 B（fof-forum-statistics-widget）：`fof-forum-statistics-widget.*`；
+  /// - 月活榜单：`attributes['afrux-top-posters-widget.topPosterCounts']`
+  ///   + `relationships.topPosters`；
+  /// - 管理组：`attributes['justoverclock-staff-members-widget.selectedGroups']`
+  ///   + `relationships.groups`（成员列表见 [getStaffMembers]，需登录）。
+  Future<ForumOverview?> getForumOverview() async {
+    try {
+      final doc = await _api
+          .get('', query: {'include': 'onlineUsers,topPosters,groups'});
+      final data = doc.data;
+      final attrs = (data?['attributes'] ?? const {}) as Map;
+
+      // 统计 A：主题 / 用户 / 回复。
+      final stats = <ForumStat>[];
+      final rawStats = attrs['afrux-forum-stats-widget.stats'];
+      if (rawStats is Map) {
+        for (final v in rawStats.values) {
+          if (v is! Map) continue;
+          stats.add(ForumStat(
+            label: v['label']?.toString() ?? '',
+            icon: v['icon']?.toString() ?? '',
+            value: v['value'] is num ? (v['value'] as num).toInt() : 0,
+            prettyValue: v['prettyValue']?.toString() ?? '',
+          ));
+        }
+      }
+
+      int intAttr(String key) {
+        final v = attrs[key];
+        if (v is num) return v.toInt();
+        return int.tryParse(v?.toString() ?? '') ?? 0;
+      }
+
+      // 关系 id 列表。
+      List<String> relIds(String key) {
+        final rels = data?['relationships'];
+        if (rels is! Map) return const [];
+        final r = rels[key];
+        if (r is! Map) return const [];
+        final list = r['data'];
+        if (list is! List) return const [];
+        return [
+          for (final it in list)
+            if (it is Map) (it['id']?.toString() ?? '')
+        ];
+      }
+
+      ForumUser? userById(String id) {
+        final obj = doc.ref({'type': 'users', 'id': id});
+        if (obj == null) return null;
+        return ForumUser.fromJson(obj, doc);
+      }
+
+      // 在线用户。
+      final onlineUsers = <ForumUser>[];
+      for (final id in relIds('onlineUsers')) {
+        final u = userById(id);
+        if (u != null) onlineUsers.add(u);
+      }
+
+      // 月活榜单。
+      final posterCounts = attrs['afrux-top-posters-widget.topPosterCounts'];
+      final topPosters = <TopPoster>[];
+      if (posterCounts is Map) {
+        for (final id in relIds('topPosters')) {
+          final u = userById(id);
+          if (u == null) continue;
+          final c = int.tryParse(posterCounts[id]?.toString() ?? '') ?? 0;
+          topPosters.add(TopPoster(user: u, count: c));
+        }
+      }
+
+      // 最新成员（统计 B 的 lastUser，需要单独按 id 拉取）。
+      final lastUserId = attrs['fof-forum-statistics-widget.lastUserId']
+          ?.toString();
+      ForumUser? lastUser;
+      if (lastUserId != null && lastUserId.isNotEmpty) {
+        lastUser = userById(lastUserId) ?? await getUser(lastUserId);
+      }
+
+      // 管理组定义（颜色 / 名称），成员列表见 getStaffMembers。
+      final staffGroups = <UserGroup>[];
+      final selected = attrs['justoverclock-staff-members-widget.selectedGroups']
+          ?.toString();
+      if (selected != null && selected.isNotEmpty) {
+        final wanted = selected
+            .split(',')
+            .map((s) => s.trim())
+            .where((s) => s.isNotEmpty)
+            .toSet();
+        final rels = data?['relationships'];
+        final groupsRel = rels is Map ? rels['groups'] : null;
+        if (groupsRel is Map && groupsRel['data'] is List) {
+          for (final ref in groupsRel['data'] as List) {
+            if (ref is! Map) continue;
+            final id = ref['id']?.toString() ?? '';
+            if (!wanted.contains(id)) continue;
+            final obj = doc.ref(ref);
+            if (obj == null) continue;
+            final g = UserGroup.fromJson(obj, id: id);
+            if (g.name.isNotEmpty) staffGroups.add(g);
+          }
+        }
+      }
+
+      return ForumOverview(
+        onlineUsers: onlineUsers,
+        totalOnlineUsers: intAttr('totalOnlineUsers'),
+        stats: stats,
+        discussions: intAttr('fof-forum-statistics-widget.discussionsCount'),
+        posts: intAttr('fof-forum-statistics-widget.postsCount'),
+        users: intAttr('fof-forum-statistics-widget.usersCount'),
+        lastUser: lastUser,
+        topPosters: topPosters,
+        staffGroups: staffGroups,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 社区管理员成员列表（justoverclock/staff-members-widget）。
+  ///
+  /// 网页端通过 `GET /api/users?filter[group]=1,7,6,4,5` 取成员，服务端要求
+  /// `canSearchUsers` 权限——游客（甚至部分登录用户）拿不到，此时返回空列表，
+  /// 由界面降级展示管理组名称或「登录后查看」。
+  Future<List<StaffMember>> getStaffMembers(String selectedGroupIds) async {
+    final ids = selectedGroupIds
+        .split(',')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    if (ids.isEmpty) return const [];
+    try {
+      final doc = await _api.get('/users', query: {
+        'filter[group]': selectedGroupIds,
+        'include': 'groups',
+      });
+      final members = <StaffMember>[];
+      for (final item in doc.dataList) {
+        if (item is! Map) continue;
+        final u = ForumUser.fromJson(item as Map<String, dynamic>, doc);
+        UserGroup? group;
+        for (final g in u.groups) {
+          if (ids.contains(g.id)) {
+            group = g;
+            break;
+          }
+        }
+        group ??= u.primaryGroup;
+        if (group != null) {
+          members.add(StaffMember(user: u, group: group));
+        }
+      }
+      return members;
+    } catch (_) {
+      return const [];
+    }
+  }
+}
+
+/// 首页统计项（afrux-forum-stats-widget 的单个指标：主题 / 用户 / 回复）。
+class ForumStat {
+  const ForumStat({
+    required this.label,
+    required this.icon,
+    required this.value,
+    required this.prettyValue,
+  });
+
+  final String label;
+
+  /// FontAwesome class（如 `far fa-comments`），App 端按类别映射为 Material 图标。
+  final String icon;
+
+  final int value;
+  final String prettyValue;
+}
+
+/// 月活榜单成员。
+class TopPoster {
+  const TopPoster({required this.user, required this.count});
+
+  final ForumUser user;
+  final int count;
+}
+
+/// 社区管理员成员（用户 + 其管理组）。
+class StaffMember {
+  const StaffMember({required this.user, required this.group});
+
+  final ForumUser user;
+  final UserGroup group;
+}
+
+/// 首页论坛概览数据。
+class ForumOverview {
+  const ForumOverview({
+    this.onlineUsers = const [],
+    this.totalOnlineUsers = 0,
+    this.stats = const [],
+    this.discussions = 0,
+    this.posts = 0,
+    this.users = 0,
+    this.lastUser,
+    this.topPosters = const [],
+    this.staffGroups = const [],
+    this.staffMembers = const [],
+  });
+
+  final List<ForumUser> onlineUsers;
+  final int totalOnlineUsers;
+  final List<ForumStat> stats;
+  final int discussions;
+  final int posts;
+  final int users;
+  final ForumUser? lastUser;
+  final List<TopPoster> topPosters;
+  final List<UserGroup> staffGroups;
+  final List<StaffMember> staffMembers;
 }

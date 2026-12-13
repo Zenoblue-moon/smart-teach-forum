@@ -9,6 +9,7 @@ import '../../core/models.dart';
 import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
 import '../../widgets/markdown_editor.dart';
+import '../../widgets/markdown_preview.dart';
 import '../auth/web_login_page.dart';
 
 /// 回帖页。
@@ -225,6 +226,8 @@ class _ReplyPageState extends State<ReplyPage> {
             controller: _contentCtrl,
             hint: _isEditing ? '修改回复内容…' : '输入回复内容…',
           ),
+          // 实时预览：输入内容后即时渲染成正文样式。
+          MarkdownPreview(controller: _contentCtrl),
           if (!_isEditing && _hasQuote) ...[
             const SizedBox(height: 12),
             SwitchListTile(

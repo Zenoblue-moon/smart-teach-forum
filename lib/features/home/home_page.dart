@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../core/services/app_state.dart';
 import '../../widgets/checkin_banner.dart';
 import '../../widgets/discussion_list.dart';
+import '../../widgets/forum_overview_card.dart';
 import '../checkin/checkin_sheet.dart';
 import '../compose/compose_discussion_page.dart';
 import '../discussion/super_sticky_page.dart';
@@ -92,7 +93,9 @@ class _HomePageState extends State<HomePage>
                   sort: '-createdAt',
                   showTags: settings.showDiscussionTags,
                   overlapHandle: handle,
-                  header: banner,
+                  // 论坛概览只挂在「最新」Tab：概览数据要发网络请求，
+                  // 三个 Tab 各挂一份会重复请求三次。
+                  header: _withOverview(banner),
                 )),
             _tab((handle) => DiscussionList(
                   sort: '-commentCount',
@@ -116,6 +119,15 @@ class _HomePageState extends State<HomePage>
         ),
         child: const Icon(Icons.edit),
       ),
+    );
+  }
+
+  /// 签到横幅（可选）+ 论坛概览卡片组合成列表顶部内容。
+  Widget? _withOverview(Widget? banner) {
+    if (banner == null) return const ForumOverviewCard();
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [banner, const ForumOverviewCard()],
     );
   }
 

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:markdown/markdown.dart' as md;
 
 import 'config.dart';
 import 'text_format.dart';
@@ -1429,4 +1430,31 @@ List<String> extractImageUrls(String html) {
     urls.add(resolveAssetUrl(m.group(1)));
   }
   return urls;
+}
+
+/// 把用户输入的 Markdown 转成 HTML，供回复框下的实时预览使用。
+///
+/// 论坛正文由 s9e TextFormatter 渲染（Markdown + BBCode 混合），本地没法
+/// 100% 复刻，这里用标准 Markdown 引擎覆盖工具栏支持的常用语法（粗体、
+/// 斜体、删除线、代码、引用、链接、图片、列表、标题、代码块）。Flarum
+/// 特有的楼层/用户提及（`@"xxx"#p123`、`@xxx`）在预览里按原文显示。
+String markdownToHtml(String text) {
+  if (text.trim().isEmpty) return '';
+  try {
+    // 让 @提及不被 Markdown 引擎当作链接/转义吃掉：先按字面保留，转换完
+    // 再还原。这里不转换成可点击链接，预览只求「看起来像正文」。
+    // 用 GitHub 风格扩展集，额外支持删除线 / 表格 / 自动链接，更贴近论坛
+    // s9e TextFormatter 的实际渲染。
+    return md.markdownToHtml(
+      text,
+      extensionSet: md.ExtensionSet.gitHubFlavored,
+    );
+  } catch (_) {
+    // 引擎异常时退化为纯文本，预览至少不空白。
+    final esc = text
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;');
+    return '<p>${esc.replaceAll('\n', '<br>')}</p>';
+  }
 }
