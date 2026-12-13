@@ -723,9 +723,11 @@ String _alertPlaceholder(String attrs, String inner) {
 /// <div>内容…</div></details>`，flutter_html 不认这个标签，会把内容直接
 /// 摊开（丢失折叠语义）。这里整块换成占位节点，由渲染层画成可折叠卡片。
 final RegExp _reDetails = RegExp(
-  // 排除 `<details class="spoiler">`：那是黑幕（>!内容!<），不是 [details]
-  // 折叠块，语义不同（黑幕点开显示原文，折叠块点开显示正文），不能混为一谈。
-  r'<details\b(?![^>]*\bspoiler\b)[^>]*>([\s\S]*?)</details>',
+  // `<details>` 一律折叠处理：既包括 `[details]` 折叠块，也包括黑幕
+  // `>!内容!<` 的块级形态 `<details class="spoiler">`。网页端浏览器对无
+  // `open` 属性的 `<details>`（无论有没有 summary）都是默认收起、点标题
+  // 展开，这里对齐网页端行为。
+  r'<details\b[^>]*>([\s\S]*?)</details>',
   caseSensitive: false,
 );
 final RegExp _reSummary = RegExp(

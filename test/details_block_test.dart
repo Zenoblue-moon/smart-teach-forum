@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_teach_client/core/utils.dart';
 
-/// [details] 折叠块：整块切出、标题本地化；黑幕 `<details class="spoiler">`
-/// 是另一种语义，不能被误伤成折叠块。
+/// [details] 折叠块：整块切出、标题本地化。黑幕 `>!内容!<` 的块级形态
+/// `<details class="spoiler">` 在网页端也是默认收起的折叠块，一并切出。
 void main() {
   group('details 折叠块切块', () {
     test('默认 Details 标题切块并本地化成「详情」', () {
@@ -22,12 +22,21 @@ void main() {
       expect(d.html, contains('正文'));
     });
 
-    test('黑幕 <details class="spoiler"> 不折叠', () {
+    test('黑幕 <details class="spoiler"> 也折叠，无 summary 标题为「详情」', () {
       const html = '<details class="spoiler"><p>黑幕内容</p></details>';
-      final blocks = splitHtmlBlocks(resolveHtmlAssets(html));
-      expect(blocks.where((b) => b.isDetails), isEmpty);
-      // 黑幕保持为普通 HTML，交给渲染层的黑幕逻辑。
-      expect(blocks.where((b) => b.isHtml).isNotEmpty, isTrue);
+      final d =
+          splitHtmlBlocks(resolveHtmlAssets(html)).firstWhere((b) => b.isDetails).details!;
+      expect(d.title, '详情');
+      expect(d.html, '<p>黑幕内容</p>');
+    });
+
+    test('黑幕 <details class="spoiler"> 带 summary 时用 summary 作标题', () {
+      const html =
+          '<details class="spoiler"><summary>剧透</summary><p>黑幕内容</p></details>';
+      final d =
+          splitHtmlBlocks(resolveHtmlAssets(html)).firstWhere((b) => b.isDetails).details!;
+      expect(d.title, '剧透');
+      expect(d.html, '<p>黑幕内容</p>');
     });
   });
 }
