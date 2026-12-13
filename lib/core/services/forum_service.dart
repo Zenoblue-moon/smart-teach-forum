@@ -208,9 +208,13 @@ class ForumService {
 
   Future<ForumUser?> getUser(String id) async {
     try {
-      final doc = await _api.get('/users/$id');
+      // 组信息（头像框、身份标签）只在 included 里，必须显式 include。
+      final doc = await _api.get(
+        '/users/$id',
+        query: {'include': 'groups,userBadges.badge'},
+      );
       if (doc.data == null) return null;
-      return ForumUser.fromJson(doc.data!);
+      return ForumUser.fromJson(doc.data!, doc);
     } catch (_) {
       return null;
     }
@@ -228,6 +232,20 @@ class ForumService {
       },
     });
     return ForumUser.fromJson(doc.data!);
+  }
+
+  /// 关注 / 取消关注某个用户（fof/follow-users）。
+  ///
+  /// 与网页端一致：`PATCH /users/{id}` 设置 `followed` 属性。
+  Future<ForumUser> setFollowUser(String userId, bool followed) async {
+    final doc = await _api.patch('/users/$userId', body: {
+      'data': {
+        'type': 'users',
+        'id': userId,
+        'attributes': {'followed': followed},
+      },
+    });
+    return ForumUser.fromJson(doc.data ?? {'id': userId}, doc);
   }
 
   /// 获取当前登录用户的屏蔽用户 id 集合；未登录或请求失败返回 null。

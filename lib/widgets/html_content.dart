@@ -993,7 +993,6 @@ class _AlertCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: bg,
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: accent.withOpacity(0.4)),
         ),
         padding: const EdgeInsets.fromLTRB(11, 9, 12, 10),
         child: Row(
@@ -1338,9 +1337,9 @@ class _InlineEmbedPlayerState extends State<_InlineEmbedPlayer> {
         width: widget.width,
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
-          color: _brand.withOpacity(0.06),
+          // 卡片一律不描边，靠底色分层（下同）。
+          color: _brand.withOpacity(0.10),
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: _brand.withOpacity(0.22)),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1690,11 +1689,8 @@ class _AlertBox extends StatelessWidget {
         width: width,
         padding: const EdgeInsets.fromLTRB(11, 9, 12, 9),
         decoration: BoxDecoration(
-          color: color.withOpacity(0.09),
+          color: color.withOpacity(0.12),
           borderRadius: BorderRadius.circular(9),
-          // 圆角容器只能用四边同宽的边框：左侧单独描边会触发 Flutter 的
-          // 「borderRadius 仅支持均匀 Border」断言。
-          border: Border.all(color: color.withOpacity(0.30)),
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1761,9 +1757,8 @@ class _GithubRepoCardState extends State<_GithubRepoCard> {
             width: widget.width,
             padding: const EdgeInsets.fromLTRB(11, 10, 8, 10),
             decoration: BoxDecoration(
-              color: scheme.surfaceVariant.withOpacity(0.4),
+              color: scheme.surfaceVariant.withOpacity(0.55),
               borderRadius: BorderRadius.circular(11),
-              border: Border.all(color: scheme.outline.withOpacity(0.28)),
             ),
             child: Row(
               children: [
@@ -2009,9 +2004,8 @@ class _LinkPreviewCardState extends State<_LinkPreviewCard> {
             width: widget.width,
             clipBehavior: Clip.antiAlias,
             decoration: BoxDecoration(
-              color: scheme.surfaceVariant.withOpacity(0.45),
+              color: scheme.surfaceVariant.withOpacity(0.55),
               borderRadius: BorderRadius.circular(11),
-              border: Border.all(color: scheme.outline.withOpacity(0.28)),
             ),
             child: IntrinsicHeight(
               child: Row(
@@ -2254,9 +2248,8 @@ class _CloudCard extends StatelessWidget {
         width: width,
         padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
         decoration: BoxDecoration(
-          color: scheme.surfaceVariant.withOpacity(0.45),
+          color: scheme.surfaceVariant.withOpacity(0.55),
           borderRadius: BorderRadius.circular(11),
-          border: Border.all(color: scheme.outline.withOpacity(0.28)),
         ),
         child: Row(
           children: [

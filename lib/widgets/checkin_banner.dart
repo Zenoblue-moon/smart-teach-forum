@@ -187,16 +187,13 @@ class _CheckinBannerState extends State<CheckinBanner> {
       decoration: BoxDecoration(
         gradient: LinearGradient(
           colors: compact
-              ? [AppTokens.soft(scheme.primary, 0.10),
-                 AppTokens.soft(scheme.primary, 0.10)]
+              ? [AppTokens.soft(scheme.primary, 0.14),
+                 AppTokens.soft(scheme.primary, 0.14)]
               : [scheme.primary, deep],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
         borderRadius: BorderRadius.circular(compact ? 12 : AppTokens.radiusLg),
-        border: compact
-            ? Border.all(color: AppTokens.soft(scheme.primary, 0.3))
-            : null,
       ),
       child: compact
           ? Row(

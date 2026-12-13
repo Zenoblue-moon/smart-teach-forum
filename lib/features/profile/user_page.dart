@@ -8,10 +8,12 @@ import '../../core/models.dart';
 import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
 import '../../core/services/image_cache.dart';
+import '../../core/user_group_cache.dart';
 import '../../core/utils.dart';
 import '../../widgets/discussion_list.dart';
 import '../../widgets/post_list.dart';
 import '../../widgets/user_avatar.dart';
+import '../../widgets/user_group_badge.dart';
 import 'ignored_users_page.dart';
 
 /// 用户主页：背景图 + 信息 + 分类标签（回复/主题/徽章/投票/被提及 + Feed）。
@@ -32,6 +34,10 @@ class _UserPageState extends State<UserPage>
     with SingleTickerProviderStateMixin {
   late ForumUser _user;
   late TabController _tab;
+
+  /// 关注状态的本地覆盖：点完按钮立即变，不必整页重拉。
+  bool? _followOverride;
+  bool _followBusy = false;
 
   @override
   void initState() {
@@ -55,9 +61,10 @@ class _UserPageState extends State<UserPage>
   Future<void> _loadFullUser() async {
     if (widget.user.id.isEmpty) return;
     final full = await ForumService.instance.getUser(widget.user.id);
-    if (full != null && mounted) {
-      setState(() => _user = full);
-    }
+    if (full == null) return;
+    // 把组信息写进全局缓存，帖子列表里的头像框才能和主页一致。
+    UserGroupCache.instance.remember(full);
+    if (mounted) setState(() => _user = full);
   }
 
   String get _rssFeed => '${AppConfig.baseUrl}/rss/u/${_user.username}/posts';
@@ -108,6 +115,36 @@ class _UserPageState extends State<UserPage>
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('链接已复制'), duration: Duration(seconds: 1)),
     );
+  }
+
+  bool get _following => _followOverride ?? _user.followed;
+
+  /// 关注 / 取消关注（fof/follow-users，PATCH users/{id}.followed）。
+  Future<void> _toggleFollow() async {
+    final auth = context.read<AuthState>();
+    if (!auth.isLoggedIn) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('登录后才能关注')),
+      );
+      return;
+    }
+    if (_followBusy) return;
+    final target = !_following;
+    setState(() => _followBusy = true);
+    try {
+      await ForumService.instance.setFollowUser(_user.id, target);
+      if (!mounted) return;
+      setState(() {
+        _followOverride = target;
+        _followBusy = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _followBusy = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('操作失败：$e')),
+      );
+    }
   }
 
   Future<void> _toggleIgnore(ForumUser u, bool currentlyIgnored) async {
@@ -283,6 +320,11 @@ class _UserPageState extends State<UserPage>
   /// 可折叠的头部背景：封面 + 简介信息（上滑时整体收起，给栏目让出空间）。
   Widget _buildHeaderBackground(ForumUser u) {
     final scheme = Theme.of(context).colorScheme;
+    final auth = context.watch<AuthState>();
+    final isSelf = auth.isLoggedIn &&
+        auth.userId != null &&
+        auth.userId!.isNotEmpty &&
+        auth.userId == u.id;
     final cover = resolveAssetUrl(u.cover);
 
     return ColoredBox(
@@ -325,7 +367,7 @@ class _UserPageState extends State<UserPage>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     UserAvatar(user: u, radius: 26),
                     const SizedBox(width: 12),
@@ -333,14 +375,29 @@ class _UserPageState extends State<UserPage>
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            u.displayName.isNotEmpty
-                                ? u.displayName
-                                : (u.username.isNotEmpty ? u.username : '用户'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                fontSize: 19, fontWeight: FontWeight.bold),
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  u.displayName.isNotEmpty
+                                      ? u.displayName
+                                      : (u.username.isNotEmpty
+                                          ? u.username
+                                          : '用户'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      fontSize: 19,
+                                      fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                              // 名字右侧的组图标：和网页版一致，扳手=管理、
+                              // 沙发=站长，最多画两个，再多就把名字挤没了。
+                              for (final g in u.groups.take(2)) ...[
+                                const SizedBox(width: 5),
+                                UserGroupChip(group: g, compact: true),
+                              ],
+                            ],
                           ),
                           if (u.username.isNotEmpty &&
                               u.username != u.displayName) ...[
@@ -351,9 +408,25 @@ class _UserPageState extends State<UserPage>
                                 style: const TextStyle(
                                     fontSize: 13, color: Colors.grey)),
                           ],
+                          if (u.groups.isNotEmpty || u.staffBadge) ...[
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                for (final g in u.groups.take(2))
+                                  UserGroupChip(group: g),
+                                if (u.staffBadge) const StaffBadgeChip(),
+                              ],
+                            ),
+                          ],
                         ],
                       ),
                     ),
+                    if (!isSelf && u.canBeFollowed) ...[
+                      const SizedBox(width: 8),
+                      _followButton(),
+                    ],
                   ],
                 ),
                 if (u.statusText != null && u.statusText!.isNotEmpty) ...[
@@ -412,6 +485,62 @@ class _UserPageState extends State<UserPage>
           const SizedBox(height: kTextTabBarHeight),
         ],
       ),
+    );
+  }
+
+  Widget _followButton() {
+    final scheme = Theme.of(context).colorScheme;
+    final following = _following;
+    final child = _followBusy
+        ? SizedBox(
+            width: 14,
+            height: 14,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: following ? scheme.outline : Colors.white,
+            ),
+          )
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                following ? Icons.check_rounded : Icons.person_add_alt_1,
+                size: 15,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                following ? '已关注' : '关注',
+                style: const TextStyle(
+                    fontSize: 12.5, fontWeight: FontWeight.w600),
+              ),
+            ],
+          );
+
+    return SizedBox(
+      height: 30,
+      child: following
+          ? OutlinedButton(
+              onPressed: _followBusy ? null : _toggleFollow,
+              style: OutlinedButton.styleFrom(
+                primary: scheme.onSurfaceVariant,
+                side: BorderSide(color: scheme.outline.withOpacity(0.45)),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: child,
+            )
+          : ElevatedButton(
+              onPressed: _followBusy ? null : _toggleFollow,
+              style: ElevatedButton.styleFrom(
+                primary: scheme.primary,
+                onPrimary: scheme.onPrimary,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: child,
+            ),
     );
   }
 
@@ -570,14 +699,9 @@ class _BadgeTile extends StatelessWidget {
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
           color: bgColor != null
-              ? Color(bgColor).withOpacity(0.12)
-              : scheme.primary.withOpacity(0.06),
+              ? Color(bgColor).withOpacity(0.16)
+              : scheme.primary.withOpacity(0.10),
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: bgColor != null
-                ? Color(bgColor).withOpacity(0.5)
-                : Colors.black12,
-          ),
         ),
         child: Row(
           children: [

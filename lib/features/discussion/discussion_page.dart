@@ -9,6 +9,7 @@ import '../../core/design_tokens.dart';
 import '../../core/models.dart';
 import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
+import '../../core/user_group_cache.dart';
 import '../../core/utils.dart';
 import '../../widgets/html_content.dart';
 import '../../widgets/tag_chip.dart';
@@ -323,6 +324,8 @@ class _DiscussionPageState extends State<DiscussionPage> {
         _loading = false;
       });
       _didInitialRestore = true;
+      // 站长/管理员的组色只在用户详情里，这里顺手补拉，头像框才不会缺席。
+      UserGroupCache.instance.warmUp(_posts.map((p) => p.author));
 
       if (target != null && target > 1) {
         await _jumpToFloor(widget.discussionId, target);
@@ -362,6 +365,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
             fresh.isNotEmpty && (total > 0 ? newLast < total : true);
         _loadingMore = false;
       });
+      UserGroupCache.instance.warmUp(fresh.map((p) => p.author));
     } catch (_) {
       if (!mounted) return;
       setState(() => _loadingMore = false);
@@ -1430,9 +1434,8 @@ class _DetailBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
       decoration: BoxDecoration(
-        color: AppTokens.soft(color, 0.14),
+        color: AppTokens.soft(color, 0.16),
         borderRadius: BorderRadius.circular(AppTokens.radiusPill),
-        border: Border.all(color: AppTokens.soft(color, 0.4), width: 0.8),
       ),
       child: Text(
         text,
@@ -1999,9 +2002,8 @@ class _WarningBanner extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       decoration: BoxDecoration(
-        color: scheme.errorContainer.withOpacity(0.32),
+        color: scheme.errorContainer.withOpacity(0.36),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: scheme.error.withOpacity(0.35)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

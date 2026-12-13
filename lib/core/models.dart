@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ui' show Color;
 
 import 'text_format.dart';
 import 'utils.dart';
@@ -93,14 +94,102 @@ class ApiDocument {
   }
 }
 
+/// 用户组（Flarum 原生 `groups` 关系）。
+///
+/// 站点用组来标记身份：管理员、站长、版主……每个组都带颜色和 FontAwesome
+/// 图标，网页版拿它们画头像框、名字旁的小图标和名片上的身份标签。
+class UserGroup {
+  const UserGroup({
+    required this.id,
+    required this.name,
+    required this.icon,
+    this.colorValue,
+  });
+
+  factory UserGroup.fromJson(Map<String, dynamic> json, {String id = ''}) {
+    final a = (json['attributes'] ?? const {}) as Map;
+    return UserGroup(
+      id: id.isNotEmpty ? id : (json['id']?.toString() ?? ''),
+      name: (a['nameSingular'] ?? a['namePlural'] ?? a['name'] ?? '')
+          .toString(),
+      icon: (a['icon'] ?? '').toString(),
+      colorValue: _hexColor(a['color']),
+    );
+  }
+
+  final String id;
+  final String name;
+
+  /// 原始 FontAwesome class（如 `fas fa-wrench`）。
+  final String icon;
+
+  final int? colorValue;
+
+  Color? get color => colorValue == null ? null : Color(colorValue!);
+
+  bool get hasColor => colorValue != null;
+}
+
+/// `#B72A2A` / `#ABC` / `#AABBCCDD` → 0xAARRGGBB。
+int? _hexColor(dynamic raw) {
+  final v = (raw ?? '').toString().trim();
+  if (!v.startsWith('#') || v.length < 4) return null;
+  var hex = v.substring(1);
+  if (hex.length == 3) {
+    hex = hex.split('').map((c) => '$c$c').join();
+  }
+  if (hex.length == 6) hex = 'FF$hex';
+  if (hex.length != 8) return null;
+  return int.tryParse(hex, radix: 16);
+}
+
 /// 用户
 class ForumUser {
-  ForumUser.fromJson(Map<String, dynamic> json)
+  ForumUser.fromJson(Map<String, dynamic> json, [ApiDocument? doc])
       : id = json['id']?.toString() ?? '',
-        attributes = (json['attributes'] ?? const {}) as Map;
+        attributes = (json['attributes'] ?? const {}) as Map,
+        _json = json,
+        _doc = doc;
 
   final String id;
   final Map attributes;
+
+  /// 原始资源对象与文档，用来解析 `relationships.groups`（组信息只出现在
+  /// `included` 里，不在 attributes 中）。
+  final Map<String, dynamic> _json;
+  final ApiDocument? _doc;
+
+  List<UserGroup>? _groups;
+
+  /// 当前用户所属的组。没有 include 到组时返回空列表。
+  List<UserGroup> get groups {
+    final cached = _groups;
+    if (cached != null) return cached;
+    final out = <UserGroup>[];
+    final rels = _json['relationships'];
+    if (rels is Map) {
+      final g = rels['groups'];
+      if (g is Map && g['data'] is List) {
+        for (final ref in g['data'] as List) {
+          if (ref is! Map) continue;
+          final obj = _doc?.ref(ref);
+          if (obj == null) continue;
+          final attrs = obj['attributes'];
+          // 隐藏组（isHidden）不对外展示。
+          if (attrs is Map && attrs['isHidden'] == 1) continue;
+          final group = UserGroup.fromJson(
+            obj,
+            id: ref['id']?.toString() ?? '',
+          );
+          if (group.name.isNotEmpty) out.add(group);
+        }
+      }
+    }
+    return _groups = out;
+  }
+
+  /// 主组：头像框与名片上排在最前面的那个身份。
+  UserGroup? get primaryGroup => groups.isEmpty ? null : groups.first;
 
   String get username => (attributes['username'] ?? '').toString();
   String get displayName =>
@@ -141,8 +230,22 @@ class ForumUser {
     return v is num ? v.toInt() : null;
   }
 
-  /// 是否管理员/版主（Flarum 用 canEdit 等布尔，或昵称颜色标记）。
-  bool get isAdmin => (attributes['isAdmin'] ?? false) == true;
+  /// 站点给「站长」打的身份标记（fof/badges 的 staff badge）。
+  bool get staffBadge =>
+      attributes['staffBadge'] == true || attributes['staffBadge'] == 'true';
+
+  /// 是否管理员/版主：有管理类身份组，或被站点标为 staff。
+  bool get isAdmin =>
+      staffBadge ||
+      (attributes['isAdmin'] ?? false) == true ||
+      groups.any((g) =>
+          g.name.contains('管理') || g.name.contains('版主') || g.name.contains('站长'));
+
+  /// 当前登录用户是否已关注此人（fof/follow-users）。
+  bool get followed => attributes['followed'] == true;
+
+  /// 是否可以关注此人（需登录、非本人、站点允许）。
+  bool get canBeFollowed => attributes['canBeFollowed'] == true;
 
   /// 当前登录用户是否已屏蔽此人（ianm/ignore-users 扩展）。
   bool get ignored => (attributes['ignored'] ?? false) == true;
@@ -368,7 +471,7 @@ class Discussion {
       final rel = _json['relationships'];
       if (rel is Map) {
         final u = _doc.ref(rel['user']);
-        if (u != null) _author = ForumUser.fromJson(u);
+        if (u != null) _author = ForumUser.fromJson(u, _doc);
       }
       _authorResolved = true;
     }
@@ -380,7 +483,7 @@ class Discussion {
       final rel = _json['relationships'];
       if (rel is Map) {
         final u = _doc.ref(rel['lastPostedUser']);
-        if (u != null) _lastPostedUser = ForumUser.fromJson(u);
+        if (u != null) _lastPostedUser = ForumUser.fromJson(u, _doc);
       }
       _lastPostedUserResolved = true;
     }
@@ -695,7 +798,7 @@ class Post {
     final rel = _json['relationships'];
     if (rel is Map) {
       final u = _doc.ref(rel['user']);
-      if (u != null) return ForumUser.fromJson(u);
+      if (u != null) return ForumUser.fromJson(u, _doc);
     }
     return null;
   }
@@ -763,7 +866,7 @@ class WarningItem {
     final rel = _json['relationships'];
     if (rel is! Map) return null;
     final full = _doc.ref(rel[name]);
-    return full == null ? null : ForumUser.fromJson(full);
+    return full == null ? null : ForumUser.fromJson(full, _doc);
   }
 }
 
@@ -814,7 +917,7 @@ class PostRevision {
     final rel = _json['relationships'];
     if (rel is! Map) return null;
     final full = _doc.ref(rel[name]);
-    return full == null ? null : ForumUser.fromJson(full);
+    return full == null ? null : ForumUser.fromJson(full, _doc);
   }
 }
 
@@ -853,7 +956,7 @@ class NotificationItem {
     final rel = _rel;
     if (rel == null) return null;
     final u = _doc.ref(rel['fromUser']);
-    if (u != null) return ForumUser.fromJson(u);
+    if (u != null) return ForumUser.fromJson(u, _doc);
     return null;
   }
 
