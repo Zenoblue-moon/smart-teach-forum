@@ -48,6 +48,13 @@ class ApiClient {
   /// 会话对应的 CSRF Token（写操作需要）。
   String? _csrfToken;
 
+  /// 服务端轮换会话 Cookie / CSRF Token 时通知上层持久化。
+  ///
+  /// Flarum 的 CSRF Token 与 `flarum_session` 绑定，Cookie 失效后
+  /// `GET /api` 会新建会话并通过 `Set-Cookie` 下发新的 session id；
+  /// 若只更新 token 不更新 Cookie，重试仍然会 `csrf_token_mismatch`。
+  void Function(String cookie, String? csrfToken)? onSessionRefreshed;
+
   String? get token => _token;
   String? get sessionCookie => _sessionCookie;
   bool get isLoggedIn =>
@@ -181,14 +188,22 @@ class ApiClient {
   }
 
   /// 写操作统一入口：会话 CSRF Token 过期（`csrf_token_mismatch`）时，
-  /// 重新从 `/api` 拉取一次 Token 并自动重试一次，避免登录后稍作停留
-  /// 点赞/评论报错。
+  /// 重新拉取 Token（同时同步服务端轮换后的 Cookie）并自动重试一次。
   Future<ApiDocument> _writeWithCsrfRetry(
     Future<http.Response> Function() perform,
   ) async {
     var res = await perform();
-    if (_isCsrfMismatch(res) && await _refreshCsrfToken()) {
+    if (_isCsrfMismatch(res) && await refreshSession()) {
       res = await perform();
+    }
+    // 重试后仍然不匹配，说明会话本身已失效，继续抛原文只会让人以为是
+    // 偶发 bug，这里给一个能指导操作的提示。
+    if (_isCsrfMismatch(res)) {
+      throw ApiException(
+        '登录状态已过期，请重新登录后再试',
+        statusCode: res.statusCode,
+        code: 'csrf_token_mismatch',
+      );
     }
     return _parse(res);
   }
@@ -207,16 +222,16 @@ class ApiClient {
     return false;
   }
 
-  /// 用当前会话 Cookie 重新获取 CSRF Token。
-  Future<bool> _refreshCsrfToken() async {
+  /// 用当前会话 Cookie 重新获取 CSRF Token，并同步服务端轮换后的
+  /// `flarum_session`。返回 false 表示拿不到 Token。
+  ///
+  /// 登录成功后也调用一次：SSO 回调页的 payload 可能来自上一个会话，
+  /// 先对齐一次可以避免「刚登录就点赞报 csrf_token_mismatch」。
+  Future<bool> refreshSession() async {
     final cookie = _sessionCookie;
     if (cookie == null || cookie.isEmpty) return false;
     final token = await fetchCsrfToken(cookie);
-    if (token != null && token.isNotEmpty) {
-      _csrfToken = token;
-      return true;
-    }
-    return false;
+    return token != null && token.isNotEmpty;
   }
 
   /// 账号密码登录（Flarum /api/token）。
@@ -264,9 +279,12 @@ class ApiClient {
     _csrfToken = null;
   }
 
-  /// 通过已登录的会话 Cookie 请求 `/api`，获取本次会话的 CSRF Token。
-  /// 返回 null 表示获取失败。
+  /// 通过已登录的会话 Cookie 请求 `/api`，获取本次会话的 CSRF Token，
+  /// 并同步服务端轮换后的 `flarum_session`。返回 null 表示获取失败。
   Future<String?> fetchCsrfToken(String cookie) async {
+    if (_sessionCookie == null || _sessionCookie!.isEmpty) {
+      _sessionCookie = cookie;
+    }
     try {
       final res = await _client.get(
         Uri.parse(AppConfig.apiUrl),
@@ -275,9 +293,48 @@ class ApiClient {
           'Cookie': cookie,
         },
       ).timeout(const Duration(seconds: 20));
+      _syncSessionFromResponse(res);
       return res.headers['x-csrf-token'];
     } catch (_) {
       return null;
+    }
+  }
+
+  /// 从 `/api` 响应头同步会话：`Set-Cookie` 里的新 `flarum_session`
+  /// 与 `X-CSRF-Token` 必须成对更新，否则下次写操作仍会被判为
+  /// `csrf_token_mismatch`。
+  void _syncSessionFromResponse(http.Response res) {
+    var changed = false;
+
+    final setCookie = res.headers['set-cookie'] ?? '';
+    final match = RegExp(r'flarum_session=([^;,\s]+)').firstMatch(setCookie);
+    if (match != null) {
+      final value = match.group(1)!;
+      final current = _sessionCookie ?? '';
+      if (!current.contains('flarum_session=$value')) {
+        if (current.contains('flarum_session=')) {
+          _sessionCookie = current.replaceAll(
+            RegExp(r'flarum_session=[^;]*'),
+            'flarum_session=$value',
+          );
+        } else {
+          _sessionCookie = current.isEmpty
+              ? 'flarum_session=$value'
+              : '$current; flarum_session=$value';
+        }
+        changed = true;
+      }
+    }
+
+    final token = res.headers['x-csrf-token'];
+    if (token != null && token.isNotEmpty && token != _csrfToken) {
+      _csrfToken = token;
+      changed = true;
+    }
+
+    final cookie = _sessionCookie;
+    if (changed && cookie != null && cookie.isNotEmpty) {
+      onSessionRefreshed?.call(cookie, _csrfToken);
     }
   }
 

@@ -33,6 +33,9 @@ class AuthState extends ChangeNotifier {
   bool isIgnored(String userId) => _ignoredUserIds.contains(userId);
 
   Future<void> load() async {
+    // 服务端轮换 Cookie / CSRF Token 时同步落盘，否则下次启动会用
+    // 「旧 Cookie + 新 Token」的错配组合，所有写操作都会 csrf_token_mismatch。
+    ApiClient.instance.onSessionRefreshed = _persistRefreshedSession;
     final prefs = await SharedPreferences.getInstance();
     _token = prefs.getString(AppConfig.kToken);
     _userId = prefs.getString(AppConfig.kUserId);
@@ -50,6 +53,10 @@ class AuthState extends ChangeNotifier {
 
   Future<void> login(String identification, String password) async {
     final result = await ApiClient.instance.login(identification, password);
+    // 账号密码登录走 API Token，不需要 CSRF；清掉可能残留的 SSO 会话，
+    // 避免同时携带过期 Cookie 导致写操作被判 csrf_token_mismatch。
+    ApiClient.instance.setSession(null, null);
+    _sessionCookie = null;
     _token = result.token;
     _userId = result.userId;
     _username = identification;
@@ -57,6 +64,8 @@ class AuthState extends ChangeNotifier {
     await prefs.setString(AppConfig.kToken, result.token);
     await prefs.setString(AppConfig.kUserId, result.userId);
     await prefs.setString(AppConfig.kUsername, identification);
+    await prefs.remove(AppConfig.kSessionCookie);
+    await prefs.remove(AppConfig.kCsrfToken);
     notifyListeners();
   }
 
@@ -86,7 +95,24 @@ class AuthState extends ChangeNotifier {
     }
     if (avatarUrl != null)
       await prefs.setString(AppConfig.kAvatarUrl, avatarUrl);
+
+    // 对齐一次会话：SSO 回调页的 payload 可能属于上一个会话，
+    // 立刻用 Cookie 换取当前会话的 CSRF Token，避免首次点赞/回复失败。
+    await ApiClient.instance.refreshSession();
     notifyListeners();
+  }
+
+  /// 服务端轮换会话时落盘，保证重启后 Cookie 与 CSRF Token 仍然配对。
+  Future<void> _persistRefreshedSession(
+    String cookie,
+    String? csrfToken,
+  ) async {
+    _sessionCookie = cookie;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(AppConfig.kSessionCookie, cookie);
+    if (csrfToken != null && csrfToken.isNotEmpty) {
+      await prefs.setString(AppConfig.kCsrfToken, csrfToken);
+    }
   }
 
   Future<void> logout() async {
