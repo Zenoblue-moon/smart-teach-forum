@@ -116,6 +116,16 @@ class _DiscussionPageState extends State<DiscussionPage> {
   double _lastMaxExtent = 0;
   int _lastPostCount = 0;
 
+  /// 滚动位置的「内容锚点」：视口顶部附近的那一楼，以及它当时的屏幕 Y。
+  ///
+  /// 列表高度是惰性估算出来的，未构建的楼层被滑过时才用真实高度替换，
+  /// 总量一变，同一个 pixels 就指向了别的内容。与其去堵每一处高度变化，
+  /// 不如记住「屏幕上正对着的是哪一楼」，一旦发现它跑偏就拉回来。
+  int? _anchorFloor;
+  double _anchorOffset = 0;
+  double _anchorPixels = 0;
+  bool _restoringAnchor = false;
+
   @override
   void initState() {
     super.initState();
@@ -257,6 +267,8 @@ class _DiscussionPageState extends State<DiscussionPage> {
     _lastMaxExtent = maxExtent;
     _lastPostCount = _posts.length;
 
+    _trackAnchor(position);
+
     if (pixels >= position.maxScrollExtent - 400) {
       _loadMore();
     }
@@ -273,6 +285,78 @@ class _DiscussionPageState extends State<DiscussionPage> {
       setState(() => _showAppBarTitle = shouldShow);
     }
     _updateCurrentFloor();
+  }
+
+  /// 记录「视口顶部正对着哪一楼」，并在列表高度变化后把它拉回原位。
+  ///
+  /// 这是对「复位」最直接的兜底：不管高度是被懒构建重算、图片撑开还是
+  /// 分页补偿弄乱的，只要用户正在看的那一楼还在，就把它放回原来的屏幕
+  /// 位置。用户手指按着的时候只更新基准、不动位置，避免和手势抢。
+  void _trackAnchor(ScrollPosition position) {
+    if (_restoringAnchor) return;
+    final dragging =
+        position.activity.runtimeType.toString() == 'DragScrollActivity';
+
+    final viewportBox =
+        position.context.storageContext.findRenderObject() as RenderBox?;
+    if (viewportBox == null || !viewportBox.attached) return;
+    final viewportTop = viewportBox.localToGlobal(Offset.zero).dy;
+
+    // 取「顶部已经越过视口上沿的最后一楼」，它才是此刻贴着视口顶部的那层。
+    int? found;
+    double foundTop = 0;
+    for (final n in _sortedFloors) {
+      final ctx = _keys[n]?.currentContext;
+      if (ctx == null) continue;
+      final box = ctx.findRenderObject() as RenderBox?;
+      if (box == null || !box.attached || !box.hasSize) continue;
+      final top = box.localToGlobal(Offset.zero).dy;
+      if (top <= viewportTop + 1) {
+        found = n;
+        foundTop = top;
+      }
+    }
+    if (found == null) return;
+    final offset = foundTop - viewportTop;
+
+    if (dragging) {
+      _anchorFloor = found;
+      _anchorOffset = offset;
+      _anchorPixels = position.pixels;
+      return;
+    }
+
+    final prev = _anchorFloor;
+    final prevOffset = _anchorOffset;
+    final prevPixels = _anchorPixels;
+    _anchorFloor = found;
+    _anchorOffset = offset;
+    _anchorPixels = position.pixels;
+
+    // 还是同一楼、滚动偏移也没被用户改过，屏幕位置却变了：
+    // 只可能是总高度重算把这一楼挪了位置。
+    //
+    // 必须同时比对 pixels，否则正常的惯性滑动也会满足「同一楼 + offset
+    // 变化」，每次都被拉回去，等于把用户的手势按住不让滑。
+    final pixelsMoved = (position.pixels - prevPixels).abs();
+    if (prev == found && pixelsMoved < 1) {
+      final drift = offset - prevOffset;
+      if (drift.abs() > 8) {
+        _restoringAnchor = true;
+        _expectingJump = true;
+        position.jumpTo(
+          (position.pixels + drift).clamp(0.0, position.maxScrollExtent),
+        );
+        AppLogger.instance.i(
+          'scroll',
+          '锚点纠偏 ${drift.toStringAsFixed(0)}px',
+          detail: 'floor=$found offset=${offset.toStringAsFixed(0)}',
+        );
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _restoringAnchor = false;
+        });
+      }
+    }
   }
 
   /// 楼层号升序缓存，key 数量变化（翻页）时才重排。
@@ -347,6 +431,13 @@ class _DiscussionPageState extends State<DiscussionPage> {
     // 已有内容时改为后台静默刷新，列表保持挂载，位置自然不动。
     // 用「跑过没有」而不是「列表空不空」判断：换页过程中列表会瞬时为空。
     final firstLoad = !_loadDone;
+    AppLogger.instance.i(
+      'discussion_page',
+      firstLoad ? '_load 开始（首次）' : '_load 开始（静默刷新）',
+      detail: 'posts=${_posts.length} '
+          'first=${_posts.isNotEmpty ? _posts.first.number : "-"} '
+          'pixels=${_scroll.hasClients ? _scroll.position.pixels.toStringAsFixed(0) : "-"}',
+    );
     if (firstLoad) {
       setState(() {
         _loading = true;
