@@ -427,7 +427,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
       if (firstLoad && target != null && target > 1) {
         await _jumpToFloor(widget.discussionId, target);
       }
-      AppLogger.instance.info(
+      AppLogger.instance.i(
         'discussion_page',
         firstLoad ? '首次加载完成' : '后台刷新完成',
         detail: '楼层 $firstN-$lastN / 共 $total，'

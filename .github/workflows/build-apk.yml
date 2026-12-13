@@ -47,12 +47,16 @@ jobs:
           key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
           restore-keys: gradle-${{ runner.os }}-
 
-      # 构建由 actions/cache 复用（合起来是 Flutter build 自身的产物缓存）；
-      # 合并成一个 step，减少 job 之间的启动开销。
-      - name: 拉取依赖并构建 APK
-        run: |
-          flutter pub get
-          flutter build apk --release
+      - name: 拉取依赖
+        run: flutter pub get
+
+      - name: 静态分析
+        # 只看错误，不阻断构建；分数不达标不影响出包。
+        continue-on-error: true
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: 构建 APK
+        run: flutter build apk --release
 
       - name: 上传 APK
         uses: actions/upload-artifact@v4

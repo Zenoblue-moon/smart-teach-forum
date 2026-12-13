@@ -1104,7 +1104,7 @@ class NotificationItem {
       }
     } catch (e, s) {
       AppLogger.instance.swallow('models', 'nameFor', e, s);
-      }
+    }
     return null;
   }
 
