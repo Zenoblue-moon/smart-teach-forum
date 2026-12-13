@@ -1743,21 +1743,29 @@ class _WarningBanner extends StatelessWidget {
                   color: scheme.error,
                 ),
               ),
-              if (totalStrikes > 0) ...[
-                const SizedBox(width: 8),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                  decoration: BoxDecoration(
-                    color: scheme.error.withOpacity(0.14),
-                    borderRadius: BorderRadius.circular(5),
-                  ),
-                  child: Text(
-                    '记 $totalStrikes 点',
-                    style: TextStyle(fontSize: 10, color: scheme.error),
+              // 记分是累计概念：0 分（口头提醒 / 未扣分）同样有信息量，
+              // 所以不做隐藏，始终显示，避免用户以为没有记录。
+              const SizedBox(width: 8),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: BoxDecoration(
+                  color: (totalStrikes > 0
+                          ? scheme.error
+                          : scheme.onSurfaceVariant)
+                      .withOpacity(0.14),
+                  borderRadius: BorderRadius.circular(5),
+                ),
+                child: Text(
+                  '记 $totalStrikes 分',
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: totalStrikes > 0
+                        ? scheme.error
+                        : scheme.onSurfaceVariant,
                   ),
                 ),
-              ],
+              ),
             ],
           ),
           for (final w in shown) ...[

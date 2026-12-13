@@ -103,8 +103,31 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('站务警告'), findsOneWidget);
-    expect(find.text('记 2 点'), findsOneWidget);
+    expect(find.text('记 2 分'), findsOneWidget);
     expect(find.textContaining('请注意言辞'), findsOneWidget);
+  });
+
+  testWidgets('记 0 分的警告同样显示记分', (tester) async {
+    final post = _post(
+      warnings: [
+        {
+          'id': '901',
+          'attributes': {
+            'strikes': 0,
+            'public_comment': '<p>口头提醒</p>',
+            'createdAt': '2026-12-02T10:00:00+00:00',
+            'hiddenAt': null,
+          },
+        }
+      ],
+    );
+
+    await tester.pumpWidget(_wrap(_tile(post)));
+    await tester.pumpAndSettle();
+
+    expect(find.text('站务警告'), findsOneWidget);
+    expect(find.text('记 0 分'), findsOneWidget);
+    expect(find.textContaining('口头提醒'), findsOneWidget);
   });
 
   testWidgets('无警告时不会出现警告条', (tester) async {
