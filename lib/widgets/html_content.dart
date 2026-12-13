@@ -1090,10 +1090,6 @@ class _DetailsBlockState extends State<_DetailsBlock> {
         decoration: BoxDecoration(
           color: scheme.primary.withOpacity(0.06),
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: scheme.outline.withOpacity(0.55),
-            width: 0.6,
-          ),
         ),
         clipBehavior: Clip.antiAlias,
         child: Column(
