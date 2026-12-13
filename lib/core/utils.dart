@@ -1432,23 +1432,29 @@ List<String> extractImageUrls(String html) {
   return urls;
 }
 
+/// Flarum 楼层引用提及：`@"username"#p123`。
+final RegExp _reMentionPost = RegExp(r'@("|&quot;)([^"&]+)\1#p(\d+)');
+
+/// Flarum 用户提及：`@"username"`。
+final RegExp _reMentionUser = RegExp(r'@("|&quot;)([^"&]+)\1');
+
 /// 把用户输入的 Markdown 转成 HTML，供回复框下的实时预览使用。
 ///
 /// 论坛正文由 s9e TextFormatter 渲染（Markdown + BBCode 混合），本地没法
 /// 100% 复刻，这里用标准 Markdown 引擎覆盖工具栏支持的常用语法（粗体、
 /// 斜体、删除线、代码、引用、链接、图片、列表、标题、代码块）。Flarum
-/// 特有的楼层/用户提及（`@"xxx"#p123`、`@xxx`）在预览里按原文显示。
+/// 特有的楼层/用户提及（`@"xxx"#p123`、`@"xxx"`）也会渲染成提及样式，
+/// 不再是一串干巴巴的原文。
 String markdownToHtml(String text) {
   if (text.trim().isEmpty) return '';
   try {
-    // 让 @提及不被 Markdown 引擎当作链接/转义吃掉：先按字面保留，转换完
-    // 再还原。这里不转换成可点击链接，预览只求「看起来像正文」。
     // 用 GitHub 风格扩展集，额外支持删除线 / 表格 / 自动链接，更贴近论坛
     // s9e TextFormatter 的实际渲染。
-    return md.markdownToHtml(
+    final html = md.markdownToHtml(
       text,
       extensionSet: md.ExtensionSet.gitHubFlavored,
     );
+    return _renderMentions(html);
   } catch (_) {
     // 引擎异常时退化为纯文本，预览至少不空白。
     final esc = text
@@ -1457,4 +1463,21 @@ String markdownToHtml(String text) {
         .replaceAll('>', '&gt;');
     return '<p>${esc.replaceAll('\n', '<br>')}</p>';
   }
+}
+
+/// 把 Markdown 输出里的 Flarum 提及还原成可点击样式：
+///   `@"username"#p123` → 楼层引用（渲染成「回复图标 + 昵称」）
+///   `@"username"`      → 用户提及链接（渲染成 @昵称）
+String _renderMentions(String html) {
+  // 先处理带楼层引用的形式，替换后不再含 `@"…"` 前缀，避免和纯用户提及重复。
+  var out = html.replaceAllMapped(_reMentionPost, (m) {
+    final name = m.group(2) ?? '';
+    final num = m.group(3) ?? '';
+    return '<a class="PostMention" href="/d/0/$num" data-id="$num">@$name</a>';
+  });
+  out = out.replaceAllMapped(_reMentionUser, (m) {
+    final name = m.group(2) ?? '';
+    return '<a class="UserMention" href="/u/$name">@$name</a>';
+  });
+  return out;
 }

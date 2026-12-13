@@ -9,6 +9,7 @@ import '../../core/models.dart';
 import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
 import '../../widgets/markdown_editor.dart';
+import '../../widgets/markdown_preview.dart';
 import '../../widgets/tag_chip.dart';
 import '../auth/web_login_page.dart';
 
@@ -341,6 +342,8 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
           ],
           const SizedBox(height: 16),
           MarkdownEditor(controller: _contentCtrl, hint: '正文（支持 Markdown）…'),
+          // 实时预览：输入内容后即时渲染成正文样式。
+          MarkdownPreview(controller: _contentCtrl),
           const SizedBox(height: 24),
         ],
       ),

@@ -20,7 +20,10 @@ import '../core/services/forum_service.dart';
 ///
 /// 颜色取自当前 [ColorScheme]，自动适配深浅色与 6 套主题预设。
 class CheckinBanner extends StatefulWidget {
-  const CheckinBanner({Key? key}) : super(key: key);
+  const CheckinBanner({Key? key, this.onVisibilityChanged}) : super(key: key);
+
+  /// 横幅可见性变化时回调：轮播容器据此决定要不要轮播签到页。
+  final ValueChanged<bool>? onVisibilityChanged;
 
   @override
   State<CheckinBanner> createState() => _CheckinBannerState();
@@ -37,6 +40,9 @@ class _CheckinBannerState extends State<CheckinBanner> {
 
   /// 上一次 build 看到的登录状态：用来发现「刚登录 / 刚退出」。
   bool? _lastLoggedIn;
+
+  /// 上次通知给外部的可见性，避免重复回调。
+  bool? _lastNotifiedVisible;
 
   @override
   void initState() {
@@ -159,6 +165,16 @@ class _CheckinBannerState extends State<CheckinBanner> {
         auth.isLoggedIn &&
         user != null &&
         (canCheckin || checkedIn);
+
+    if (_lastNotifiedVisible != visible) {
+      _lastNotifiedVisible = visible;
+      final notify = widget.onVisibilityChanged;
+      if (notify != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) notify(visible);
+        });
+      }
+    }
 
     return AnimatedSize(
       duration: const Duration(milliseconds: 450),

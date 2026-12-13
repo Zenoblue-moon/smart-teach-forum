@@ -5,13 +5,13 @@ import '../../core/models.dart';
 import '../../core/services/app_state.dart';
 import '../../widgets/checkin_banner.dart';
 import '../../widgets/discussion_list.dart';
-import '../../widgets/forum_overview_card.dart';
+import '../../widgets/home_carousel.dart';
 import '../../widgets/user_avatar.dart';
 import '../auth/web_login_page.dart';
 import '../checkin/checkin_sheet.dart';
 import '../compose/compose_discussion_page.dart';
 import '../discussion/super_sticky_page.dart';
-import '../profile/profile_page.dart';
+import '../profile/user_page.dart';
 import '../search/search_page.dart';
 
 /// 首页：最新 / 最热 / 最近回复 讨论流。
@@ -47,6 +47,9 @@ class _HomePageState extends State<HomePage>
     // 上滑，也只会被标题栏盖住。
     final banner =
         settings.showCheckinBanner ? const CheckinBanner() : null;
+    // 论坛信息入口 + 签到横幅合成轮播，只挂在「最新」Tab（其余 Tab
+    // 继续用独立签到横幅，避免每个 Tab 各起一个轮播计时器）。
+    final carousel = HomeCarousel(showCheckin: settings.showCheckinBanner);
     return Scaffold(
       // 标题栏与三个 Tab 固定在顶部：往下翻时只有列表（含顶部横幅）向上
       // 滚走，不再是整段头部折叠。NestedScrollView 让三个 Tab 共用同一段
@@ -77,13 +80,19 @@ class _HomePageState extends State<HomePage>
                   onPressed: () => showCheckinSheet(context),
                 ),
               ],
-              bottom: TabBar(
-                controller: _tabController,
-                tabs: const [
-                  Tab(text: '最新'),
-                  Tab(text: '最热'),
-                  Tab(text: '最近回复'),
-                ],
+              bottom: PreferredSize(
+                preferredSize: const Size.fromHeight(kTextTabBarHeight + 10),
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: TabBar(
+                    controller: _tabController,
+                    tabs: const [
+                      Tab(text: '最新'),
+                      Tab(text: '最热'),
+                      Tab(text: '最近回复'),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -95,9 +104,7 @@ class _HomePageState extends State<HomePage>
                   sort: '-createdAt',
                   showTags: settings.showDiscussionTags,
                   overlapHandle: handle,
-                  // 论坛概览只挂在「最新」Tab：概览数据要发网络请求，
-                  // 三个 Tab 各挂一份会重复请求三次。
-                  header: _withOverview(banner),
+                  header: carousel,
                 )),
             _tab((handle) => DiscussionList(
                   sort: '-commentCount',
@@ -124,15 +131,6 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  /// 签到横幅（可选）+ 论坛概览卡片组合成列表顶部内容。
-  Widget? _withOverview(Widget? banner) {
-    if (banner == null) return const ForumOverviewCard();
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [banner, const ForumOverviewCard()],
-    );
-  }
-
   /// TabBarView 的每个子页都要拿到折叠头部的重叠量，否则列表首条会被
   /// 固定的标题栏盖住。
   Widget _tab(Widget Function(SliverOverlapAbsorberHandle) build) {
@@ -155,7 +153,7 @@ class _TopAvatar extends StatelessWidget {
     final loggedIn = auth.isLoggedIn;
     final user = loggedIn
         ? ForumUser.fromJson(<String, dynamic>{
-            'id': auth.userId ?? 'me',
+            'id': auth.userId ?? '',
             'attributes': <String, dynamic>{
               'username': auth.username ?? '',
               'displayName': auth.displayName ?? '',
@@ -168,11 +166,14 @@ class _TopAvatar extends StatelessWidget {
       child: InkWell(
         customBorder: const CircleBorder(),
         onTap: () {
+          if (!loggedIn) {
+            Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const WebLoginPage()),
+            );
+            return;
+          }
           Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) =>
-                  loggedIn ? const ProfilePage() : const WebLoginPage(),
-            ),
+            MaterialPageRoute(builder: (_) => UserPage(user: user!)),
           );
         },
         child: user != null

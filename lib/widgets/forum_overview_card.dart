@@ -62,7 +62,6 @@ class _ForumOverviewCardState extends State<ForumOverviewCard> {
       decoration: BoxDecoration(
         color: scheme.surface,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: scheme.outline.withOpacity(0.35)),
         boxShadow: [
           BoxShadow(
             color: scheme.onSurface.withOpacity(0.04),

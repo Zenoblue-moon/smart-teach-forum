@@ -1,5 +1,3 @@
-import 'dart:ui' show ImageFilter;
-
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,7 +8,6 @@ import '../../core/follow_level.dart';
 import '../../core/models.dart';
 import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
-import '../../core/services/image_cache.dart';
 import '../../core/user_group_cache.dart';
 import '../../core/utils.dart';
 import '../../widgets/discussion_list.dart';
@@ -279,7 +276,7 @@ class _UserPageState extends State<UserPage>
                 expandedHeight: 440,
                 elevation: innerBoxIsScrolled ? 4 : 0,
                 backgroundColor: scheme.primary,
-                foregroundColor: scheme.onPrimary,
+                foregroundColor: Colors.white,
                 title: AnimatedOpacity(
                   opacity: innerBoxIsScrolled ? 1 : 0,
                   duration: const Duration(milliseconds: 200),
@@ -305,7 +302,7 @@ class _UserPageState extends State<UserPage>
                     IconButton(
                       icon: Icon(
                         ignored ? Icons.person_add_alt_1 : Icons.block,
-                        color: scheme.onPrimary,
+                        color: Colors.white,
                       ),
                       tooltip: ignored ? '取消屏蔽' : '屏蔽此用户',
                       onPressed: () => _toggleIgnore(u, ignored),
@@ -316,61 +313,16 @@ class _UserPageState extends State<UserPage>
                     onPressed: _showFeedSheet,
                   ),
                 ],
-                // 上滑折叠封面时，背景视差收起（跟随滚动减小高度）并逐渐
-                // 模糊、压一层主色，标题与 Tab 才不会压在花花绿绿的截图上。
-                // FlexibleSpaceBar(parallax) 让背景跟着折叠上移，而不是固定
-                // 钉在原处；模糊用 ImageFiltered 作用在背景自身，与
-                // NestedScrollView 的绘制顺序无关。
                 flexibleSpace: FlexibleSpaceBar(
                   collapseMode: CollapseMode.parallax,
-                  background: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final topPad = MediaQuery.of(context).padding.top;
-                      final collapsed =
-                          topPad + kToolbarHeight + kTextTabBarHeight;
-                      final span = 440.0 - collapsed;
-                      final p = span <= 0
-                          ? 1.0
-                          : ((440.0 - constraints.maxHeight) / span)
-                              .clamp(0.0, 1.0);
-                      // 前半段保持封面清晰，后半段才开始糊，避免刚滑就糊掉。
-                      final t = ((p - 0.55) / 0.45).clamp(0.0, 1.0);
-                      final sigma = 22 * Curves.easeInCubic.transform(t);
-                      final background = _buildHeaderBackground(u);
-                      return Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          if (sigma > 0.05)
-                            ImageFiltered(
-                              imageFilter: ImageFilter.blur(
-                                sigmaX: sigma,
-                                sigmaY: sigma,
-                                tileMode: TileMode.mirror,
-                              ),
-                              child: background,
-                            )
-                          else
-                            background,
-                          if (t > 0)
-                            ColoredBox(
-                              color: scheme.primary.withOpacity(0.72 * t),
-                            ),
-                        ],
-                      );
-                    },
-                  ),
+                  background: _buildHeaderBackground(u),
                 ),
                 bottom: TabBar(
                   controller: _tab,
                   isScrollable: true,
-                  // 对齐网页端：第一个 tab 紧贴头像左边缘（约 16px），
-                  // 右侧留出等量空白，不再额外往右偏。
-                  padding: const EdgeInsets.only(left: 4, right: 4),
-                  labelPadding:
-                      const EdgeInsets.symmetric(horizontal: 16),
-                  labelColor: scheme.onPrimary,
-                  unselectedLabelColor: scheme.onPrimary.withOpacity(0.7),
-                  indicatorColor: scheme.onPrimary,
+                  labelColor: Colors.white,
+                  unselectedLabelColor: Colors.white70,
+                  indicatorColor: Colors.white,
                   tabs: const [
                     Tab(text: '回复'),
                     Tab(text: '主题'),
@@ -451,7 +403,6 @@ class _UserPageState extends State<UserPage>
                 cover.isNotEmpty
                     ? CachedNetworkImage(
                         imageUrl: cover,
-                        cacheManager: AppImageCache.manager,
                         fit: BoxFit.cover,
                         placeholder: (_, __) => _coverPlaceholder(scheme),
                         errorWidget: (_, __, ___) => _coverPlaceholder(scheme),
@@ -479,8 +430,6 @@ class _UserPageState extends State<UserPage>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
-                  // 没有徽章等附加信息时，右侧文字块会比头像矮；居中后
-                  // 姓名自然下移到头像中线，不再在下方留出一块空白。
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
                     UserAvatar(user: u, radius: 26),
@@ -489,25 +438,14 @@ class _UserPageState extends State<UserPage>
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Row(
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  u.displayName.isNotEmpty
-                                      ? u.displayName
-                                      : (u.username.isNotEmpty
-                                          ? u.username
-                                          : '用户'),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                      fontSize: 19,
-                                      fontWeight: FontWeight.bold),
-                                ),
-                              ),
-                              // 身份图标已经画在头像右下角（全局统一），
-                              // 名字右侧不再重复一遍。
-                            ],
+                          Text(
+                            u.displayName.isNotEmpty
+                                ? u.displayName
+                                : (u.username.isNotEmpty ? u.username : '用户'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 19, fontWeight: FontWeight.bold),
                           ),
                           if (u.username.isNotEmpty &&
                               u.username != u.displayName) ...[
@@ -806,9 +744,14 @@ class _BadgeTile extends StatelessWidget {
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
           color: bgColor != null
-              ? Color(bgColor).withOpacity(0.16)
-              : scheme.primary.withOpacity(0.10),
+              ? Color(bgColor).withOpacity(0.12)
+              : scheme.primary.withOpacity(0.06),
           borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: bgColor != null
+                ? Color(bgColor).withOpacity(0.5)
+                : Colors.black12,
+          ),
         ),
         child: Row(
           children: [
@@ -826,7 +769,6 @@ class _BadgeTile extends StatelessWidget {
                   ? ClipOval(
                       child: CachedNetworkImage(
                         imageUrl: resolveAssetUrl(img),
-                        cacheManager: AppImageCache.manager,
                         width: 44,
                         height: 44,
                         fit: BoxFit.cover,
