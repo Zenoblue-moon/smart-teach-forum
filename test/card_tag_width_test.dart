@@ -183,7 +183,7 @@ void main() {
     );
     final nameNatural = naturalWidth(
       longName,
-      const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
+      const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
     );
     expect(namePara.size.width, lessThan(nameNatural - 1),
         reason: '名字放不下才省略');

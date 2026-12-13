@@ -64,9 +64,8 @@ class DiscussionCard extends StatelessWidget {
         children: [
           Padding(
             // 上下留白比早先更宽松：首页卡片此前偏扁，标题、摘要、底栏
-            // 挤在一起；底部仍要留出时间戳（10px）的位置，所以下边距
-            // 比上边距多 6。
-            padding: const EdgeInsets.fromLTRB(16, 17, 16, 23),
+            // 挤在一起。时间已经并进作者块，底部不用再单独留位置。
+            padding: const EdgeInsets.fromLTRB(16, 17, 16, 17),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -115,14 +114,14 @@ class DiscussionCard extends StatelessWidget {
                   ),
                 ],
                 const SizedBox(height: 12),
-                // 一条不折行的底栏：头像 · 名字 ……… 板块 · 评论 · 浏览
+                // 一条不折行的底栏：头像 +（名字 / 时间）……… 板块 · 评论 · 浏览
                 //
-                // 名字占满左侧剩余宽度：放得下就完整显示，放不下才省略；
-                // 板块和数据一起靠右，跟浏览量共用同一条右边线收尾。
-                // 时间不在这条线上，它挪到了卡片右下角（Stack 里的 Positioned）。
+                // 作者块改成上下两行：名字在上、时间紧贴其下，头像居左、
+                // 与这两行整体垂直居中（和论坛原版的信息层级一致）。
+                // 板块和数据继续收在行末，跟浏览量共用同一条右边线。
                 LayoutBuilder(
                   builder: (context, constraints) {
-                    // 这一行要分给：头像、名字、板块胶囊、AI 图标、两枚数据块
+                    // 这一行要分给：头像、名字块、板块胶囊、AI 图标、两枚数据块
                     // 以及它们之间的间距。以前这些是按 130 / 34 拍脑袋估的，
                     // 带 AI 标的帖子在 360 宽屏上只剩 60px 给板块，「综合辅助
                     // 工具」被截成「综合辅…」。现在按实际字号量一遍：数字宽度、
@@ -138,7 +137,10 @@ class DiscussionCard extends StatelessWidget {
                         (boardTag ?? childTag) != null;
                     final hasAi = showTags && aiTag != null;
 
-                    final leading = discussion.author != null ? 32.0 : 0.0;
+                    const avatarSize = 36.0;
+                    const avatarGap = 10.0;
+                    final leading =
+                        discussion.author != null ? avatarSize + avatarGap : 0.0;
                     final metricsW =
                         _metricWidth(discussion.commentCount, scale, family) +
                             4 +
@@ -166,21 +168,41 @@ class DiscussionCard extends StatelessWidget {
                                 BorderRadius.circular(AppTokens.radiusPill),
                             child: UserAvatar(
                               user: discussion.author!,
-                              radius: 12,
+                              radius: avatarSize / 2,
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: avatarGap),
                         ],
                         Expanded(
-                          child: Text(
-                            discussion.author?.displayName ?? '未知用户',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w500,
-                              color: scheme.onSurfaceVariant,
-                            ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                discussion.author?.displayName ?? '未知用户',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: scheme.onSurface,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                timeAgo(discussion.lastPostedAt ??
+                                    discussion.createdAt),
+                                key: const ValueKey('card-time'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  height: 1.2,
+                                  color: scheme.onSurfaceVariant
+                                      .withOpacity(0.7),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                         // 板块靠右：这一行宽度有限，只放一枚，默认主版
@@ -227,22 +249,6 @@ class DiscussionCard extends StatelessWidget {
                   },
                 ),
               ],
-            ),
-          ),
-          // 时间戳：落在左下角的底边距里，左边与作者名对齐
-          // （16 内边距 + 32 头像 + 10 间距），不跟底栏抢宽度。
-          // 底边距里略微上提，让它与底栏之间松一点、不显得贴边。
-          Positioned(
-            left: discussion.author != null ? 48 : 16,
-            bottom: 8,
-            child: Text(
-              timeAgo(discussion.lastPostedAt ?? discussion.createdAt),
-              key: const ValueKey('card-time'),
-              style: TextStyle(
-                fontSize: 10,
-                height: 1,
-                color: scheme.onSurfaceVariant.withOpacity(0.62),
-              ),
             ),
           ),
           // 置顶：左上角一枚图钉，取代原来的「置顶 / 板块置顶」文字胶囊。

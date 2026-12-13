@@ -13,6 +13,7 @@ import 'package:smart_teach_client/core/services/app_state.dart';
 import 'package:smart_teach_client/features/home/home_page.dart';
 import 'package:smart_teach_client/widgets/discussion_card.dart';
 import 'package:smart_teach_client/widgets/tag_chip.dart';
+import 'package:smart_teach_client/widgets/user_avatar.dart';
 
 /// 用真实接口抓下来的 /discussions 响应喂给首页，验证「板块胶囊一定看得见」。
 void main() {
@@ -180,29 +181,37 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('时间在左下角，回复 / 浏览固定收在行末', (tester) async {
+  testWidgets('作者块：头像居左，名字在上、时间紧贴其下', (tester) async {
     final settings = SettingsState();
     await pumpHome(tester, settings);
 
     final card = tester.getRect(find.byType(DiscussionCard).first);
+    final name = tester.getRect(find.text('HeyCrab3').first);
     final time = tester.getRect(find.byKey(const ValueKey('card-time')).first);
+    final avatar = tester.getRect(find.descendant(
+      of: find.byType(DiscussionCard).first,
+      matching: find.byType(UserAvatar),
+    ));
 
-    // 贴着卡片底边、左边与作者名对齐
-    expect(card.bottom - time.bottom, lessThan(12), reason: '时间应贴卡片底部');
-    final authorName = tester.getRect(find.text('HeyCrab3').first);
-    expect((time.left - authorName.left).abs(), lessThan(2),
-        reason: '时间左边缘应与作者名对齐（time=${time.left} name=${authorName.left}）');
-    expect(time.top, greaterThan(card.center.dy), reason: '时间在下半部分');
+    // 头像在名字左侧，且比名字块更高（两块信息垂直居中对着头像）
+    expect(avatar.right, lessThan(name.left));
+    expect(avatar.height, greaterThan(name.height));
 
-    // 数据图标在右半区
+    // 时间在名字正下方，左边缘与名字对齐，间距很紧
+    expect((time.left - name.left).abs(), lessThan(1.5),
+        reason: 'time=${time.left} name=${name.left}');
+    expect(time.top, greaterThanOrEqualTo(name.bottom - 0.5));
+    expect(time.top - name.bottom, lessThan(6), reason: '时间要紧贴名字');
+    expect(time.bottom, lessThan(card.bottom));
+
+    // 数据图标仍在右半区、收在行末
     final comment =
         tester.getRect(find.byIcon(Icons.chat_bubble_outlined).first);
     final views = tester.getRect(find.byIcon(Icons.visibility_outlined).first);
     expect(comment.center.dx, greaterThan(card.center.dx));
     expect(views.right, greaterThan(comment.right));
     expect(card.right - views.right, lessThan(60), reason: '浏览数应贴在行末');
-    // 时间在数据下面一行，不能压到数据上
-    expect(time.top, greaterThan(views.bottom), reason: '时间与底栏不能重叠');
+    expect(time.right, lessThan(comment.left), reason: '时间不能压到数据上');
     expect(tester.takeException(), isNull);
   });
 }
