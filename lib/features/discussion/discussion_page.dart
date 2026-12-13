@@ -126,11 +126,14 @@ class _DiscussionPageState extends State<DiscussionPage> {
 
   void _onScroll() {
     if (!_scroll.hasClients) return;
-    final pixels = _scroll.position.pixels;
-    if (pixels >= _scroll.position.maxScrollExtent - 400) {
+    final position = _scroll.position;
+    final pixels = position.pixels;
+    if (pixels >= position.maxScrollExtent - 400) {
       _loadMore();
     }
-    if (pixels < 200) {
+    // 只在真正到顶时才补前文。原来的 200px 阈值在短列表、以及刚加载完
+    // 停在底部的场景下也成立，会误触发向上加载，进而把视口拽走。
+    if (pixels <= 60 && !_loadingMore && !_loadingEarlier) {
       _loadEarlier();
     }
     // 正文标题（约 180px 区域）滚出后顶栏才显示标题，消除顶部重复。
@@ -295,7 +298,6 @@ class _DiscussionPageState extends State<DiscussionPage> {
           .where((p) => (p.number ?? 0) < first && !p.isHiddenPost)
           .toList()
         ..sort((a, b) => (a.number ?? 0).compareTo(b.number ?? 0));
-      final oldFirstKey = _keys[first];
       final beforeMax =
           _scroll.hasClients ? _scroll.position.maxScrollExtent : 0.0;
       final beforePixels = _scroll.hasClients ? _scroll.position.pixels : 0.0;
@@ -305,25 +307,21 @@ class _DiscussionPageState extends State<DiscussionPage> {
         _hasMoreBefore = fresh.isNotEmpty && newFirst > 1;
         _loadingEarlier = false;
       });
-      // 插入到列表顶部后，保持原来正在看的楼层停留在视口内。
+      // 顶部插入内容后，用「可滚动高度增加了多少」来补偿位置：
+      // 插入多少高度就向下平移多少，画面里的内容保持不动。
+      //
+      // 之前用「原第一楼此刻在屏幕上的 y」反推偏移量，当第一楼已经被回收
+      // 或不在视口内时会算出一个很大的正值，clamp 之后正好落在
+      // maxScrollExtent —— 表现就是向上滚一下被强行拽到列表底部。
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !_scroll.hasClients || fresh.isEmpty) return;
-        final ctx = oldFirstKey?.currentContext;
-        final box = ctx?.findRenderObject() as RenderBox?;
-        if (box != null) {
-          final dy = box.localToGlobal(Offset.zero).dy;
-          final delta = dy - 100;
-          if (delta.abs() > 1) {
-            final target = (_scroll.position.pixels + delta)
-                .clamp(0.0, _scroll.position.maxScrollExtent);
-            _scroll.jumpTo(target);
-          }
-        } else {
-          final delta = _scroll.position.maxScrollExtent - beforeMax;
-          if (delta > 0) {
-            _scroll.jumpTo((beforePixels + delta)
-                .clamp(0.0, _scroll.position.maxScrollExtent));
-          }
+        final position = _scroll.position;
+        final grown = position.maxScrollExtent - beforeMax;
+        if (grown <= 0) return;
+        final target =
+            (beforePixels + grown).clamp(0.0, position.maxScrollExtent);
+        if ((target - position.pixels).abs() > 1) {
+          position.jumpTo(target);
         }
       });
     } catch (_) {
