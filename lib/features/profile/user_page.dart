@@ -13,6 +13,7 @@ import '../../core/user_group_cache.dart';
 import '../../core/utils.dart';
 import '../../widgets/discussion_list.dart';
 import '../../widgets/post_list.dart';
+import '../../widgets/nested_collapse_physics.dart';
 import '../../widgets/user_avatar.dart';
 import '../../widgets/user_group_badge.dart';
 import 'ignored_users_page.dart';
@@ -276,6 +277,8 @@ class _UserPageState extends State<UserPage>
 
     return Scaffold(
       body: NestedScrollView(
+        // 头部只在真正滑到最顶部时才展开，避免页面任意位置下拉就弹回封面。
+        physics: const CollapseOnlyAtTopPhysics(),
         headerSliverBuilder: (context, innerBoxIsScrolled) {
           return [
             SliverOverlapAbsorber(

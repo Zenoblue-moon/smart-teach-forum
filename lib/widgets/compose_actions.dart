@@ -32,8 +32,11 @@ class ComposeBarButton extends StatelessWidget {
   /// 可选的左侧图标。传了就不再显示文字，用于纯图标按钮。
   final IconData? icon;
 
-  /// 统一高度。比原来的 34 收窄，顶栏看起来不那么笨重。
-  static const double height = 30;
+  /// 统一高度。顶栏按钮只做辅助动作，压到 26 才不显得笨重。
+  ///
+  /// 上一版只收了宽度、高度仍是 30，按钮看起来还是偏厚；这里把高度
+  /// 作为主要尺寸来收，宽度靠左右内边距自然跟随。
+  static const double height = 26;
 
   @override
   Widget build(BuildContext context) {
@@ -60,16 +63,17 @@ class ComposeBarButton extends StatelessWidget {
 
     final child = busy
         ? SizedBox(
-            width: 14,
-            height: 14,
+            width: 13,
+            height: 13,
             child: CircularProgressIndicator(strokeWidth: 2, color: fg),
           )
         : icon != null
-            ? Icon(icon, size: 17, color: fg)
+            ? Icon(icon, size: 15, color: fg)
             : Text(
                 label,
                 style: TextStyle(
-                  fontSize: 13.5,
+                  fontSize: 12.5,
+                  height: 1.1,
                   fontWeight: FontWeight.w600,
                   color: fg,
                 ),
@@ -85,7 +89,7 @@ class ComposeBarButton extends StatelessWidget {
           borderRadius: radius,
           child: Padding(
             // 有图标时左右留白收紧，避免胶囊过宽。
-            padding: EdgeInsets.symmetric(horizontal: icon != null ? 10 : 14),
+            padding: EdgeInsets.symmetric(horizontal: icon != null ? 8 : 12),
             child: Center(child: child),
           ),
         ),
