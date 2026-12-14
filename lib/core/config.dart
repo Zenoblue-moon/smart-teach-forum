@@ -50,6 +50,12 @@ class AppConfig {
   static const String kCardTagPosition = 'card_tag_position';
   static const String kShowCardExcerpt = 'show_card_excerpt';
   static const String kShowCheckinBanner = 'show_checkin_banner';
+
+  /// 开发者模式：签到横幅强制常驻展开态，便于观察版式。
+  ///
+  /// 只影响自家调试，不改变正常用户看到的形态；关掉即恢复原行为。
+  static const String kDeveloperMode = 'developer_mode';
+
   static const String kCheckinDates = 'checkin_dates';
 
   /// 签到横幅被手动关掉的日期（yyyy-MM-dd），当天不再出现，次日自动恢复。

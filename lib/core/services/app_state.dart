@@ -196,6 +196,7 @@ class SettingsState extends ChangeNotifier {
   CardTagPosition _cardTagPosition = CardTagPosition.bottomRight;
   bool _showCardExcerpt = true;
   bool _showCheckinBanner = true;
+  bool _developerMode = false;
   List<String> _recentSearches = [];
 
   ThemeMode get themeMode => _themeMode;
@@ -213,6 +214,7 @@ class SettingsState extends ChangeNotifier {
   CardTagPosition get cardTagPosition => _cardTagPosition;
   bool get showCardExcerpt => _showCardExcerpt;
   bool get showCheckinBanner => _showCheckinBanner;
+  bool get developerMode => _developerMode;
   List<String> get recentSearches => List.unmodifiable(_recentSearches);
 
   Future<void> load() async {
@@ -248,6 +250,7 @@ class SettingsState extends ChangeNotifier {
     _showCardExcerpt = prefs.getBool(AppConfig.kShowCardExcerpt) ?? true;
     _showCheckinBanner =
         prefs.getBool(AppConfig.kShowCheckinBanner) ?? true;
+    _developerMode = prefs.getBool(AppConfig.kDeveloperMode) ?? false;
     _recentSearches = prefs.getStringList(AppConfig.kRecentSearches) ?? [];
     notifyListeners();
   }
@@ -335,6 +338,13 @@ class SettingsState extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(AppConfig.kShowCheckinBanner, value);
+  }
+
+  Future<void> setDeveloperMode(bool value) async {
+    _developerMode = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(AppConfig.kDeveloperMode, value);
   }
 
   Future<void> addRecentSearch(String query) async {

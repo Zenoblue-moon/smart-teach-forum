@@ -506,6 +506,17 @@ class _ProfilePageState extends State<ProfilePage> {
             },
           ),
           const Divider(height: 1),
+          SwitchListTile(
+            secondary: const Icon(Icons.science_outlined),
+            title: const Text('开发者模式'),
+            subtitle: const Text('签到横幅常驻展开态，便于对版式'),
+            value: settings.developerMode,
+            onChanged: (v) {
+              settings.setDeveloperMode(v);
+              _haptic();
+            },
+          ),
+          const Divider(height: 1),
           ListTile(
             leading: const Icon(Icons.animation),
             title: const Text('页面过渡动画'),

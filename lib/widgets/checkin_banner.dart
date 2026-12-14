@@ -41,12 +41,6 @@ class _CheckinBannerState extends State<CheckinBanner> {
   /// 上一次 build 看到的登录状态：用来发现「刚登录 / 刚退出」。
   bool? _lastLoggedIn;
 
-  /// 点击签到后紧凑态已展示，5 秒后自动收起的标志。
-  bool _autoDismissed = false;
-
-  /// 紧凑态自动关闭计时器。
-  Timer? _compactTimer;
-
   @override
   void initState() {
     super.initState();
@@ -156,6 +150,8 @@ class _CheckinBannerState extends State<CheckinBanner> {
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthState>();
+    final settings = context.watch<SettingsState>();
+    final devMode = settings.developerMode;
     final user = _user;
     final canCheckin = user?.canCheckin ?? false;
     final continuous = user?.totalContinuousCheckIn ?? 0;
@@ -179,6 +175,16 @@ class _CheckinBannerState extends State<CheckinBanner> {
     // 今日已签到（或刚签完）也给一行紧凑状态条：功能得让人看得见，
     // 而且连续天数本身也是信息。从没签到过且扩展没开时不占位。
     final checkedIn = !canCheckin && (_justCheckedIn || continuous > 0);
+    // 开发者模式：不管签没签到都钉在展开态，方便对版式；叉掉也不生效。
+    // 未登录时用占位数据预览，否则没数据就没法看版式。
+    if (devMode) {
+      return AnimatedSize(
+        duration: const Duration(milliseconds: 450),
+        curve: Curves.easeOutCubic,
+        alignment: Alignment.topCenter,
+        child: _buildCard(context, auth, user ?? _previewUser, false),
+      );
+    }
     final visible = !_loading &&
         !_dismissed &&
         !_autoDismissed &&
@@ -196,6 +202,17 @@ class _CheckinBannerState extends State<CheckinBanner> {
     );
   }
 
+  /// 开发者模式下的占位用户：只为让展开态有内容可排版。
+  static final ForumUser _previewUser = ForumUser.fromJson(const {
+    'id': 'preview',
+    'attributes': {
+      'username': 'preview',
+      'displayName': '预览用户',
+      'totalContinuousCheckIn': 19,
+      'canCheckin': true,
+    },
+  });
+
   Widget _buildCard(
       BuildContext context, AuthState auth, ForumUser user, bool compact) {
     final scheme = Theme.of(context).colorScheme;
@@ -204,10 +221,14 @@ class _CheckinBannerState extends State<CheckinBanner> {
     return AnimatedContainer(
       duration: const Duration(milliseconds: 450),
       curve: Curves.easeOutCubic,
-      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      // 卡片整体略往右上收：左右留白比原先窄一点，上边距比原先小，
+      // 视觉上离标题栏更近，不再显得往下沉、往左偏。
+      margin: EdgeInsets.fromLTRB(compact ? 16 : 12, compact ? 12 : 8,
+          compact ? 16 : 12, 0),
       padding: EdgeInsets.symmetric(
         horizontal: compact ? 12 : 18,
-        vertical: compact ? 6 : 17,
+        // 展开态上内边距比下内边距小，内容重心略提起来。
+        vertical: compact ? 6 : 14,
       ),
       decoration: BoxDecoration(
         color: compact
@@ -269,8 +290,8 @@ class _CheckinBannerState extends State<CheckinBanner> {
       children: [
         // 右上角装饰同心圆（提案视觉）
         Positioned(
-          right: -34,
-          top: -46,
+          right: -28,
+          top: -38,
           child: Container(
             width: 130,
             height: 130,
@@ -365,3 +386,8 @@ class _CheckinBannerState extends State<CheckinBanner> {
     );
   }
 }
+  /// 点击签到后紧凑态已展示，5 秒后自动收起的标志。
+  bool _autoDismissed = false;
+
+  /// 紧凑态自动关闭计时器。
+  Timer? _compactTimer;
