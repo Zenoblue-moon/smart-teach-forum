@@ -57,8 +57,8 @@ void main() {
     expect(find.text('3 / 3'), findsOneWidget);
   });
 
-  group('翻页不改变容器高度', () {
-    testWidgets('横图与竖图混排，翻到哪一页高度都一样', (tester) async {
+  group('容器高度跟随当前图片比例', () {
+    testWidgets('横图与竖图混排，翻页后高度按各自比例变化', (tester) async {
       // 模拟真实比例：第一张横图、第二张竖屏截图。
       debugSeedImageRatio('https://x/1.png', 1.9);
       debugSeedImageRatio('https://x/2.png', 0.56);
@@ -68,24 +68,28 @@ void main() {
       await tester.pumpWidget(_host(threeImages));
       await tester.pump(const Duration(milliseconds: 50));
 
-      final before = tester.getSize(find.byType(PageView)).height;
-      expect(before, greaterThan(0));
+      final sideways = tester.getSize(find.byType(PageView)).height;
+      expect(sideways, greaterThan(0));
 
       await tester.tap(find.byIcon(Icons.chevron_right));
       await tester.pumpAndSettle();
       expect(find.text('2 / 3'), findsOneWidget);
+      final upright = tester.getSize(find.byType(PageView)).height;
       expect(
-        tester.getSize(find.byType(PageView)).height,
-        before,
-        reason: '翻到竖图时容器不能长高，否则下面的楼层会被整体推走',
+        upright,
+        greaterThan(sideways),
+        reason: '竖图比横图高，高度应该跟着当前这张的宽高比走',
       );
 
+      // 第三张是方图，应回到前两者之间。
       await tester.tap(find.byIcon(Icons.chevron_right));
       await tester.pumpAndSettle();
-      expect(tester.getSize(find.byType(PageView)).height, before);
+      final square = tester.getSize(find.byType(PageView)).height;
+      expect(square, lessThan(upright));
+      expect(square, greaterThan(sideways));
     });
 
-    testWidgets('占位高度就按封面比例算，挂载后不会二次变化', (tester) async {
+    testWidgets('占位高度按已知比例算，挂载后不再二次变化', (tester) async {
       debugSeedImageRatio('https://x/1.png', 0.56);
       addTearDown(debugResetImageRatios);
 
@@ -95,7 +99,7 @@ void main() {
       final h1 = tester.getSize(find.byType(PageView)).height;
       await tester.pump(const Duration(milliseconds: 300));
       final h2 = tester.getSize(find.byType(PageView)).height;
-      expect(h2, h1);
+      expect(h2, h1, reason: '比例已知时占位与挂载后必须一致，避免抖动');
       expect(h1, greaterThan(300), reason: '竖图应明显高于 4:3 的 262');
     });
   });

@@ -155,7 +155,7 @@ class _HtmlContentState extends State<HtmlContent> {
             // 被下面的图抢走，正在看的那张反而最后才出来。
             children.add(_LazyMount(
               key: ValueKey('lazy-img:$i:${info.url}'),
-              estimatedHeight: _estimateImageHeight(width),
+              estimatedHeight: _estimateImageHeight(width, url: info.url),
               child: _HtmlImage(
                 key: ValueKey('img:$i:${info.url}'),
                 url: info.url,
@@ -166,7 +166,8 @@ class _HtmlContentState extends State<HtmlContent> {
             final list = block.images!;
             children.add(_LazyMount(
               key: ValueKey('lazy-imgs:$i:${list.first.url}'),
-              estimatedHeight: _estimateImageHeight(width),
+              estimatedHeight:
+                  _estimateImageHeight(width, url: list.first.url),
               child: _ImageCarousel(
                 key: ValueKey('imgs:$i:${list.first.url}'),
                 images: list,
@@ -835,11 +836,29 @@ void debugResetImageRatios() => _imageRatioCache.clear();
 /// 取 1.4 倍宽并夹到 [240, 460]：论坛图片以手机竖屏截图为主，这个高度
 /// 能容纳绝大多数竖图；比例不同的图用 BoxFit.contain 放进去，上下/左右
 /// 留一点底色，换来楼层高度绝对稳定。
+/// 图库/单图占的内容高度（不含上下各 6px padding）。
+///
+/// [ratio] 是当前这张图的宽高比（w / h）。给定时按真实比例算高度，图片
+/// 完整显示、不留底色；为 null（还没解码出来）时退回 4:3 的保守估计。
+///
+/// 上下限仍然保留：极端长图（如整页截图）不限高会占满几屏，把后面的
+/// 楼层顶到看不见的地方；限定 240~720 后超出部分在块内裁剪。
 @visibleForTesting
-double galleryContentHeight(double width) => (width * 1.4).clamp(240.0, 460.0);
+double galleryContentHeight(double width, {double? ratio}) {
+  if (ratio != null && ratio > 0) {
+    return (width / ratio).clamp(240.0, 720.0);
+  }
+  return (width * 1.4).clamp(240.0, 460.0);
+}
 
 /// 图片块占位高度 = 内容高度 + 上下 padding，与 carousel 一样。
-double _estimateImageHeight(double width) => galleryContentHeight(width) + 12;
+///
+/// 若该图的比例已在缓存里（同一张图别处已经解码过），占位就按真实比例来，
+/// 挂载时高度不会变；否则用兜底比例，等解码回来再长一次。
+double _estimateImageHeight(double width, {String? url}) {
+  final ratio = url == null ? null : _imageRatioCache[url];
+  return galleryContentHeight(width, ratio: ratio) + 12;
+}
 
 bool sameImageUrls(List<PostImage> a, List<PostImage> b) {
   if (identical(a, b)) return true;
@@ -935,9 +954,12 @@ class _ImageCarouselState extends State<_ImageCarousel> {
         final w = info.image.width.toDouble();
         final h = info.image.height.toDouble();
         if (w <= 0 || h <= 0) return;
-        // 只写缓存供「查看大图」复用，不触发 setState：容器高度是纯函数，
-        // 解码完成绝不能改变布局，否则列表回收重建时又会跳高度。
         _imageRatioCache[url] = w / h;
+        // 比例刚拿到，当前页高度要跟着变。只更新缓存不重建的话，
+        // 图会一直保持兜底比例，竖图仍被裁。
+        if (mounted && widget.images[_index].url == url) {
+          setState(() {});
+        }
       },
       onError: (_, __) {
         if (done) return;
@@ -948,14 +970,20 @@ class _ImageCarouselState extends State<_ImageCarousel> {
     stream.addListener(listener);
   }
 
-  /// 图库容器高度：整组固定，翻页、解码回填都不再改变。
+  /// 图库容器高度：按**当前这张图**的真实比例算。
   ///
-  /// 直接取 [galleryContentHeight]——和外层 `_LazyMount` 的占位完全同一个
-  /// 函数。占位、挂载后、翻页后、列表回收重建后高度恒等，楼层绝不会被推走。
-  /// 比例不同的图在固定高度里 contain，会留一点底色，换来高度绝对稳定。
-  double get _fixedHeight => widget.images.isEmpty
-      ? 0
-      : galleryContentHeight(widget.width);
+  /// 以前这里恒等于 [galleryContentHeight] 的固定值，横图竖图都塞进同一个
+  /// 框里 contain，竖图上下留一大片底色，长图又显示不全。现在用解码出的
+  /// 比例换高度，图能按原比例铺满宽度。
+  ///
+  /// 比例未知时（还没解码完）退回保守估计，解码回来后由 [_probe] 触发
+  /// 一次 setState 更新。为避免这次更新把楼层推得突兀，用 [_height] 的
+  /// 那条动画过渡（见 build 里的 AnimatedContainer）。
+  double get _contentHeight {
+    if (widget.images.isEmpty) return 0;
+    final ratio = _imageRatioCache[widget.images[_index].url];
+    return galleryContentHeight(widget.width, ratio: ratio);
+  }
 
   void _go(int delta) {
     final next = (_index + delta).clamp(0, widget.images.length - 1);
@@ -973,7 +1001,7 @@ class _ImageCarouselState extends State<_ImageCarousel> {
     final multi = widget.images.length > 1;
     // Flutter 3.0 的 PageView 在宽度为 0 的预布局/离屏布局阶段会触发
     // _cachedPage! 空指针崩溃；没有有效尺寸时不要创建 PageView。
-    if (widget.images.isEmpty || _fixedHeight <= 0) {
+    if (widget.images.isEmpty || _contentHeight <= 0) {
       return const SizedBox.shrink();
     }
     return LayoutBuilder(builder: (context, constraints) {
@@ -982,10 +1010,10 @@ class _ImageCarouselState extends State<_ImageCarousel> {
       }
       return Padding(
       padding: const EdgeInsets.only(top: 6, bottom: 6),
-      // 高度固定，不再用 AnimatedContainer：动画会把一次高度变化拉成
-      // 160ms 的连续重排，滑动手势在这期间被反复抵消，观感就是"闪"。
+      // 高度跟着当前这张图的比例走。不做隐式动画：一次高度变化被拉成
+      // 160ms 的连续重排，滑动手势在这期间会被反复抵消，观感就是「闪」。
       child: SizedBox(
-        height: _fixedHeight,
+        height: _contentHeight,
         child: Stack(
           children: [
             PageView.builder(
