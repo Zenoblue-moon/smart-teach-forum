@@ -69,25 +69,11 @@ class TagChip extends StatelessWidget {
               ),
             ),
           )
-        : Text(
-            label ?? tag.name,
-            // 卡片底部那一行宽度有限（作者 + 板块 + 数据都在里面），
-            // 宽度不够时省略号收尾，至少别把行撑破。
-            maxLines: 1,
-            // 不能关 softWrap。关掉之后 Text 会按「单行无限宽」排版，
-            // 父级给的宽度上限对它不起作用，于是明明还有空间却提前
-            // 收成省略号——卡片底部那个子版胶囊右侧留一大块空就是这
-            // 么来的。配合 maxLines 1，softWrap 开着才能真正吃满可用
-            // 宽度再截断。
-            softWrap: true,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: fg,
-              fontSize: labelFontSize,
-              // 钉死行高，避免不同字体回退时行高变化导致胶囊忽高忽低。
-              height: 1.25,
-              fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-            ),
+        : _ChipText(
+            text: label ?? tag.name,
+            fontSize: labelFontSize,
+            color: fg,
+            bold: selected,
           );
 
     final chip = Container(
@@ -108,6 +94,62 @@ class TagChip extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(AppTokens.radiusPill),
       child: chip,
+    );
+  }
+}
+
+/// 胶囊里的文字，按可用宽度逐字截断。
+///
+/// 直接用 `Text` + `softWrap: true` 会按**词**换行：卡片底部那个子版名
+/// 「InkCanvasForClass Community Edition」，`InkCanvasForClass` 放得下、
+/// 后面那个词放不下，Flutter 就在词边界处补上省略号，右侧剩下的宽度
+/// 全空着，看着像没铺满。
+///
+/// 这里先用 `LayoutBuilder` 拿到父级给的实际宽度上限，再把这个确切宽度
+/// 交给 `Text`（`softWrap: false`）。这样它在整行范围内逐字排，排到哪
+/// 算哪，省略号正好落在最右边。
+class _ChipText extends StatelessWidget {
+  const _ChipText({
+    required this.text,
+    required this.fontSize,
+    required this.color,
+    required this.bold,
+  });
+
+  final String text;
+  final double fontSize;
+  final Color color;
+  final bool bold;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, cs) {
+        final style = TextStyle(
+          color: color,
+          fontSize: fontSize,
+          // 钉死行高，避免不同字体回退时行高变化导致胶囊忽高忽低。
+          height: 1.25,
+          fontWeight: bold ? FontWeight.w700 : FontWeight.w600,
+        );
+        final label = Text(
+          text,
+          maxLines: 1,
+          softWrap: false,
+          overflow: TextOverflow.ellipsis,
+          style: style,
+        );
+        // 只有被外部「撑开」时才按上限给宽度。
+        //
+        // 判断依据是紧约束：`Expanded` / `SizedBox` 这类会同时给出
+        // minWidth 和 maxWidth，两者相等就说明这个胶囊是被要求占满的。
+        // 其余场景（作者行那枚 140 限宽、板块路径、标签选择器）给的是
+        // loose 约束，必须按内容收缩，否则整排胶囊会被撑成一样宽。
+        if (!cs.maxWidth.isFinite || cs.minWidth != cs.maxWidth) {
+          return label;
+        }
+        return SizedBox(width: cs.maxWidth, child: label);
+      },
     );
   }
 }
