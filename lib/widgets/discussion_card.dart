@@ -123,7 +123,8 @@ class DiscussionCard extends StatelessWidget {
               ],
             ),
           ),
-          // 置顶：左上角一枚图钉，取代原来的「置顶 / 板块置顶」文字胶囊。
+          // 置顶：左上角图钉，用数量表示层级——超级置顶两枚，其余各一枚。
+          // 只靠颜色不够直观，数量一眼就能比出高低。
           if (_isPinned)
             Positioned(
               left: 3,
@@ -132,9 +133,27 @@ class DiscussionCard extends StatelessWidget {
                 message: _pinLabel,
                 child: Semantics(
                   label: _pinLabel,
-                  child: Transform.rotate(
-                    angle: -0.7854, // 45°，针尖朝向卡片角落
-                    child: Icon(Icons.push_pin, size: 13, color: _pinColor),
+                  // 第二枚错开叠在右下，总宽度只比单枚多 4，不会压到正文。
+                  child: SizedBox(
+                    width: 13 + (_pinCount - 1) * 4,
+                    height: 13 + (_pinCount - 1) * 4,
+                    child: Stack(
+                      children: [
+                        for (var i = 0; i < _pinCount; i++)
+                          Positioned(
+                            left: i * 4,
+                            top: i * 4,
+                            child: Transform.rotate(
+                              angle: -0.7854, // 45°，针尖朝向卡片角落
+                              child: Icon(
+                                Icons.push_pin,
+                                size: 13,
+                                color: _pinColor,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -148,15 +167,20 @@ class DiscussionCard extends StatelessWidget {
       discussion.isStickiest || discussion.isSticky || discussion.isTagSticky;
 
   String get _pinLabel {
-    if (discussion.isStickiest) return '全站置顶';
+    if (discussion.isStickiest) return '超级置顶';
     if (discussion.isSticky) return '置顶';
     return '板块置顶';
   }
 
-  /// 全站 / 普通置顶用热红，板块置顶用橙，颜色即层级。
-  Color get _pinColor => (discussion.isStickiest || discussion.isSticky)
-      ? AppTokens.sticky
-      : AppTokens.tagSticky;
+  /// 图钉数量即层级：超级置顶两枚，普通置顶和板块置顶各一枚。
+  int get _pinCount => discussion.isStickiest ? 2 : 1;
+
+  /// 三级置顶三色，颜色即层级：超级 > 普通 > 板块。
+  Color get _pinColor {
+    if (discussion.isStickiest) return AppTokens.stickiest;
+    if (discussion.isSticky) return AppTokens.sticky;
+    return AppTokens.tagSticky;
+  }
 
   List<Widget> _statusBadges() {
     final badges = <Widget>[];

@@ -259,7 +259,7 @@ class _ReplyPageState extends State<ReplyPage> {
           if (_hasDraft && !_isEditing) ...[
             ComposeBarButton(
               label: '删除草稿',
-              icon: Icons.close,
+              icon: Icons.delete_outline,
               danger: true,
               onPressed: _confirmClearDraft,
             ),

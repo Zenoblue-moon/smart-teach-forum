@@ -342,11 +342,11 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
         ),
         title: const Text('发布图文'),
         actions: [
-          // 有草稿时在提交按钮左边多一个删除草稿的叉。
+          // 有草稿时在提交按钮左边多一个删除草稿的入口。
           if (_hasDraft) ...[
             ComposeBarButton(
               label: '删除草稿',
-              icon: Icons.close,
+              icon: Icons.delete_outline,
               danger: true,
               onPressed: _confirmClearDraft,
             ),

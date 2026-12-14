@@ -77,17 +77,15 @@ class _HomePageState extends State<HomePage>
                 ),
               ],
               bottom: PreferredSize(
-                preferredSize: const Size.fromHeight(kTextTabBarHeight + 10),
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 10),
-                  child: TabBar(
-                    controller: _tabController,
-                    tabs: const [
-                      Tab(text: '最新'),
-                      Tab(text: '最热'),
-                      Tab(text: '最近回复'),
-                    ],
-                  ),
+                // 搜索框和 TabBar 之间不留额外间距，TabBar 直接贴住搜索框。
+                preferredSize: const Size.fromHeight(kTextTabBarHeight),
+                child: TabBar(
+                  controller: _tabController,
+                  tabs: const [
+                    Tab(text: '最新'),
+                    Tab(text: '最热'),
+                    Tab(text: '最近回复'),
+                  ],
                 ),
               ),
             ),

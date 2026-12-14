@@ -1857,9 +1857,9 @@ String _bbcodeToMarkdown(String text) {
 String markdownToHtml(String text) {
   if (text.trim().isEmpty) return '';
   try {
-    // 先把黑幕块 `>! 内容` + `!<` 改写成 `<details>`，再交给标准 Markdown。
-    // 标准 Markdown 不认识这个语法，不改写的话预览里会原样显示 `>!` 和 `!<`。
-    // 先做 BBcode → Markdown，再把黑幕块改成 <details>。
+    // 先做 BBcode → Markdown，再把黑幕 `>!…!<` 换成站点同款的行内
+    // `<span class="spoiler">`。标准 Markdown 不认识这对定界符，不换掉的话
+    // 预览里会原样露出 `>!` 和 `!<`。
     final prepared = _spoilerToDetails(_bbcodeToMarkdown(text));
     // 用 GitHub 风格扩展集，额外支持删除线 / 表格 / 自动链接，更贴近论坛
     // s9e TextFormatter 的实际渲染。
@@ -1897,92 +1897,21 @@ String markdownToHtml(String text) {
 /// 见 s9e 的 block 正则 `>(?!!)`），`!<` 独占一行收尾。这里整块吃掉，
 /// 换成 `<details>`，避免 `>!` 被 Markdown 当成普通引用块。
 String _spoilerToDetails(String text) {
-  final lines = text.split('\n');
-  final out = <String>[];
-  var inSpoiler = false;
-  final buf = <String>[];
-
-  void flush() {
-    if (buf.isEmpty) return;
-    // 前后各留一个空行：`<details>` 是块级标签，粘在段落上会被
-    // Markdown 当成行内内容，导致整块渲染成普通文字。
-    if (out.isNotEmpty && out.last.isNotEmpty) out.add('');
-    // 用行内 `<span class="spoiler">` 而不是 `<details>`：网页端黑幕是
-    // 一条黑色遮罩，点一下才显形（`.spoiler{background:#444;color:
-    // transparent}`）。走 `<details>` 会变成带「详情」标题的折叠块，
-    // 交互和外观都对不上。
-    out.add('<span class="spoiler">');
-    out.add(buf.join('\n'));
-    out.add('</span>');
-    out.add('');
-    buf.clear();
-  }
-
-  // 收尾标记有两种写法，都要认：
-  // - 独占一行：`>! 文字` 换行 `!<`
-  // - 粘在正文末尾：`>!文字!<`
-  // 后者是编辑器按钮直接插出来的形式（站点工具栏的 suffix 紧贴正文），
-  // 只认独占一行的话 `!<` 会漏进可见文字里。
-  const suffix = '!<';
-  // 去掉末尾收尾标记，返回正文；没有标记时原样返回。
-  String stripSuffix(String s) =>
-      s.endsWith(suffix) ? s.substring(0, s.length - suffix.length) : s;
-  bool hasSuffix(String s) => s.endsWith(suffix);
-
-  for (final line in lines) {
-    final trimmed = line.trimRight();
-    // 前缀既可能是 `>! `（带空格）也可能是 `>!文字`（紧贴），都要认。
-    String? spoilerLine(String s) {
-      if (s == '>!' || s == '>! ') return '';
-      if (s.startsWith('>! ')) return s.substring(3);
-      if (s.startsWith('>!')) return s.substring(2);
-      return null;
-    }
-
-    if (!inSpoiler) {
-      final content = spoilerLine(trimmed);
-      if (content != null) {
-        if (hasSuffix(content)) {
-          // 单行写完：`>!文字!<` 一行就结束，不进跨行状态。
-          final body = stripSuffix(content);
-          if (body.isNotEmpty) buf.add(body);
-          flush();
-        } else {
-          inSpoiler = true;
-          buf.add(content);
-        }
-      } else {
-        out.add(line);
-      }
-    } else {
-      if (trimmed == suffix) {
-        flush();
-        inSpoiler = false;
-      } else {
-        final content = spoilerLine(trimmed);
-        if (content != null) {
-          if (hasSuffix(content)) {
-            // 多行的最后一行带收尾标记。
-            final body = stripSuffix(content);
-            if (body.isNotEmpty) buf.add(body);
-            flush();
-            inSpoiler = false;
-          } else {
-            buf.add(content);
-          }
-        } else {
-          // 没写收尾标记也自愈：把当前行当作黑幕结束。
-          flush();
-          inSpoiler = false;
-          out.add(line);
-        }
-      }
-    }
-  }
-  // 忘了写 `!<` 时也要把已收集的内容输出，否则整段内容消失。
-  if (inSpoiler) flush();
-
-  return out.join('\n');
+  // 站点真实输出（post/48261 实测）：
+  //   <span class="spoiler" onclick="removeAttribute('class')">文字</span>
+  // 是**行内**标记，和 `**加粗**` 同一层，原地包住文字，不换行、不拆块。
+  // s9e 里 `>!` 和 `!<` 就是一对行内定界符，跨行时才被当成块。
+  //
+  // 之前按块级实现（拆成独立 span 段落）是错的：会产生多余换行，
+  // 而且把同一段里的其他内容挤出段落。
+  return text.replaceAllMapped(
+    RegExp(r'>!([\s\S]*?)!<'),
+    (m) {
+      final body = m.group(1) ?? '';
+      // 多行内容在 span 里保留换行，交给渲染层按 <br> 处理。
+      return '<span class="spoiler">$body</span>';
+    },
+  );
 }
 
 /// 把 Markdown 输出里的 Flarum 提及还原成可点击样式：

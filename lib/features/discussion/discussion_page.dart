@@ -1470,7 +1470,11 @@ class _DiscussionPageState extends State<DiscussionPage> {
 
     final badges = <Widget>[];
     if (d != null) {
-      if (d.isStickiest || d.isSticky) {
+      // 三种置顶是三个层级，分别给徽标，不能合并成两种。
+      if (d.isStickiest) {
+        badges.add(
+            const _DetailBadge(text: '超级置顶', color: AppTokens.stickiest));
+      } else if (d.isSticky) {
         badges.add(const _DetailBadge(text: '置顶', color: AppTokens.sticky));
       } else if (d.isTagSticky) {
         badges.add(
