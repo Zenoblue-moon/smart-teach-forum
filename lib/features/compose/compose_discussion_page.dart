@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/config.dart';
+import '../../core/tag_icons.dart';
 import '../../core/models.dart';
 import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
@@ -24,6 +25,8 @@ class ComposeDiscussionPage extends StatefulWidget {
 
 class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
   final _titleCtrl = TextEditingController();
+  /// 底部工具栏要通过它调用编辑器的插入/上传能力。
+  final GlobalKey<MarkdownEditorState> _editorKey = GlobalKey<MarkdownEditorState>();
   final _contentCtrl = TextEditingController();
 
   List<Tag> _parentTags = [];
@@ -154,29 +157,53 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
   Future<void> _pickPrimary() async {
     final selected = await showModalBottomSheet<Tag>(
       context: context,
-      builder: (ctx) => ListView(
-        children: [
-          const Padding(
-            padding: EdgeInsets.all(16),
-            child: Text('选择主板块（必选）',
-                style: TextStyle(fontWeight: FontWeight.bold)),
-          ),
-          for (final t in _parentTags)
-            ListTile(
-              leading: CircleAvatar(
-                radius: 5,
-                backgroundColor:
-                    Color(Tag.parseColor(t.color) ?? 0xFF26A03D),
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+              child: Row(
+                children: const [
+                  Text('选择板块',
+                      style:
+                          TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                  SizedBox(width: 8),
+                  Text('必选',
+                      style: TextStyle(fontSize: 12, color: Colors.grey)),
+                ],
               ),
-              title: Text(t.name),
-              subtitle: t.description.isNotEmpty
-                  ? Text(t.description,
-                      maxLines: 1, overflow: TextOverflow.ellipsis)
-                  : null,
-              onTap: () => Navigator.pop(ctx, t),
             ),
-          const SizedBox(height: 8),
-        ],
+            for (final t in _parentTags)
+              ListTile(
+                // 版区图标代替原来的小圆点：与网页版一致，也更容易辨形。
+                leading: Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: Color(Tag.parseColor(t.color) ?? 0xFF26A03D)
+                        .withOpacity(0.12),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(
+                    TagIcons.of(t),
+                    size: 20,
+                    color: TagIcons.of(t).codePoint ==
+                            Icons.label_outline.codePoint
+                        ? Theme.of(ctx).colorScheme.onSurfaceVariant
+                        : Color(Tag.parseColor(t.color) ?? 0xFF26A03D),
+                  ),
+                ),
+                title: Text(t.name),
+                subtitle: t.description.isNotEmpty
+                    ? Text(t.description,
+                        maxLines: 1, overflow: TextOverflow.ellipsis)
+                    : null,
+                onTap: () => Navigator.pop(ctx, t),
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
       ),
     );
     if (selected != null) {
@@ -230,8 +257,11 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
       );
       await _clearDraft();
       if (!mounted) return;
+      // 先取好 messenger 再 pop：pop 之后本页 context 已失效，
+      // 再用它找 ScaffoldMessenger 会拿不到（表现为提示不显示）。
+      final messenger = ScaffoldMessenger.of(context);
       Navigator.of(context).pop(true);
-      ScaffoldMessenger.of(context).showSnackBar(
+      messenger.showSnackBar(
         const SnackBar(content: Text('发布成功')),
       );
     } catch (e) {
@@ -246,112 +276,442 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final children = _primary != null ? _grouped[_primary] ?? [] : <Tag>[];
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('发帖'),
+        leading: IconButton(
+          icon: const Icon(Icons.close),
+          tooltip: '关闭',
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
+        title: const Text('发布图文'),
         actions: [
           Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: ElevatedButton(
+            padding: const EdgeInsets.only(right: 12),
+            child: OutlinedButton(
               onPressed: _submitting ? null : _submit,
+              style: OutlinedButton.styleFrom(
+                primary: scheme.primary,
+                side: BorderSide(color: scheme.primary),
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                minimumSize: const Size(0, 34),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(17),
+                ),
+              ),
               child: _submitting
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
+                  ? SizedBox(
+                      width: 15,
+                      height: 15,
                       child: CircularProgressIndicator(
-                          strokeWidth: 2, color: Colors.white),
+                          strokeWidth: 2, color: scheme.primary),
                     )
-                  : const Text('发布'),
+                  : const Text('发布', style: TextStyle(fontSize: 14)),
             ),
           ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          TextField(
-            controller: _titleCtrl,
-            decoration: const InputDecoration(
-              labelText: '标题',
-              hintText: '一句话说清楚主题',
-              border: OutlineInputBorder(),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _buildTargetRow(context, scheme),
+                const Divider(height: 1),
+                if (_primary != null && children.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  _buildSecondarySection(children, scheme),
+                ],
+                if (_aiTag != null &&
+                    _primary != null &&
+                    _primary!.id != _aiTag!.id) ...[
+                  const SizedBox(height: 12),
+                  _buildAiSection(scheme),
+                ],
+                const SizedBox(height: 8),
+                _buildTitleField(scheme),
+                const Divider(height: 1),
+              ],
             ),
-            maxLength: 100,
           ),
-          const SizedBox(height: 8),
-          // 板块选择
-          InkWell(
-            onTap: _loadingTags ? null : _pickPrimary,
-            child: InputDecorator(
-              decoration: const InputDecoration(
-                labelText: '主板块（必选）',
-                border: OutlineInputBorder(),
-              ),
-              child: Row(
+          // 正文占满剩余高度，和截图的发帖页一样：上面只有几行信息，
+          // 下面整片都是写内容的地方。
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: Text(
-                      _primary?.name ?? '点击选择板块',
-                      style: TextStyle(
-                        color: _primary == null ? Colors.grey : null,
-                      ),
-                    ),
+                  MarkdownEditor(
+                    key: _editorKey,
+                    controller: _contentCtrl,
+                    hint: '正文',
+                    minLines: 12,
+                    maxLines: 40,
+                    showToolbar: false,
+                    borderless: true,
                   ),
-                  const Icon(Icons.arrow_drop_down),
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: _contentCtrl,
+                    builder: (context, value, _) {
+                      if (value.text.trim().isEmpty) {
+                        return const SizedBox.shrink();
+                      }
+                      return Column(
+                        children: [
+                          const SizedBox(height: 8),
+                          const Divider(height: 1),
+                          MarkdownPreview(controller: _contentCtrl),
+                        ],
+                      );
+                    },
+                  ),
                 ],
               ),
             ),
           ),
-          if (children.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            const Text('子板块（可选，最多 3 个）', style: TextStyle(fontSize: 13)),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final c in children)
-                  TagChip(
-                    tag: c,
-                    selected: _secondaryIds.contains(c.id),
-                    onTap: () => setState(() {
-                      if (_secondaryIds.contains(c.id)) {
-                        _secondaryIds.remove(c.id);
-                      } else if (_secondaryIds.length < 3) {
-                        _secondaryIds.add(c.id);
-                      }
-                    }),
-                  ),
-              ],
-            ),
-          ],
-          if (_aiTag != null &&
-              _primary != null &&
-              _primary!.id != _aiTag!.id) ...[
-            const SizedBox(height: 12),
-            const Text('附加板块（可选）', style: TextStyle(fontSize: 13)),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                TagChip(
-                  tag: _aiTag!,
-                  selected: _aiSelected,
-                  onTap: () => setState(() => _aiSelected = !_aiSelected),
-                ),
-              ],
-            ),
-          ],
-          const SizedBox(height: 16),
-          MarkdownEditor(controller: _contentCtrl, hint: '正文（支持 Markdown）…'),
-          // 实时预览：输入内容后即时渲染成正文样式。
-          MarkdownPreview(controller: _contentCtrl),
-          const SizedBox(height: 24),
         ],
+      ),
+      bottomNavigationBar: _buildToolbar(scheme),
+    );
+  }
+
+  /// 「发布到」一行：左侧图标块 + 右侧板块名 / 引导语。
+  Widget _buildTargetRow(BuildContext context, ColorScheme scheme) {
+    final selected = _primary;
+    final tagColor = selected == null
+        ? scheme.primary
+        : Color(Tag.parseColor(selected.color) ?? 0xFF26A03D);
+
+    return InkWell(
+      onTap: _loadingTags ? null : _pickPrimary,
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: tagColor.withOpacity(0.12),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(
+                selected == null ? Icons.add : TagIcons.of(selected),
+                size: 22,
+                color: tagColor,
+              ),
+            ),
+            const SizedBox(width: 14),
+            Text(
+              '发布到',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w500,
+                color: scheme.onSurface,
+              ),
+            ),
+            const Spacer(),
+            Flexible(
+              child: Text(
+                selected?.name ??
+                    (_loadingTags ? '加载中…' : '选择合适的板块会有更多的赞'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: selected == null
+                      ? scheme.onSurfaceVariant
+                      : scheme.onSurface,
+                ),
+              ),
+            ),
+            Icon(Icons.chevron_right, size: 20, color: scheme.onSurfaceVariant),
+          ],
+        ),
       ),
     );
   }
+
+  /// 标题：无边框，只在接近上限时才显示字数。
+  Widget _buildTitleField(ColorScheme scheme) {
+    return TextField(
+      controller: _titleCtrl,
+      maxLength: 100,
+      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+      decoration: InputDecoration(
+        hintText: '标题',
+        hintStyle: TextStyle(
+          fontSize: 20,
+          fontWeight: FontWeight.w600,
+          color: scheme.onSurfaceVariant.withOpacity(0.5),
+        ),
+        border: InputBorder.none,
+        counterText: '',
+        contentPadding: const EdgeInsets.symmetric(vertical: 12),
+      ),
+    );
+  }
+
+  /// 子板块：胶囊多选。
+  Widget _buildSecondarySection(List<Tag> children, ColorScheme scheme) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('子板块（可选，最多 3 个）',
+            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final c in children)
+              TagChip(
+                tag: c,
+                selected: _secondaryIds.contains(c.id),
+                onTap: () => setState(() {
+                  if (_secondaryIds.contains(c.id)) {
+                    _secondaryIds.remove(c.id);
+                  } else if (_secondaryIds.length < 3) {
+                    _secondaryIds.add(c.id);
+                  }
+                }),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// 附加板块（AI 生成）。
+  Widget _buildAiSection(ColorScheme scheme) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('附加板块（可选）',
+            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            TagChip(
+              tag: _aiTag!,
+              selected: _aiSelected,
+              onTap: () => setState(() => _aiSelected = !_aiSelected),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// 底部工具栏：按网页版编辑器（富文本模式）的按钮顺序排列。
+  ///
+  /// 顺序取自站点 askvortsov-rich-text 扩展的注册表中 priority 降序：
+  /// 标题 H、B、I、代码、引用、链接、图片、无序列表、有序列表，再加「＋」。
+  /// 「＋」里收起的部分是删除线、上下标、剧透、代码块等低频项。
+  Widget _buildToolbar(ColorScheme scheme) {
+    return SafeArea(
+      top: false,
+      child: Container(
+        decoration: BoxDecoration(
+          color: scheme.surface,
+          border: Border(
+            top: BorderSide(color: scheme.onSurface.withOpacity(0.12)),
+          ),
+        ),
+        // 项目较多，横向可滚动，避免小屏挤成一条缝。
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+          child: Row(
+            children: [
+              _toolItem(Icons.title, '标题',
+                  () => _editorKey.currentState?.insertLinePrefix('# ')),
+              _toolItem(Icons.format_bold, '粗体', () => _wrap('**')),
+              _toolItem(Icons.format_italic, '斜体', () => _wrap('_')),
+              _toolItem(Icons.format_strikethrough, '删除线', () => _wrap('~~')),
+              _toolItem(Icons.format_quote, '引用',
+                  () => _editorKey.currentState?.insertLinePrefix('> ')),
+              // 「黑幕」= 站点中文包里 spoiler_inline 的叫法，不是警告。
+              _toolItem(Icons.visibility_off_outlined, '黑幕', () => _wrap('||')),
+              _toolItem(Icons.code, '行内代码', () => _wrap('`')),
+              _toolItem(Icons.link, '链接', () => _wrapLink()),
+              _toolItem(Icons.image_outlined, '图片',
+                  () => _editorKey.currentState?.pickAndUploadImage()),
+              _toolItem(Icons.format_list_bulleted, '无序列表',
+                  () => _editorKey.currentState?.insertLinePrefix('- ')),
+              _toolItem(Icons.format_list_numbered, '有序列表',
+                  () => _editorKey.currentState?.insertLinePrefix('1. ')),
+              _toolItem(Icons.alternate_email, '提及',
+                  () => _editorKey.currentState?.insertLinePrefix('@')),
+              _toolItem(Icons.emoji_emotions_outlined, '表情', _insertEmoji),
+              _toolItem(Icons.more_horiz, '更多', _showMoreTools),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 用成对标记包住选区（或插入占位文字）。
+  void _wrap(String marker, {String placeholder = '文字'}) {
+    _editorKey.currentState?.wrapSelection(marker, marker, placeholder: placeholder);
+  }
+
+  void _wrapLink() {
+    _editorKey.currentState
+        ?.wrapSelection('[', '](https://)', placeholder: '链接文字');
+  }
+
+  Widget _toolItem(IconData icon, String label, VoidCallback onTap) {
+    return Tooltip(
+      message: label,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: Icon(icon, size: 21),
+        ),
+      ),
+    );
+  }
+
+  /// 「＋」里的低频格式项。Dart 2.18 没有 record，用个小类代劳。
+  ///
+  /// 名称取自站点中文包：spoiler_inline 是「黑幕」，spoiler_block 是「折叠文本」，
+  /// horizontal_rule 是「分割线」。
+  static const List<_MoreTool> _moreTools = [
+    // [details=标题]内容[/details]，App 的渲染层已支持这种折叠块。
+    _MoreTool('折叠文本', Icons.expand_more, 'details'),
+    _MoreTool('代码块', Icons.terminal, '```'),
+    _MoreTool('分割线', Icons.horizontal_rule, '---'),
+    _MoreTool('下标', Icons.subscript, '~'),
+  ];
+
+  /// 「＋」：网页版把它收起的那几个低频格式放这里。
+  Future<void> _showMoreTools() async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final item in _moreTools)
+              ListTile(
+                leading: Icon(item.icon),
+                title: Text(item.label),
+                onTap: () => Navigator.pop(ctx, item.marker),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (action == null || !mounted) return;
+    // 代码块和分隔线要独占行，先换行再插入。
+    if (action == '```' || action == '---') {
+      final editor = _editorKey.currentState;
+      if (editor == null) return;
+      editor.wrapSelection('\n$action\n', '\n', placeholder: action == '```' ? '代码' : '');
+      return;
+    }
+    _wrap(action);
+  }
+
+  /// 常用表情：取自站点 flarum-emoji 扩展内置的 shortcode 表，
+  /// 按「笑脸 / 手势 / 心与符号 / 物品与庆祝」排布，点一下插到光标处。
+  static const List<String> _emojis = [
+    '😄', '😂', '😆', '🤣', '🙂', '🙃', '😉', '😊',
+    '😇', '😍', '🤩', '😘', '😗', '☺️', '😋', '😛',
+    '😜', '😝', '🤑', '🤭', '🤫', '🤔', '🤐', '🤨',
+    '😐️', '😑', '😶', '😏', '😒', '😬', '🤥', '😌',
+    '😔', '😪', '🤤', '😴', '😷', '🤒', '🤕', '🤢',
+    '🤧', '🥵', '🥶', '🥴', '😵', '🤯', '🥳', '😈',
+    '👿', '👹', '💀', '👻', '👽️', '🤖', '👋', '🤚',
+    '👌', '🤌', '✌️', '🤟', '🤘', '🤙', '👈️', '👉️',
+    '👆️', '👇️', '👍️', '👎️', '✊', '👊', '🤛', '👏',
+    '🙌', '👐', '🤝', '🙏', '✍️', '💅', '💪', '👂️',
+    '👃', '👀', '👁️', '🧠', '🦵', '❤️', '💔', '💕',
+    '💖', '💗', '💙', '💚', '💛', '💜', '🖤', '💯',
+    '💢', '💥', '💫', '💦', '💨', '🕳️', '💣️', '💬',
+    '💭', '💤', '🔥', '✨', '⭐️', '🌟', '🎉', '🎊',
+    '🎈', '🎁', '👑', '🏆️', '🔔', '📝', '📌', '🔒️',
+    '🔑', '🔍️', '🔗', '🚀', '💡', '⚠️', '❌', '❓️',
+    '❗️', '☕️', '🍺', '🍰', '🎂',
+  ];
+
+  Future<void> _insertEmoji() async {
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      // 一百多个表情铺开会很长，给个固定高度让它自己滚。
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(ctx).size.height * 0.5,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
+                child: Row(
+                  children: [
+                    const Text('表情',
+                        style: TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.w600)),
+                    const Spacer(),
+                    IconButton(
+                      icon: const Icon(Icons.close, size: 20),
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: GridView.builder(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                  gridDelegate:
+                      const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 8,
+                    mainAxisSpacing: 2,
+                    crossAxisSpacing: 2,
+                  ),
+                  itemCount: _emojis.length,
+                  itemBuilder: (_, i) => InkWell(
+                    onTap: () => Navigator.pop(ctx, _emojis[i]),
+                    borderRadius: BorderRadius.circular(8),
+                    child: Center(
+                      child: Text(_emojis[i],
+                          style: const TextStyle(fontSize: 24)),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    final editor = _editorKey.currentState;
+    if (editor == null) return;
+    // 借编辑器已有的插入逻辑：前后缀为空就等同于在光标处插入文本。
+    editor.wrapSelection('', '', placeholder: picked);
+  }
+
+}
+
+/// 工具栏「＋」菜单里的一项。
+class _MoreTool {
+  const _MoreTool(this.label, this.icon, this.marker);
+
+  final String label;
+  final IconData icon;
+  final String marker;
 }

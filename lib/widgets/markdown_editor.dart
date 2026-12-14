@@ -13,6 +13,8 @@ class MarkdownEditor extends StatefulWidget {
     this.hint = '输入内容…',
     this.minLines = 8,
     this.maxLines = 20,
+    this.showToolbar = true,
+    this.borderless = false,
   }) : super(key: key);
 
   final TextEditingController controller;
@@ -20,14 +22,39 @@ class MarkdownEditor extends StatefulWidget {
   final int minLines;
   final int maxLines;
 
+  /// 是否在输入框上方渲染工具栏。
+  ///
+  /// 发帖页把工具栏挪到了页面底部固定栏（更接近网页版布局），
+  /// 此时这里传 false，避免出现两条工具栏。
+  final bool showToolbar;
+
+  /// 去掉输入框边框，用于「标题 / 正文」这类靠留白分区的整页表单。
+  final bool borderless;
+
   @override
-  State<MarkdownEditor> createState() => _MarkdownEditorState();
+  MarkdownEditorState createState() => MarkdownEditorState();
 }
 
-class _MarkdownEditorState extends State<MarkdownEditor> {
+/// 公开的 State：发帖页把工具栏放到页面底部时，需要通过它触发插入/上传。
+class MarkdownEditorState extends State<MarkdownEditor> {
   bool _uploading = false;
 
   TextEditingController get _ctrl => widget.controller;
+
+  /// 上传中（供外部显示进度）。
+  bool get uploading => _uploading;
+
+  // --- 供外部工具栏调用的公开操作 ---
+
+  void wrapSelection(String prefix, String suffix,
+          {String placeholder = '文字'}) =>
+      _wrap(prefix, suffix, placeholder: placeholder);
+
+  void insertLinePrefix(String prefix) => _insertLine(prefix);
+
+  Future<void> pickAndUploadImage() => _pickAndUpload();
+
+  Future<void> insertImageUrl() => _insertImageUrl();
 
   void _wrap(String prefix, String suffix, {String placeholder = '文字'}) {
     final text = _ctrl.text;
@@ -132,8 +159,10 @@ class _MarkdownEditorState extends State<MarkdownEditor> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildToolbar(),
-        const SizedBox(height: 4),
+        if (widget.showToolbar) ...[
+          _buildToolbar(),
+          const SizedBox(height: 4),
+        ],
         TextField(
           controller: _ctrl,
           minLines: widget.minLines,
@@ -141,8 +170,12 @@ class _MarkdownEditorState extends State<MarkdownEditor> {
           keyboardType: TextInputType.multiline,
           decoration: InputDecoration(
             hintText: widget.hint,
-            border: const OutlineInputBorder(),
-            contentPadding: const EdgeInsets.all(12),
+            border: widget.borderless
+                ? InputBorder.none
+                : const OutlineInputBorder(),
+            contentPadding: widget.borderless
+                ? EdgeInsets.zero
+                : const EdgeInsets.all(12),
           ),
         ),
       ],
