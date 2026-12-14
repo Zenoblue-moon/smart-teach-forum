@@ -171,6 +171,13 @@ class PostTile extends StatelessWidget {
                   onQuoteText: onQuote,
                   onFloorLink: onFloorLink,
                   onUserLink: onUserLink,
+                  // 正文里「注册/登录」这类无 href 的提示锚点：
+                  // 点了就进应用内登录页，别让它毫无反应。
+                  onNeedLogin: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const WebLoginPage(),
+                    ),
+                  ),
                   // 正文里的 `[#板块]` 胶囊点开就是该板块的帖子列表。
                   onTagTap: (slug, name, color) {
                     Navigator.of(context).push(

@@ -36,6 +36,7 @@ class HtmlContent extends StatefulWidget {
     this.onUserLink,
     this.onTagTap,
     this.onQuoteText,
+    this.onNeedLogin,
     this.baseFontSize = 15,
   }) : super(key: key);
 
@@ -46,6 +47,12 @@ class HtmlContent extends StatefulWidget {
 
   /// 点正文里的板块胶囊：slug、显示名、官网色（可能为空）。
   final void Function(String slug, String name, String color)? onTagTap;
+
+  /// 正文里点到「注册/登录」这类无 href 的登录提示锚点。
+  ///
+  /// 这类锚点由 Flarum 的 login2see 之类扩展输出，没有链接可跳，
+  /// 但点上去应该引导用户去登录，而不是毫无反应。
+  final VoidCallback? onNeedLogin;
 
   /// 选中一段正文后点「引用」：把选中的纯文本交出去，由外层带着帖子
   /// 信息跳转回复页。为空时不显示引用入口。
@@ -102,7 +109,14 @@ class _HtmlContentState extends State<HtmlContent> {
         '${mq.textScaleFactor}/${Directionality.of(context).index}';
   }
 
-  static final RegExp _floorRe = RegExp(r'/d/(\d+)(?:/(\d+))?');
+  /// 帖子链接：`/d/3961`、`/d/3961/2`，以及带 slug 的
+  /// `/d/3905-fa-bu-you-yi-yi-nei-rong/4`。
+  ///
+  /// 旧写法只允许 `/d/数字/数字`，末尾带 slug 时楼层号匹配不到，
+  /// 会解析成「3905 帖第 0 楼」，跳转直接变成什么都不做——用户看到的就是
+  /// 「点站内链接没反应」。
+  static final RegExp _floorRe =
+      RegExp(r'/d/(\d+)(?:-[^/?#]*)?(?:/(\d+))?');
   static final RegExp _userRe = RegExp(r'/u/([^/?#]+)');
   static final RegExp _tagRe = RegExp(r'/t/([^/?#]+)');
 
@@ -408,7 +422,31 @@ class _HtmlContentState extends State<HtmlContent> {
             // 在 SelectableText.rich 里被包成可选中文字——点一下先弹文本
             // 选择框，onLinkTap 收不到，链接就「点不动」了。
             final label = (tree.element?.text ?? '').trim();
-            if (href.isEmpty || label.isEmpty) return null;
+            if (label.isEmpty) return null;
+            // 没 href 的锚点（例如「登录后可见」扩展的
+            // `<a class="login2see_login">注册/登录</a>`）也要拦住。
+            // 以前这里 return null，交回 flutter_html 变成可选中文字，
+            // 点一下只弹文本选择框，看着就是「按钮点了没反应」。
+            if (href.isEmpty) {
+              final isLoginCue =
+                  tree.elementClasses.any((c) => c.toLowerCase().contains('login'));
+              return WidgetSpan(
+                alignment: PlaceholderAlignment.middle,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: isLoginCue ? () => widget.onNeedLogin?.call() : null,
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: widget.baseFontSize,
+                      fontWeight:
+                          isLoginCue ? FontWeight.w600 : FontWeight.normal,
+                      color: scheme.primary,
+                    ),
+                  ),
+                ),
+              );
+            }
             return WidgetSpan(
               alignment: PlaceholderAlignment.middle,
               child: GestureDetector(
