@@ -376,8 +376,10 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
             constraints: BoxConstraints(
               maxHeight: MediaQuery.of(context).size.height * 0.42,
             ),
+            // 不再给整块内容加统一左右内边距：那样「分区」行的箭头会被
+            // 顶离屏幕边缘 16，中间空出一截。改为各行自己管理内边距，
+            // 需要贴边的行（分区）不留，文字块各自补 16 保持对齐。
             child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -434,7 +436,9 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
                       key: _editorKey,
                       controller: _contentCtrl,
                       hint: '正文',
-                      minLines: 12,
+                      // 默认只占 6 行：12 行时一进页面就顶掉大半屏，
+                      // 空正文却要上下滑才能看到底。内容变长仍会自然增高。
+                      minLines: 6,
                       maxLines: 40,
                       showToolbar: false,
                       borderless: true,
@@ -478,22 +482,22 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
             ),
             const SizedBox(width: 14),
             Text(
-              '发布到',
+              '分区',
               style: TextStyle(
                 fontSize: 15,
                 fontWeight: FontWeight.w500,
                 color: scheme.onSurface,
               ),
             ),
-            const Spacer(),
-            Flexible(
+            const SizedBox(width: 12),
+            // 引导语紧跟在左，靠右的箭头单独占位，中段留白由 Expanded 吃掉。
+            Expanded(
               child: Text(
-                // 引导语要能在窄屏上完整显示，太长会被 ellipsis 截成
-                // 「选择合适的板块会…」。板块名本身可能更长，仍保留省略。
                 selected?.name ??
                     (_loadingTags ? '加载中…' : '选择合适的分区'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.right,
                 style: TextStyle(
                   fontSize: 13,
                   color: selected == null
@@ -502,7 +506,9 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
                 ),
               ),
             ),
-            Icon(Icons.chevron_right, size: 20, color: scheme.onSurfaceVariant),
+            const SizedBox(width: 4),
+            Icon(Icons.chevron_right,
+                size: 20, color: scheme.onSurfaceVariant),
           ],
         ),
       ),
@@ -529,14 +535,17 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
         ),
         border: InputBorder.none,
         counterText: '',
-        contentPadding: const EdgeInsets.symmetric(vertical: 12),
+        // 外层不再统一加左右内边距，这里补回来，标题才和上下文字块对齐。
+        contentPadding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
       ),
     );
   }
 
   /// 子板块：胶囊多选。
   Widget _buildSecondarySection(List<Tag> children, ColorScheme scheme) {
-    return Column(
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text('子板块（可选，最多 3 个）',
@@ -546,27 +555,30 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
           spacing: 8,
           runSpacing: 8,
           children: [
-            for (final c in children)
-              TagChip(
-                tag: c,
-                selected: _secondaryIds.contains(c.id),
-                onTap: () => setState(() {
-                  if (_secondaryIds.contains(c.id)) {
-                    _secondaryIds.remove(c.id);
-                  } else if (_secondaryIds.length < 3) {
-                    _secondaryIds.add(c.id);
-                  }
-                }),
-              ),
-          ],
-        ),
-      ],
+              for (final c in children)
+                TagChip(
+                  tag: c,
+                  selected: _secondaryIds.contains(c.id),
+                  onTap: () => setState(() {
+                    if (_secondaryIds.contains(c.id)) {
+                      _secondaryIds.remove(c.id);
+                    } else if (_secondaryIds.length < 3) {
+                      _secondaryIds.add(c.id);
+                    }
+                  }),
+                ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
   /// 附加板块（AI 生成）。
   Widget _buildAiSection(ColorScheme scheme) {
-    return Column(
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text('附加板块（可选）',
@@ -575,15 +587,16 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
         Wrap(
           spacing: 8,
           runSpacing: 8,
-          children: [
-            TagChip(
-              tag: _aiTag!,
-              selected: _aiSelected,
-              onTap: () => setState(() => _aiSelected = !_aiSelected),
-            ),
-          ],
-        ),
-      ],
+            children: [
+              TagChip(
+                tag: _aiTag!,
+                selected: _aiSelected,
+                onTap: () => setState(() => _aiSelected = !_aiSelected),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 

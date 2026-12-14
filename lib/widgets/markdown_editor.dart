@@ -86,10 +86,9 @@ class MarkdownEditorState extends State<MarkdownEditor> {
 
   /// 插入黑幕（站点 spoiler）。
   ///
-  /// 用官方编辑器的块级写法：只加 `>!` 前缀，紧跟正文，不加空格、
-  /// 不写收尾标记、不额外换行。站点前端的定义是
-  /// `{prefix: ">!", suffix: "!<", blockPrefix: ">! ", multiline: true}`，
-  /// 只有多行时才在每行前面补 `blockPrefix`，单行就是紧贴的 `>!文字`。
+  /// 按站点前端的定义插入：`{prefix: ">!", suffix: "!<", blockPrefix:
+  /// ">! ", multiline: true}`。开头 `>!`、结尾 `!<` 都要写全，中间不留空格、
+  /// 不额外换行；多行时每行都补 `>!` 前缀，`!<` 只在末尾出现一次。
   ///
   /// 有选区时把选中的每一行都加上前缀；没选区就插入占位内容，
   /// 光标落在占位文字上，直接打字覆盖。
@@ -100,26 +99,30 @@ class MarkdownEditorState extends State<MarkdownEditor> {
     final end = sel.isValid ? sel.end : text.length;
     final selected = text.substring(start, end);
 
-    // 插入的只有 `>!` 前缀本身，不带空格、不带 `!<` 收尾、不额外换行。
-    // 解析器认紧贴写法（`>!文字`），漏写收尾也会自愈，所以这些都不用写进
-    // 编辑器里，免得用户还要手动删。
+    // 前后标记都要写全：`>!` 是开头，`!<` 是结尾，和站点工具栏的
+    // {prefix: ">!", suffix: "!<"} 一致。少写 `!<` 时，本地预览能靠自愈
+    // 兜住，但提交到服务器后未必能被正确识别，所以不能省。
+    //
+    // 不写空格、不额外换行，单行就是紧贴的 `>!文字!<`。
     if (selected.isEmpty) {
       const placeholder = '黑幕内容';
       const prefix = '>!';
-      final block = '$prefix$placeholder';
+      const suffix = '!<';
+      final block = '$prefix$placeholder$suffix';
       final newText = text.replaceRange(start, end, block);
       _ctrl.value = TextEditingValue(
         text: newText,
         selection: TextSelection(
           baseOffset: start + prefix.length,
-          extentOffset: start + block.length,
+          extentOffset: start + prefix.length + placeholder.length,
         ),
       );
       return;
     }
 
-    // 多行选区每行都要带前缀，但行与行之间保持原样，不加任何额外字符。
-    final body = selected.split('\n').map((l) => '>!$l').join('\n');
+    // 多行选区每行都带前缀，`!<` 只在整个块末尾出现一次。
+    final prefixed = selected.split('\n').map((l) => '>!$l').join('\n');
+    final body = '$prefixed!<';
 
     final newText = text.replaceRange(start, end, body);
     _ctrl.value = TextEditingValue(

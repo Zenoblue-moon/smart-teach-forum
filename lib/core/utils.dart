@@ -1918,6 +1918,17 @@ String _spoilerToDetails(String text) {
     buf.clear();
   }
 
+  // 收尾标记有两种写法，都要认：
+  // - 独占一行：`>! 文字` 换行 `!<`
+  // - 粘在正文末尾：`>!文字!<`
+  // 后者是编辑器按钮直接插出来的形式（站点工具栏的 suffix 紧贴正文），
+  // 只认独占一行的话 `!<` 会漏进可见文字里。
+  const suffix = '!<';
+  // 去掉末尾收尾标记，返回正文；没有标记时原样返回。
+  String stripSuffix(String s) =>
+      s.endsWith(suffix) ? s.substring(0, s.length - suffix.length) : s;
+  bool hasSuffix(String s) => s.endsWith(suffix);
+
   for (final line in lines) {
     final trimmed = line.trimRight();
     // 前缀既可能是 `>! `（带空格）也可能是 `>!文字`（紧贴），都要认。
@@ -1931,19 +1942,34 @@ String _spoilerToDetails(String text) {
     if (!inSpoiler) {
       final content = spoilerLine(trimmed);
       if (content != null) {
-        inSpoiler = true;
-        buf.add(content);
+        if (hasSuffix(content)) {
+          // 单行写完：`>!文字!<` 一行就结束，不进跨行状态。
+          final body = stripSuffix(content);
+          if (body.isNotEmpty) buf.add(body);
+          flush();
+        } else {
+          inSpoiler = true;
+          buf.add(content);
+        }
       } else {
         out.add(line);
       }
     } else {
-      if (trimmed == '!<') {
+      if (trimmed == suffix) {
         flush();
         inSpoiler = false;
       } else {
         final content = spoilerLine(trimmed);
         if (content != null) {
-          buf.add(content);
+          if (hasSuffix(content)) {
+            // 多行的最后一行带收尾标记。
+            final body = stripSuffix(content);
+            if (body.isNotEmpty) buf.add(body);
+            flush();
+            inSpoiler = false;
+          } else {
+            buf.add(content);
+          }
         } else {
           // 没写收尾标记也自愈：把当前行当作黑幕结束。
           flush();
