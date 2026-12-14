@@ -117,7 +117,10 @@ class PostTile extends StatelessWidget {
                                       padding: const EdgeInsets.symmetric(
                                           horizontal: 1, vertical: 2),
                                       child: Text(
-                                        post.revisionCount > 1
+                                        // 站点把首个版本也算一条记录：
+                                        // revisionCount=1 即「编辑过 1 次」，
+                                        // 与实际编辑次数一致，直接显示次数。
+                                        post.revisionCount > 0
                                             ? '已编辑 ${post.revisionCount} 次'
                                             : '已编辑',
                                         style: TextStyle(

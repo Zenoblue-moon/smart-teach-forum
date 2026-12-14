@@ -1327,6 +1327,13 @@ class _DiscussionPageState extends State<DiscussionPage> {
             childCount: forwardCount + 1,
           ),
         ),
+        // 底部留白：右下角那个「回复」悬浮按钮会盖住最后一楼，
+        // 给它让出高度，楼层内容才能完整滚到按钮上方。
+        SliverToBoxAdapter(
+          child: SizedBox(
+            height: 72 + MediaQuery.of(context).padding.bottom,
+          ),
+        ),
       ],
     );
   }
@@ -1357,7 +1364,15 @@ class _DiscussionPageState extends State<DiscussionPage> {
                 ),
         onReply: () => _openReply(quote: post),
         onCopyLink: () => _copyLink(postNumber: number),
-        onEditHistory: post.canViewEditHistory && post.revisionCount > 1
+        // 编辑记录：只按「是否编辑过」判断，与登录状态无关。
+        //
+        // 站点在未登录时会把 canViewEditHistory 恒下发为 false，用它当门槛
+        // 游客就永远看不到入口；而实测「编辑过一次」的楼层 revisionCount
+        // 就是 1（首个版本也占一条），旧口径 `> 1` 同样几乎不成立。
+        // 因此只要有编辑时间或存在版本记录就给出入口，权限交给页面内判定。
+        onEditHistory: (post.editedAt != null ||
+                post.revisionCount > 0 ||
+                post.canViewEditHistory)
             ? () => _openEditHistory(post)
             : null,
         onEdit: post.canEdit == true ? () => _openEdit(post) : null,
