@@ -1,4 +1,5 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:html/dom.dart' as dom;
 import 'package:flutter/material.dart';
 
 import 'tag_mention_chip.dart';
@@ -332,7 +333,12 @@ class _HtmlContentState extends State<HtmlContent> {
             );
           }
 
-          if (!tree.elementClasses.contains('PostMention')) return null;
+          // 官网给的 class 有时会丢（不同 Flarum 扩展输出不一致），
+          // 只要 href 指到 /d/x/y 且带 data-id，就当作楼层提及处理。
+          final isMention = tree.elementClasses.contains('PostMention') ||
+              (tree.attributes['data-id'] != null &&
+                  _floorRe.hasMatch(href));
+          if (!isMention) return null;
 
           final name = (tree.element?.text ?? '').trim();
           // 被引用那条回复的帖子 ID，官网写在 data-id 上。
@@ -576,7 +582,8 @@ class _HtmlContentState extends State<HtmlContent> {
         key: null,
         htmlData: HtmlParser.parseHTML(localizeHtmlLabels(segment)),
         onLinkTap: (url, ctx, attributes, element) {
-          _handleLink(context, url, imageUrls);
+          _handleLink(context, url, imageUrls,
+              attributes: attributes, element: element);
         },
         onAnchorTap: null,
         onImageTap: null,
@@ -599,7 +606,8 @@ class _HtmlContentState extends State<HtmlContent> {
     return Html(
       data: localizeHtmlLabels(segment),
       onLinkTap: (url, ctx, attributes, element) {
-        _handleLink(context, url, imageUrls);
+        _handleLink(context, url, imageUrls,
+            attributes: attributes, element: element);
       },
       customRender: customRender,
       style: styles,
@@ -624,7 +632,12 @@ class _HtmlContentState extends State<HtmlContent> {
 
 
   void _handleLink(
-      BuildContext context, String? url, List<String> imageUrls) async {
+    BuildContext context,
+    String? url,
+    List<String> imageUrls, {
+    Map<String, String>? attributes,
+    dom.Element? element,
+  }) async {
     if (url == null || url.isEmpty) return;
 
     // 图片直链（如 FancyBox 的 <a href="….jpg"> 包着 <img>）：
@@ -640,9 +653,20 @@ class _HtmlContentState extends State<HtmlContent> {
       return;
     }
 
-    // 楼层引用跳转
+    // 楼层引用跳转。带 data-id 的那类（官网的 PostMention）优先弹窗看原文，
+    // 拿到 postId 就不跳楼层——点名字是为了看被回复的那句话，不是导航。
     final floor = _floorRe.firstMatch(url);
     if (floor != null) {
+      final postId = (attributes?['data-id'] ?? '').trim();
+      if (postId.isNotEmpty) {
+        final label = (element?.text ?? '').trim();
+        _showQuoteDialog(
+          context,
+          name: label.isNotEmpty ? label : '原回复',
+          postId: postId,
+        );
+        return;
+      }
       final dId = floor.group(1) ?? '';
       final num = int.tryParse(floor.group(2) ?? '') ?? 0;
       if (dId.isNotEmpty) {
