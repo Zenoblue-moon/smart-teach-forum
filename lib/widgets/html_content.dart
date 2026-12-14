@@ -1,5 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+
+import 'tag_mention_chip.dart';
 import 'package:flutter/services.dart';
 // flutter_html 也导出了同名导航类型，这里隐藏掉，统一用 WebView 的版本。
 import 'package:flutter_html/flutter_html.dart'
@@ -335,6 +337,23 @@ class _HtmlContentState extends State<HtmlContent> {
             ),
           );
         },
+        // 代码块限高：官网 `.Post-body pre code` 是
+        // `max-height: max(50vh, 250px); overflow-x: auto`，
+        // 长代码在块内滚动而不是把整层楼撑到几屏高。
+        // flutter_html 的 Style 没有 max-height，只能自己套一层。
+        'pre': (RenderContext context, Widget parsedChild) {
+          final height = MediaQuery.of(context.buildContext).size.height;
+          // max(50vh, 250)：小屏上 50vh 会低于 250，按 250 兜住。
+          final maxHeight = (height * 0.5).clamp(250.0, double.infinity);
+          return ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxHeight),
+            child: SingleChildScrollView(
+              // 横向仍交给 Style 里的默认行为；这里只限纵向。
+              primary: false,
+              child: parsedChild,
+            ),
+          );
+        },
         // 图片：整行渲染（多图纵向排列，不再被挤到屏幕外），
         // 点击只打开应用内预览，绝不跳转浏览器。
         'img': (RenderContext context, Widget parsedChild) {
@@ -388,7 +407,7 @@ class _HtmlContentState extends State<HtmlContent> {
           final slug = _tagRe.firstMatch(href)?.group(1) ?? '';
           return WidgetSpan(
             alignment: PlaceholderAlignment.middle,
-            child: _TagMentionChip(
+            child: TagMentionChip(
               name: name,
               icon: TagIcons.fromFaClass(tree.attributes['data-icon'] ?? ''),
               color: colorFromHex(colorHex, fallback: scheme.primary),
@@ -493,6 +512,22 @@ class _HtmlContentState extends State<HtmlContent> {
         ),
         // 项目符号放在首行内，避免列表项含卡片/多段内容时外侧符号垂直居中。
         'li': Style(listStylePosition: ListStylePosition.INSIDE),
+        // 分隔线：flutter_html 默认画 1px 纯黑，深色主题下完全看不见。
+        // d/27 里就有 25 条，统一改成跟主题走的中性色。
+        'hr': Style(
+          margin: const EdgeInsets.symmetric(vertical: 12),
+          width: double.infinity,
+          height: 1,
+          backgroundColor: scheme.onSurface.withOpacity(0.14),
+          display: Display.BLOCK,
+        ),
+        // 引用出处（<cite>）：默认只继承斜体，字号和正文一样，看不出是来源。
+        // 压一档并降到次要色，跟引用块里的内容区分开。
+        'cite': Style(
+          fontSize: const FontSize(12.5),
+          color: scheme.onSurface.withOpacity(0.6),
+          fontStyle: FontStyle.italic,
+        ),
         'h1': Style(fontSize: const FontSize(22), fontWeight: FontWeight.bold),
         'h2': Style(fontSize: const FontSize(20), fontWeight: FontWeight.bold),
         'h3': Style(fontSize: const FontSize(18), fontWeight: FontWeight.bold),
@@ -1875,78 +1910,6 @@ class _PostMentionInline extends StatelessWidget {
 /// 官网用 CSS 变量 `--color` 上色、FontAwesome `<i>` 做图标，两者 flutter_html
 /// 都不认，原样渲染只剩一串灰字链接。这里按官网色重画成「圆形色底图标 +
 /// 名称」的胶囊，和 App 内其它板块标识保持同一套语言。
-class _TagMentionChip extends StatelessWidget {
-  const _TagMentionChip({
-    Key? key,
-    required this.name,
-    required this.icon,
-    required this.color,
-    this.onTap,
-  }) : super(key: key);
-
-  final String name;
-  final IconData icon;
-  final Color color;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    // 官网部分主色很浅（#feb4b4）或很近黑（#0b4c18）：浅色主题压暗、
-    // 深色主题提亮，统一按「12~18% 主色叠在正文背景上」的实际底色算对比度。
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final chipBg = Color.alphaBlend(
-      color.withOpacity(isDark ? 0.18 : 0.12),
-      Theme.of(context).scaffoldBackgroundColor,
-    );
-    final textColor = AppTokens.readableOn(color, chipBg);
-    final onDot = ThemeData.estimateBrightnessForColor(color) == Brightness.dark
-        ? Colors.white
-        : Colors.black87;
-
-    final chip = Padding(
-      padding: const EdgeInsets.only(right: 5, bottom: 3),
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(3, 3, 9, 3),
-        decoration: BoxDecoration(
-          color: color.withOpacity(isDark ? 0.18 : 0.12),
-          borderRadius: BorderRadius.circular(999),
-          // 去掉细描边，靠底色区分即可。
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 18,
-              height: 18,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-              child: Icon(icon, size: 10.5, color: onDot),
-            ),
-            const SizedBox(width: 5),
-            Text(
-              name,
-              style: TextStyle(
-                fontSize: 11.5,
-                height: 1.15,
-                fontWeight: FontWeight.w600,
-                color: textColor,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    if (onTap == null) return chip;
-    // 用 GestureDetector 而非 InkWell：胶囊挂在 WidgetSpan 里，没有 Material
-    // 祖先，水波纹画不出来，反而会把点击区域吃掉。
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: chip,
-    );
-  }
-}
 
 /// 警示框配色（BBCode [AWARNING] / [BWARNING] 系列）。
 class _AlertStyle {

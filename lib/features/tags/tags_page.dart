@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../widgets/tag_mention_chip.dart';
 import '../../core/design_tokens.dart';
 import '../../core/models.dart';
 import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
 import '../../core/tag_icons.dart';
 import '../../core/tag_subscription.dart';
+import '../../core/utils.dart';
 import 'tag_discussions_page.dart';
 import 'tag_subscription_sheet.dart';
 
@@ -136,10 +138,19 @@ class _TagsPageState extends State<TagsPage> {
   }
 
   Widget _listView(List<Tag> tags) {
-    final grouped = ForumService.groupTags(tags);
+    // 这两个是「性质」标签，不是内容板块：它们在官网也没有子版和板块卡，
+    // 混在板块列表里会让人以为是个普通分区。抽出来放到页尾当胶囊。
+    const footerSlugs = <String>{'ai-generate', 'login-only'};
+    final footer = <Tag>[
+      for (final t in tags)
+        if (footerSlugs.contains(t.slug)) t,
+    ];
+    final grouped = ForumService.groupTags(
+      tags.where((t) => !footerSlugs.contains(t.slug)).toList(),
+    );
     final parents = grouped.keys.toList();
 
-    if (parents.isEmpty) {
+    if (parents.isEmpty && footer.isEmpty) {
       return const Center(child: Text('暂无板块'));
     }
 
@@ -148,8 +159,10 @@ class _TagsPageState extends State<TagsPage> {
       child: ListView.builder(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
-        itemCount: parents.length,
+        // 多出来的一格留给页尾胶囊。
+        itemCount: parents.length + (footer.isEmpty ? 0 : 1),
         itemBuilder: (context, i) {
+          if (i >= parents.length) return _footerTags(footer);
           final parent = parents[i];
           return Padding(
             padding: const EdgeInsets.only(bottom: 13),
@@ -161,6 +174,29 @@ class _TagsPageState extends State<TagsPage> {
             ),
           );
         },
+      ),
+    );
+  }
+
+  /// 页尾的「性质」标签，和正文里的板块标签用同一套胶囊。
+  Widget _footerTags(List<Tag> tags) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 3, bottom: 8),
+      child: Wrap(
+        spacing: 7,
+        runSpacing: 7,
+        alignment: WrapAlignment.center,
+        children: [
+          for (final t in tags)
+            TagMentionChip(
+              name: t.name,
+              icon: TagIcons.of(t),
+              color: colorFromHex(t.color, fallback: Theme.of(context).colorScheme.primary),
+              padding: EdgeInsets.zero,
+              dense: false,
+              onTap: () => _openTag(t),
+            ),
+        ],
       ),
     );
   }
@@ -301,20 +337,24 @@ class _TagGroup extends StatelessWidget {
             ),            // 子版白卡内嵌在主板色块内部，形成「包裹」归属。
             if (count > 0) ...[
               const SizedBox(height: 12),
-              GridView.count(
-                crossAxisCount: 2,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                mainAxisSpacing: 8,
-                crossAxisSpacing: 8,
-                childAspectRatio: 2.55,
+              // 子版直接复用正文里那套标签胶囊：同一个标签在帖子和
+              // 板块页长得一样，也不用再维护两份配色。
+              // 胶囊颜色取子版自己的（33 个都有配），不是父板块色。
+              Wrap(
+                spacing: 7,
+                runSpacing: 7,
                 children: [
                   for (final c in children)
-                    _ChildTile(
-                      tag: c,
-                      accent: base,
+                    TagMentionChip(
+                      name: c.name,
+                      icon: TagIcons.of(c),
+                      color: colorFromHex(
+                        c.color,
+                        fallback: boardColor(parent),
+                      ),
+                      padding: EdgeInsets.zero,
+                      dense: false,
                       onTap: () => onTapTag(c),
-                      onSubscription: () => onSubscription(c),
                     ),
                 ],
               ),
@@ -327,128 +367,6 @@ class _TagGroup extends StatelessWidget {
 }
 
 /// 内嵌子版白卡：真实项目 logo + 名称 + 帖子数。
-class _ChildTile extends StatelessWidget {
-  const _ChildTile({
-    required this.tag,
-    required this.accent,
-    required this.onTap,
-    required this.onSubscription,
-  });
-
-  final Tag tag;
-  final Color accent;
-  final VoidCallback onTap;
-  final VoidCallback onSubscription;
-
-  @override
-  Widget build(BuildContext context) {
-    // 浅色主题：主板色混白 32%，浅卡 + 深字；
-    // 深色主题：卡片色混主板色 26%，深卡 + 亮字，避免暗界面里一片浅色格子。
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardSurface =
-        Theme.of(context).cardTheme.color ?? Theme.of(context).cardColor;
-    final cardTint = isDark
-        ? Color.lerp(cardSurface, accent, 0.26)!
-        : Color.lerp(Colors.white, accent, 0.32)!;
-    final cardBorder = accent.withOpacity(isDark ? 0.46 : 0.34);
-    final titleColor =
-        isDark ? const Color(0xFFEAEFEA) : const Color(0xFF26332B);
-    final iconTint = isDark
-        ? Color.lerp(cardSurface, accent, 0.52)!
-        : Color.lerp(Colors.white, accent, 0.52)!;
-    return Material(
-      color: cardTint,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(11),
-        side: BorderSide(color: cardBorder),
-      ),
-      child: InkWell(
-        onTap: onTap,
-        // 长按子版开关注设置；主板上则有一个常驻图标按钮。
-        onLongPress: onSubscription,
-        borderRadius: BorderRadius.circular(11),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-          // 图标固定在最左一列（26 宽 + 7 间距），所有格子的文字起点一致；
-          // 名称跟在图标后面左对齐，长名字按剩余宽度省略。
-          child: Row(
-            children: [
-              Container(
-                width: 26,
-                height: 26,
-                decoration: BoxDecoration(
-                  color: iconTint,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                // 无 logo 的板块回退成 Material 图标，深色卡上要用提亮后的色。
-                child: _ChildIcon(
-                  tag: tag,
-                  accent: AppTokens.readableOn(accent, iconTint),
-                ),
-              ),
-              const SizedBox(width: 7),
-              Expanded(
-                child: Text(
-                  tag.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                    color: titleColor,
-                  ),
-                ),
-              ),
-              // 忽略 / 隐藏会改变「全部讨论」里出现的内容，给个小角标；
-              // 关注类状态不额外打扰界面。
-              if (tag.subscription == 'hide' ||
-                  tag.subscription == 'ignore') ...[
-                const SizedBox(width: 4),
-                Icon(
-                  tag.subscription == 'hide'
-                      ? Icons.visibility_off_rounded
-                      : Icons.notifications_off_rounded,
-                  size: 13,
-                  color: titleColor.withOpacity(0.5),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 子版卡图标：优先真实项目 logo，无资源时回退 Material 语义图标。
-class _ChildIcon extends StatelessWidget {
-  const _ChildIcon({required this.tag, required this.accent});
-
-  final Tag tag;
-  final Color accent;
-
-  @override
-  Widget build(BuildContext context) {
-    final logo = TagIcons.logoOf(tag);
-    if (logo != null) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(8),
-        child: Image.asset(
-          logo,
-          width: 26,
-          height: 26,
-          fit: BoxFit.contain,
-          errorBuilder: (_, __, ___) => Icon(
-            TagIcons.of(tag),
-            size: 15,
-            color: accent,
-          ),
-        ),
-      );
-    }
-    return Icon(TagIcons.of(tag), size: 15, color: accent);
-  }
-}
 
 /// 主板头部的关注设置按钮：白色半透明底，图标随当前状态变化。
 class _SubscriptionButton extends StatelessWidget {

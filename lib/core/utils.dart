@@ -1739,6 +1739,8 @@ String _bbcodeToMarkdown(String text) {
     'BERROR': 'bberror',
     'BINFO': 'bbinfo',
     'BNOTICE': 'bbnotice',
+    // 站点没有 bbbasic 类；[BBASIC] 输出的是裸 bbalert-box，cls 留空即可。
+    'BBASIC': '',
     'BWARNING': 'bbwarning',
     'BSUCCESS': 'bbsuccess',
   };
@@ -1755,7 +1757,16 @@ String _bbcodeToMarkdown(String text) {
         return '<div id="aaalertbody"><div class="aaalert$colorCls">'
             '<p class="aainner">$body</p></div></div>';
       }
-      return '<div class="bbalert-box $cls"><p>$body</p></div>';
+      // bb 系列的真实结构（d/27 实测）：
+      //   <div id="aaalertbody"><div class="bbalert-box bbwarning">
+      //     <span>WARNING: </span><p>消息</p></div></div>
+      // 外层 #aaalertbody 不能少，否则渲染端的块切分会漏掉这一块；
+      // 标题放 <span>，_alertPlaceholder 正是靠它拆出「标题 + 消息」。
+      final title = cls.isEmpty
+          ? ''
+          : ' <span>${cls.replaceFirst('bb', '').toUpperCase()}: </span>';
+      return '<div id="aaalertbody"><div class="bbalert-box $cls">'
+          '$title<p>$body</p></div></div>';
     });
   });
 
@@ -1776,6 +1787,38 @@ String _bbcodeToMarkdown(String text) {
           '<div class="aaalert"><p class="aainner" '
           'style="color:$c;background-color:$bg;border-color:$bd">'
           '$body</p></div></div>';
+    },
+  );
+
+  // BBcode 的自定义颜色警告：[BCUSTOM]title=标题 font=红 bg=底 border=边框[/BCUSTOM]
+  // 注意它虽然叫 B*，但站点实测（d/27）输出的是 aaalert 结构而不是 bbalert-box。
+  out = out.replaceAllMapped(
+    RegExp(r'\[BCUSTOM\]([\s\S]*?)\[/BCUSTOM\]', caseSensitive: false),
+    (m) {
+      final raw = m.group(1) ?? '';
+      // 值里可能带空格（title=【BCUSTOM 警告框】…），所以不能用 \S+ 直接切。
+      // 按下一个 key= 的位置界定当前值的结束。
+      final kv = <String, String>{};
+      final keys = RegExp(r'(\w+)=')
+          .allMatches(raw)
+          .map((e) => e.start)
+          .toList();
+      for (var i = 0; i < keys.length; i++) {
+        final start = keys[i];
+        final end = i + 1 < keys.length ? keys[i + 1] : raw.length;
+        final seg = raw.substring(start, end);
+        final eq = seg.indexOf('=');
+        if (eq <= 0) continue;
+        kv[seg.substring(0, eq).toLowerCase()] = seg.substring(eq + 1).trim();
+      }
+      final style = <String>[];
+      if (kv['font'] != null) style.add('color:${kv['font']}');
+      if (kv['bg'] != null) style.add('background-color:${kv['bg']}');
+      if (kv['border'] != null) style.add('border-color:${kv['border']}');
+      final styleAttr = style.isEmpty ? '' : ' style="${style.join(';')}"';
+      final body = kv['title'] ?? '';
+      return '<div id="aaalertbody"><div class="aaalert">'
+          '<p class="aainner"$styleAttr>$body</p></div></div>';
     },
   );
 
