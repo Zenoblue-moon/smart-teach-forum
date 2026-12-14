@@ -398,7 +398,7 @@ class _ReplyPageState extends State<ReplyPage> {
                   () => _editorKey.currentState
                       ?.insertBlockPrefix('', numbered: true)),
               _toolItem(Icons.alternate_email, '提及',
-                  () => _editorKey.currentState?.insertLinePrefix('@')),
+                  () => _editorKey.currentState?.insertAtCursor('@')),
             ],
           ),
         ),

@@ -447,13 +447,13 @@ Color? parseCssColor(String? raw) {
     final value = int.tryParse(hex, radix: 16);
     return value == null ? null : Color(0xFF000000 | value);
   }
-  final rgb = RegExp(r'rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)')
-      .firstMatch(v);
+  final rgb = RegExp(r'rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)').firstMatch(v);
   if (rgb != null) {
     final r = int.tryParse(rgb.group(1)!) ?? 0;
     final g = int.tryParse(rgb.group(2)!) ?? 0;
     final b = int.tryParse(rgb.group(3)!) ?? 0;
-    return Color.fromARGB(255, r.clamp(0, 255), g.clamp(0, 255), b.clamp(0, 255));
+    return Color.fromARGB(
+        255, r.clamp(0, 255), g.clamp(0, 255), b.clamp(0, 255));
   }
   final named = _cssNamedColors[v];
   return named == null ? null : Color(named);
@@ -716,9 +716,10 @@ String _alertPlaceholder(String attrs, String inner) {
       '';
 
   final outerStyle = attrOf(attrs, 'style');
-  final innerPTag =
-      RegExp(r'<p\b([^>]*)>', caseSensitive: false).firstMatch(inner)?.group(1) ??
-          '';
+  final innerPTag = RegExp(r'<p\b([^>]*)>', caseSensitive: false)
+          .firstMatch(inner)
+          ?.group(1) ??
+      '';
   final style = outerStyle.isNotEmpty ? outerStyle : attrOf(innerPTag, 'style');
   final cls = attrOf(attrs, 'class');
 
@@ -780,8 +781,8 @@ String _detailsPlaceholder(String whole) {
   var inner = whole;
   inner = inner.replaceFirst(
       RegExp(r'^<details\b[^>]*>', caseSensitive: false), '');
-  inner = inner.replaceFirst(
-      RegExp(r'</details>\s*$', caseSensitive: false), '');
+  inner =
+      inner.replaceFirst(RegExp(r'</details>\s*$', caseSensitive: false), '');
   inner = inner.replaceFirst(_reSummary, '');
 
   return '<span class="st-details"'
@@ -808,9 +809,10 @@ String _codePlaceholder(String attributes, String inner) {
           .firstMatch(attributes)
           ?.group(1) ??
       '';
-  final lang =
-      RegExp(r'language-([\w+#-]+)', caseSensitive: false).firstMatch(cls)?.group(1) ??
-          '';
+  final lang = RegExp(r'language-([\w+#-]+)', caseSensitive: false)
+          .firstMatch(cls)
+          ?.group(1) ??
+      '';
   // 还原实体并去掉首尾空行；内部缩进原样保留。
   final text = _decodeEntities(inner.replaceAll(RegExp(r'<[^>]*>'), ''))
       .replaceAll(RegExp(r'^\n+|\n+$'), '');
@@ -880,9 +882,10 @@ String _imageBlockPlaceholder(String block) {
     final tag = m.group(2) ?? '';
     final src = _imgSrcOf(tag);
     if (src.isEmpty) continue;
-    final href =
-        RegExp(r'href="([^"]*)"', caseSensitive: false).firstMatch(attrs)?.group(1) ??
-            '';
+    final href = RegExp(r'href="([^"]*)"', caseSensitive: false)
+            .firstMatch(attrs)
+            ?.group(1) ??
+        '';
     hits.add(_PostImg(
       m.start,
       m.end,
@@ -916,8 +919,8 @@ String _imageBlockPlaceholder(String block) {
   }
   inner = inner.replaceFirst(
       RegExp(r'^<(?:p|div)\b[^>]*>', caseSensitive: false), '');
-  inner = inner.replaceFirst(
-      RegExp(r'</(?:p|div)>\s*$', caseSensitive: false), '');
+  inner =
+      inner.replaceFirst(RegExp(r'</(?:p|div)>\s*$', caseSensitive: false), '');
 
   final texts = inner.split(RegExp(r'@@STIMG\d+@@'));
   if (texts.length != hits.length + 1) return block;
@@ -1179,21 +1182,69 @@ List<HtmlBlock> splitHtmlBlocks(String html) {
 
 /// 顶层块级容器：内部出现切点会破坏结构，所以只在配平深度为 0 时下刀。
 const Set<String> _kHtmlContainers = {
-  'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th',
-  'blockquote', 'pre', 'div', 'section', 'article', 'figure', 'figcaption',
-  'dl', 'dt', 'dd', 'details', 'summary', 'math',
+  'ul',
+  'ol',
+  'li',
+  'table',
+  'thead',
+  'tbody',
+  'tfoot',
+  'tr',
+  'td',
+  'th',
+  'blockquote',
+  'pre',
+  'div',
+  'section',
+  'article',
+  'figure',
+  'figcaption',
+  'dl',
+  'dt',
+  'dd',
+  'details',
+  'summary',
+  'math',
 };
 
 /// 可以安全下刀的顶层块级结束标签。
 const Set<String> _kHtmlCutTags = {
-  'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'pre', 'blockquote',
-  'table', 'figure', 'div', 'section', 'article', 'dl', 'details',
+  'p',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'ul',
+  'ol',
+  'pre',
+  'blockquote',
+  'table',
+  'figure',
+  'div',
+  'section',
+  'article',
+  'dl',
+  'details',
 };
 
 /// 空元素 / 自闭合标签，不参与深度计算。
 const Set<String> _kHtmlVoidTags = {
-  'br', 'img', 'hr', 'input', 'meta', 'link', 'source', 'wbr', 'col', 'area',
-  'base', 'embed', 'param', 'track',
+  'br',
+  'img',
+  'hr',
+  'input',
+  'meta',
+  'link',
+  'source',
+  'wbr',
+  'col',
+  'area',
+  'base',
+  'embed',
+  'param',
+  'track',
 };
 
 /// 把超长正文按「顶层块级元素边界」切成若干段。
@@ -1212,7 +1263,8 @@ const Set<String> _kHtmlVoidTags = {
 String localizeHtmlLabels(String html) {
   if (html.isEmpty || !html.contains('<summary')) return html;
   return html.replaceAllMapped(
-    RegExp(r'(<summary\b[^>]*>)\s*details\s*(</summary>)', caseSensitive: false),
+    RegExp(r'(<summary\b[^>]*>)\s*details\s*(</summary>)',
+        caseSensitive: false),
     (m) => '${m[1]}详情${m[2]}',
   );
 }
@@ -1636,8 +1688,7 @@ String _bbcodeToMarkdown(String text) {
   // 代码块最优先吃掉，内部不能再被其它规则改写。
   final codeBlocks = <String>[];
   out = out.replaceAllMapped(
-    RegExp(r'\[code(?:=([^\]]*))?\]([\s\S]*?)\[/code\]',
-        caseSensitive: false),
+    RegExp(r'\[code(?:=([^\]]*))?\]([\s\S]*?)\[/code\]', caseSensitive: false),
     (m) {
       final lang = (m.group(1) ?? '').trim();
       final body = (m.group(2) ?? '').trim();
@@ -1682,7 +1733,8 @@ String _bbcodeToMarkdown(String text) {
   simple.forEach((tag, marks) {
     final re = RegExp('\\[$tag(?:=[^\\]]*)?\\]([\\s\\S]*?)\\[/$tag\\]',
         caseSensitive: false);
-    out = out.replaceAllMapped(re, (m) => '${marks[0]}${m.group(1) ?? ''}${marks[1]}');
+    out = out.replaceAllMapped(
+        re, (m) => '${marks[0]}${m.group(1) ?? ''}${marks[1]}');
   });
 
   // 引用：可带作者。
@@ -1719,8 +1771,7 @@ String _bbcodeToMarkdown(String text) {
   // 列表：`[list][*]项[/list]` 与 `[list=1]`。Markdown 的列表语法要求
   // 每项独占一行，先把 [*] 换成换行加项目符号。
   out = out.replaceAllMapped(
-    RegExp(r'\[list(?:=([^\]]*))?\]([\s\S]*?)\[/list\]',
-        caseSensitive: false),
+    RegExp(r'\[list(?:=([^\]]*))?\]([\s\S]*?)\[/list\]', caseSensitive: false),
     (m) {
       final ordered = (m.group(1) ?? '').trim() == '1';
       final body = m.group(2) ?? '';
@@ -1756,8 +1807,8 @@ String _bbcodeToMarkdown(String text) {
     'BSUCCESS': 'bbsuccess',
   };
   alertTags.forEach((tag, cls) {
-    final re = RegExp('\\[$tag\\]([\\s\\S]*?)\\[/$tag\\]',
-        caseSensitive: false);
+    final re =
+        RegExp('\\[$tag\\]([\\s\\S]*?)\\[/$tag\\]', caseSensitive: false);
     out = out.replaceAllMapped(re, (m) {
       final body = m.group(1) ?? '';
       // aa 系列用 p.aainner，bb 系列用 span + p。
@@ -1810,10 +1861,8 @@ String _bbcodeToMarkdown(String text) {
       // 值里可能带空格（title=【BCUSTOM 警告框】…），所以不能用 \S+ 直接切。
       // 按下一个 key= 的位置界定当前值的结束。
       final kv = <String, String>{};
-      final keys = RegExp(r'(\w+)=')
-          .allMatches(raw)
-          .map((e) => e.start)
-          .toList();
+      final keys =
+          RegExp(r'(\w+)=').allMatches(raw).map((e) => e.start).toList();
       for (var i = 0; i < keys.length; i++) {
         final start = keys[i];
         final end = i + 1 < keys.length ? keys[i + 1] : raw.length;
@@ -1853,8 +1902,8 @@ String _bbcodeToMarkdown(String text) {
     (m) {
       final attrs = m.group(1) ?? '';
       String attrOf(String key) {
-        final hit =
-            RegExp(key + r'=([^\s\]]+)', caseSensitive: false).firstMatch(attrs);
+        final hit = RegExp(key + r'=([^\s\]]+)', caseSensitive: false)
+            .firstMatch(attrs);
         if (hit == null) return '';
         return hit.group(1)!.replaceAll(RegExp(r'^["]|["]$'), '');
       }
@@ -1864,7 +1913,8 @@ String _bbcodeToMarkdown(String text) {
       final url = attrOf('url');
       final pwd = (m.group(2) ?? '').trim();
       final titleText = title.isEmpty ? '网盘链接' : title;
-      final pwdHtml = pwd.isEmpty ? '' : '<div class="cloud_password">$pwd</div>';
+      final pwdHtml =
+          pwd.isEmpty ? '' : '<div class="cloud_password">$pwd</div>';
       return '<div class="imeepo_cloud cloud_' +
           type +
           '">'
@@ -1915,8 +1965,7 @@ String markdownToHtml(String text) {
     // 先做 BBcode → Markdown，再把黑幕 `>!…!<` 换成站点同款的行内
     // `<span class="spoiler">`。标准 Markdown 不认识这对定界符，不换掉的话
     // 预览里会原样露出 `>!` 和 `!<`。
-    final prepared =
-        _spoilerToDetails(_italicToEm(_bbcodeToMarkdown(text)));
+    final prepared = _spoilerToDetails(_italicToEm(_bbcodeToMarkdown(text)));
     // 用 GitHub 风格扩展集，额外支持删除线 / 表格 / 自动链接，更贴近论坛
     // s9e TextFormatter 的实际渲染。
     final html = md.markdownToHtml(
@@ -1927,7 +1976,7 @@ String markdownToHtml(String text) {
       // 内容来自用户自己的输入框，不接外部数据，放行是安全的。
       encodeHtml: false,
     );
-    return _renderMentions(html);
+    return _renderMentions(_newlineToBr(html));
   } catch (e, s) {
     AppLogger.instance.swallow('utils', 'pushText', e, s);
     // 引擎异常时退化为纯文本，预览至少不空白。
@@ -2015,6 +2064,56 @@ String _spoilerToDetails(String text) {
       return '<span class="spoiler">$body</span>';
     },
   );
+}
+
+/// 把 HTML 里的换行转成 `<br>`。
+///
+/// 只在渲染阶段做，**不动用户输入的原文**。
+///
+/// 论坛服务端（s9e TextFormatter）本来就把段内单个换行渲染成 `<br>`：
+/// 实测帖子 21963 原文三行，返回的 HTML 是 `<p>a<br>b<br>c</p>`。所以
+/// 换行一直是对的，问题只在本地预览——Markdown 引擎和 flutter_html 都
+/// 不认段内单换行，几行字会被挤成一整段。
+///
+/// 不能改输入侧（例如给行尾补两个空格）：那样虽然引擎会转 `<br>`，但
+/// 空格会跟着正文一起提交上去，等于往帖子里塞看不见的垃圾。
+///
+/// `<pre>` 与 `<code>` 内的换行原样保留，代码块靠它分行；标签本身的
+/// 换行也不动，只处理标签之外的文字。
+String _newlineToBr(String html) {
+  final out = StringBuffer();
+  var i = 0;
+  // 需要原样保留换行的嵌套层级：pre / code 内部。
+  var preserve = 0;
+  while (i < html.length) {
+    final ch = html[i];
+    if (ch == '<') {
+      final end = html.indexOf('>', i);
+      if (end < 0) {
+        out.write(html.substring(i));
+        break;
+      }
+      final tag = html.substring(i, end + 1);
+      final lower = tag.toLowerCase();
+      if (lower.startsWith('<pre') || lower.startsWith('<code')) {
+        preserve++;
+      } else if (lower.startsWith('</pre') || lower.startsWith('</code')) {
+        if (preserve > 0) preserve--;
+      }
+      out.write(tag);
+      i = end + 1;
+      continue;
+    }
+    if (ch == '\n') {
+      // pre / code 里保留；其余位置换行就是硬换行。
+      out.write(preserve > 0 ? '\n' : '<br>');
+      i++;
+      continue;
+    }
+    out.write(ch);
+    i++;
+  }
+  return out.toString();
 }
 
 /// 把 Markdown 输出里的 Flarum 提及还原成可点击样式：

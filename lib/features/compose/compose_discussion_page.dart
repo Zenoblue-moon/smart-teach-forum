@@ -827,7 +827,7 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
                   () => _editorKey.currentState
                       ?.insertBlockPrefix('', numbered: true)),
               _toolItem(Icons.alternate_email, '提及',
-                  () => _editorKey.currentState?.insertLinePrefix('@')),
+                  () => _editorKey.currentState?.insertAtCursor('@')),
               _toolItem(Icons.emoji_emotions_outlined, '表情', _insertEmoji),
               _toolItem(Icons.more_horiz, '更多', _showMoreTools),
             ],

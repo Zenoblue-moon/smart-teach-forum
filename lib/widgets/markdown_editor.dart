@@ -57,6 +57,23 @@ class MarkdownEditorState extends State<MarkdownEditor> {
 
   void insertLinePrefix(String prefix) => _insertLine(prefix);
 
+  /// 在光标处插入一段文字（`@` 提及用）。
+  ///
+  /// 和 [insertLinePrefix] 不同：那个跳到行首，对标题、列表这类块级语法
+  /// 是对的，但 `@` 是行内标记——在段落中间点提及却跑到行首去，位置就
+  /// 错了。这里改为：有选区就插在选区之前（不覆盖用户选中的文字），
+  /// 没选区就插在光标处。
+  void insertAtCursor(String text) {
+    final full = _ctrl.text;
+    final sel = _ctrl.selection;
+    final start = sel.isValid ? sel.start : full.length;
+    final newText = full.replaceRange(start, start, text);
+    _ctrl.value = TextEditingValue(
+      text: newText,
+      selection: TextSelection.collapsed(offset: start + text.length),
+    );
+  }
+
   /// 块级前缀：给选中的每一行都加前缀（引用、无序列表、有序列表用）。
   ///
   /// 和 [insertLinePrefix] 的区别：那个只管光标所在的第一行，选区跨多行
@@ -99,11 +116,18 @@ class MarkdownEditorState extends State<MarkdownEditor> {
 
   /// 插入黑幕（站点 spoiler）。
   ///
-  /// 按站点前端的定义插入：`{prefix: ">!", suffix: "!<", blockPrefix:
-  /// ">! ", multiline: true}`。开头 `>!`、结尾 `!<` 都要写全，中间不留空格、
-  /// 不额外换行；多行时每行都补 `>!` 前缀，`!<` 只在末尾出现一次。
+  /// 每一行都自成一对 `>!` … `!<`，多行就是多对：
   ///
-  /// 有选区时把选中的每一行都加上前缀；没选区就插入占位内容，
+  /// ```
+  /// >!第一行!<
+  /// >!第二行!<
+  /// ```
+  ///
+  /// 这是站点官方认的写法。之前写成「每行加 `>!` 前缀、`!<` 只在整块末尾
+  /// 出现一次」，本地预览能靠容错兜住，但服务端渲染时第二行之后就不算
+  /// 黑幕了。
+  ///
+  /// 有选区时把选中的每一行都包成一对；没选区就插入占位内容，
   /// 光标落在占位文字上，直接打字覆盖。
   void insertSpoiler() {
     final text = _ctrl.text;
@@ -133,9 +157,12 @@ class MarkdownEditorState extends State<MarkdownEditor> {
       return;
     }
 
-    // 多行选区每行都带前缀，`!<` 只在整个块末尾出现一次。
-    final prefixed = selected.split('\n').map((l) => '>!$l').join('\n');
-    final body = '$prefixed!<';
+    // 每行各自成对。保持行数不变，空行原样传下去（空行也包一对会变成
+    // 空的 `>!!<`，反而制造出奇怪的黑幕块）。
+    final body = selected
+        .split('\n')
+        .map((l) => l.trim().isEmpty ? l : '>!$l!<')
+        .join('\n');
 
     final newText = text.replaceRange(start, end, body);
     _ctrl.value = TextEditingValue(
