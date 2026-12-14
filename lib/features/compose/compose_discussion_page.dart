@@ -916,6 +916,12 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
       _wrap('[sub]', suffix: '[/sub]', placeholder: '文字');
       return;
     }
+    // 折叠块是站点的 BBcode 语法 `[details=标题]内容[/details]`。
+    // 早先直接把 `details` 交给 _wrap，会插成 `detailsdetails`。
+    if (action == 'details') {
+      _wrap('[details=标题]', suffix: '[/details]', placeholder: '内容');
+      return;
+    }
     if (action == '```' || action == '---') {
       final editor = _editorKey.currentState;
       if (editor == null) return;

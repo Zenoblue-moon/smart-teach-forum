@@ -8,6 +8,7 @@ import '../../core/config.dart';
 import '../../core/models.dart';
 import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
+import '../../widgets/editor_tools.dart';
 import '../../widgets/markdown_editor.dart';
 import '../../widgets/markdown_preview.dart';
 import '../../widgets/compose_actions.dart';
@@ -302,41 +303,54 @@ class _ReplyPageState extends State<ReplyPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (_previewing)
-                    ValueListenableBuilder<TextEditingValue>(
-                      valueListenable: _contentCtrl,
-                      builder: (context, value, _) {
-                        if (value.text.trim().isEmpty) {
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 24),
-                            child: Text(
-                              '还没有内容可预览',
-                              style: TextStyle(
-                                color: scheme.onSurfaceVariant,
-                                fontSize: 14,
+            // 整页可点：回复页正文区留白很大，正文短的时候下面一大片
+            // 空白点下去没反应，得精准戳到文字才进得了输入框。这里整块
+            // 铺一层点击，点哪都能开始打字。
+            //
+            // 用 behavior: translucent 是为了不挡掉里面已有的手势
+            // （长按选中文字、滚动、预览里的链接点击都要照常）。
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: () {
+                if (_previewing) return;
+                _editorKey.currentState?.focus();
+              },
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (_previewing)
+                      ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: _contentCtrl,
+                        builder: (context, value, _) {
+                          if (value.text.trim().isEmpty) {
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 24),
+                              child: Text(
+                                '还没有内容可预览',
+                                style: TextStyle(
+                                  color: scheme.onSurfaceVariant,
+                                  fontSize: 14,
+                                ),
                               ),
-                            ),
-                          );
-                        }
-                        return MarkdownPreview(controller: _contentCtrl);
-                      },
-                    )
-                  else
-                    MarkdownEditor(
-                      key: _editorKey,
-                      controller: _contentCtrl,
-                      hint: _isEditing ? '修改回复内容…' : '输入回复内容…',
-                      showToolbar: false,
-                      borderless: true,
-                      // 和发帖页一致：默认 6 行，内容变长自动增高。
-                      minLines: 6,
-                    ),
-                ],
+                            );
+                          }
+                          return MarkdownPreview(controller: _contentCtrl);
+                        },
+                      )
+                    else
+                      MarkdownEditor(
+                        key: _editorKey,
+                        controller: _contentCtrl,
+                        hint: _isEditing ? '修改回复内容…' : '输入回复内容…',
+                        showToolbar: false,
+                        borderless: true,
+                        // 和发帖页一致：默认 6 行，内容变长自动增高。
+                        minLines: 6,
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -399,6 +413,8 @@ class _ReplyPageState extends State<ReplyPage> {
                       ?.insertBlockPrefix('', numbered: true)),
               _toolItem(Icons.alternate_email, '提及',
                   () => _editorKey.currentState?.insertAtCursor('@')),
+              _toolItem(Icons.emoji_emotions_outlined, '表情', _insertEmoji),
+              _toolItem(Icons.more_horiz, '更多', _showMoreTools),
             ],
           ),
         ),
@@ -409,6 +425,37 @@ class _ReplyPageState extends State<ReplyPage> {
   void _wrap(String marker, {String placeholder = '文字'}) {
     _editorKey.currentState
         ?.wrapSelection(marker, marker, placeholder: placeholder);
+  }
+
+  Future<void> _insertEmoji() async {
+    final picked = await showEmojiPicker(context);
+    if (picked == null || !mounted) return;
+    // 前后缀为空就等同于在光标处插入文字。
+    _editorKey.currentState?.wrapSelection('', '', placeholder: picked);
+  }
+
+  Future<void> _showMoreTools() async {
+    final action = await showMoreTools(context);
+    if (action == null || !mounted) return;
+    final editor = _editorKey.currentState;
+    if (editor == null) return;
+    // 代码块和分隔线要独占一行，否则会粘在上一段末尾。
+    if (action == '```' || action == '---') {
+      editor.wrapSelection('\n$action\n', '\n',
+          placeholder: action == '```' ? '代码' : '');
+      return;
+    }
+    if (action == 'sub') {
+      editor.wrapSelection('[sub]', '[/sub]', placeholder: '文字');
+      return;
+    }
+    // 折叠块是站点的 BBcode 语法 `[details=标题]内容[/details]`。
+    // 早先直接把 `details` 交给 _wrap，会插成 `detailsdetails`。
+    if (action == 'details') {
+      editor.wrapSelection('[details=标题]', '[/details]', placeholder: '内容');
+      return;
+    }
+    _wrap(action);
   }
 
   Widget _toolItem(IconData icon, String label, VoidCallback onTap) {

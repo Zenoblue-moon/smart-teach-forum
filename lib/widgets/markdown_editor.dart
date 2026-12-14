@@ -44,10 +44,25 @@ class MarkdownEditor extends StatefulWidget {
 class MarkdownEditorState extends State<MarkdownEditor> {
   bool _uploading = false;
 
+  /// 输入框焦点由这里持有，而不是交给 TextField 自己建。
+  ///
+  /// 回复页要让「点整页任意位置都能开始打字」，外部需要能把焦点交给
+  /// 输入框，所以必须有一个能拿到手的 FocusNode。
+  final FocusNode _focusNode = FocusNode();
+
   TextEditingController get _ctrl => widget.controller;
 
   /// 上传中（供外部显示进度）。
   bool get uploading => _uploading;
+
+  /// 把焦点交给输入框（点空白处开始打字用）。
+  void focus() => _focusNode.requestFocus();
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
 
   // --- 供外部工具栏调用的公开操作 ---
 
@@ -180,8 +195,22 @@ class MarkdownEditorState extends State<MarkdownEditor> {
     final end = sel.isValid ? sel.end : text.length;
     final selected = text.substring(start, end);
 
-    final inner = selected.isEmpty ? placeholder : selected;
-    final replacement = '$prefix$inner$suffix';
+    // 选中多行时要每行各自成对，不能整块只在首尾套一对标记。
+    //
+    // `**a\nb\nc**` 这种写法在 Markdown 里不成立：行内标记不跨行，
+    // 服务端只会把首行的 `**a` 和末行的 `c**` 认成标记，中间几行
+    // 原样输出——用户看到的就是「只在首行和尾行加了东西」。
+    //
+    // 空行保持原样（空行也包一对会变成 `****`，反而制造垃圾）。
+    final lines = selected.split('\n');
+    final isMultiline = lines.length > 1;
+    final replacement = selected.isEmpty
+        ? '$prefix$placeholder$suffix'
+        : isMultiline
+            ? lines
+                .map((l) => l.trim().isEmpty ? l : '$prefix$l$suffix')
+                .join('\n')
+            : '$prefix$selected$suffix';
 
     final newText = text.replaceRange(start, end, replacement);
     _ctrl.value = TextEditingValue(
@@ -199,12 +228,24 @@ class MarkdownEditorState extends State<MarkdownEditor> {
     final text = _ctrl.text;
     final sel = _ctrl.selection;
     final start = sel.isValid ? sel.start : text.length;
-    // 在行首插入
+    final end = sel.isValid ? sel.end : start;
+
+    // 选区扩到整行：从行中间点标题时，只给光标所在行加前缀即可。
     final lineStart = text.lastIndexOf('\n', start - 1) + 1;
-    final newText = text.replaceRange(lineStart, lineStart, prefix);
+    final newlineAt = text.indexOf('\n', end);
+    final lineEnd = newlineAt == -1 ? text.length : newlineAt;
+
+    final block = text.substring(lineStart, lineEnd);
+    // 行首已有的 `#` 标记先剥掉，否则重复点会叠成 `# # # 标题`，
+    // 换级别（`#` → `##`）时也没法替换。
+    final headingRe = RegExp(r'^\s*#{1,6}\s+');
+    final stripped = block.replaceFirst(headingRe, '');
+    final newText = text.replaceRange(lineStart, lineEnd, '$prefix$stripped');
     _ctrl.value = TextEditingValue(
       text: newText,
-      selection: TextSelection.collapsed(offset: start + prefix.length),
+      selection: TextSelection.collapsed(
+        offset: lineStart + prefix.length + stripped.length,
+      ),
     );
   }
 
@@ -229,13 +270,24 @@ class MarkdownEditorState extends State<MarkdownEditor> {
     }
     final selected = text.substring(start, end);
 
-    // 选区按行拆，空行跳过（否则会插出 `> ` 这种空引用行）。
+    // 选区按行拆。空行必须原样保留：早先直接 continue 跳过，选中一段
+    // 带空行的文字后，空行会连同它造成的段落分隔一起消失，几段内容被
+    // 挤成一段。空行保持为空行即可，不要给它加前缀（加了会变成 `> `
+    // 这种空引用行）。
     final srcLines = selected.isEmpty ? <String>[''] : selected.split('\n');
     final prefixed = <String>[];
     var n = 1;
     for (final l in srcLines) {
-      if (l.trim().isEmpty) continue;
-      prefixed.add('$prefix${numbered ? '$n. ' : ''}$l');
+      if (l.trim().isEmpty) {
+        prefixed.add('');
+        continue;
+      }
+      // 前缀要加在行首缩进之后。原行本身带缩进时（粘贴进来的代码、
+      // 手工排的子项），直接拼在行首会把缩进推到前缀后面，变成
+      // `>    缩进的内容`，渲染出来的引用层级就乱了。
+      final indent = l.substring(0, l.length - l.trimLeft().length);
+      final content = l.substring(indent.length);
+      prefixed.add('$indent$prefix${numbered ? '$n. ' : ''}$content');
       if (numbered) n++;
     }
     if (prefixed.isEmpty) prefixed.add(numbered ? '1. ' : prefix);
@@ -338,6 +390,7 @@ class MarkdownEditorState extends State<MarkdownEditor> {
         ],
         TextField(
           controller: _ctrl,
+          focusNode: _focusNode,
           minLines: widget.minLines,
           maxLines: widget.maxLines,
           keyboardType: TextInputType.multiline,
