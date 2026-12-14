@@ -575,9 +575,14 @@ class _HtmlContentState extends State<HtmlContent> {
         'h3': Style(fontSize: const FontSize(18), fontWeight: FontWeight.bold),
     };
 
-    // 纯文字段（不含图片/表格等 WidgetSpan）走可选中解析器，让正文能直接
-    // 拖动选中；含富元素的段仍用 Html，避免破坏图片与表格布局。
-    if (selectable && !_hasRichElements(segment)) {
+    // 正文一律走可选中解析器：所有渲染出来的文字都能拖动选中。
+    //
+    // 图片、表格、视频、详情块这些早就在 splitHtmlBlocks 阶段切成独立块级
+    // 组件了，文字段里不会再出现它们，不存在「WidgetSpan 被挤坏」的问题。
+    // 而且 SelectableText.rich 本身就接受 WidgetSpan，原先那条
+    // `_hasRichElements` 排除规则是多余的，只会让带提及或图段的整块正文
+    // 选不了字。
+    if (selectable) {
       return HtmlParser(
         key: null,
         htmlData: HtmlParser.parseHTML(localizeHtmlLabels(segment)),
@@ -613,22 +618,6 @@ class _HtmlContentState extends State<HtmlContent> {
       style: styles,
     );
   }
-
-  /// 段落里是否含需要 WidgetSpan 的元素（图片、表格、视频、楼层提及等）。
-  ///
-  /// 这些段落不能走可选中解析器：`StyledText.selectable` 只能用纯文字
-  /// span，WidgetSpan 会被丢掉，图片就整块消失了。
-  ///
-  /// `PostMention` 也算：它的「回复图标 + 昵称」和点击弹窗都靠 WidgetSpan
-  /// 实现，一旦跟着可选中路线走就被丢成普通蓝色链接，点了没反应
-  /// （d/3969 里 `chuyue136` 那种就是）。
-  ///
-  /// 注意这里不能夹带控制字符：早先正则字符类里混进了一个退格符（0x08），
-  /// 匹配结果跟着坏掉，波及到所有走这条判断的段落。
-  bool _hasRichElements(String segment) => RegExp(
-        r'<(img|table|video|audio|iframe|svg|details)|class="[^"]*PostMention',
-        caseSensitive: false,
-      ).hasMatch(segment);
 
 
   void _handleLink(
