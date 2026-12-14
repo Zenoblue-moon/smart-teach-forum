@@ -339,11 +339,17 @@ class _HtmlContentState extends State<HtmlContent> {
           // 必须在这里拦成独立 WidgetSpan，不能放给 flutter_html 默认渲染成
           // 普通文字——外层是 SelectableText.rich，可选中文字上一点就弹
           // 文本选择框，onLinkTap 根本收不到，用户就卡在选择框里了。
+          // 判据放宽成「href 指向站内 /u/」即可，不再要求特定 class：
+          // 不同 Flarum 扩展输出的提及 class 不一（UserMention / Mention /
+          // 甚至没有 class），只要还指到用户主页，就是 @提及。
           final isUserMention = tree.elementClasses.contains('UserMention') ||
-              (_userRe.hasMatch(href) &&
-                  tree.elementClasses.contains('Mention'));
+              tree.elementClasses.contains('Mention') ||
+              _userRe.hasMatch(href);
           if (isUserMention) {
-            final uname = _userRe.firstMatch(href)?.group(1) ?? '';
+            // href 里的用户名可能是 URL 编码（中文名、含空格），
+            // 不解码拿去查接口必然查不到。
+            final uname = Uri.decodeComponent(
+                _userRe.firstMatch(href)?.group(1) ?? '').trim();
             final label = (tree.element?.text ?? '').trim();
             if (uname.isEmpty) return null;
             return WidgetSpan(
@@ -754,7 +760,8 @@ class _HtmlContentState extends State<HtmlContent> {
     // 用户主页跳转
     final user = _userRe.firstMatch(url);
     if (user != null) {
-      final uname = user.group(1) ?? '';
+      // 同上：/u/ 后面可能是 URL 编码过的用户名。
+      final uname = Uri.decodeComponent(user.group(1) ?? '').trim();
       if (uname.isNotEmpty) {
         onUserLink?.call(uname);
         return;

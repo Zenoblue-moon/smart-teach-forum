@@ -570,18 +570,15 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
       // 上方信息区最多吃 45%，剩下的全给正文。
       body: LayoutBuilder(
         builder: (context, viewport) {
-          final kb = MediaQuery.of(context).viewInsets.bottom;
-          // 顶部区的高度上限。三个档：
-          // 1) 正在标题框打字：让标题完整露出来，但至少给正文留 56，
-          //    免得正文整个塌成 0（想切回正文点一下就跳回来了）。
-          // 2) 键盘弹起（在正文里打字）：保住分区行 + 标题，正文滚动。
-          // 3) 平时：顶部区最多吃 45%。
-          final focusCap = (viewport.maxHeight - 56).clamp(140.0, 400.0);
-          final upperCap = _titleFocus.hasFocus
-              ? focusCap
-              : kb > 0
-                  ? (viewport.maxHeight - 120).clamp(140.0, viewport.maxHeight)
-                  : viewport.maxHeight * 0.45;
+          // 顶部区（分区行 + 标题）不能被正文挡住，任何时候都要完整可见。
+          //
+          // 以前是按 45% / 键盘高度分档给一个上限，上限一收紧标题就被裁掉
+          // 半截——正文一长，标题直接看不见了。现在反过来算：正文至少留
+          // [_minBodyHeight]，剩下的全给顶部区；顶部区再按自身内容的固有
+          // 高度收缩，长标题折行也不会把正文挤成 0。
+          const minBodyHeight = 120.0;
+          final upperCap =
+              (viewport.maxHeight - minBodyHeight).clamp(96.0, viewport.maxHeight);
           return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -776,10 +773,10 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
       controller: _titleCtrl,
       focusNode: _titleFocus,
       maxLength: 100,
-      // 标题不设固定高度：长标题自动折行，输入框跟着长高。
-      // 单行 TextField 会把长标题横向滚动，看不到全貌。
+      // 标题折行但不无限长高：长标题最多占几行，再多就在框内滚动，
+      // 否则一段超长标题会把正文整个挤出屏幕。
       minLines: 1,
-      maxLines: null,
+      maxLines: 4,
       keyboardType: TextInputType.text,
       style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
       decoration: InputDecoration(

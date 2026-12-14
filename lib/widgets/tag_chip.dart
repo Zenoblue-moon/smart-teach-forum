@@ -49,11 +49,25 @@ class TagChip extends StatelessWidget {
     final fg =
         selected ? AppTokens.on(color) : AppTokens.readableOn(color, chipBg);
 
+    // AI 胶囊只有图标没有文字。文字胶囊的高度是「行高 + 上下内边距」，
+    // 而单个 Icon 的高度就等于图标本身，短一截；并排时两者垂直居中，
+    // 图标看起来就偏上或偏下、和旁边胶囊不齐。
+    //
+    // 这里给图标一个和文字行等高的方块，再用 Center 把图标摆在中间，
+    // 两种胶囊的高度就由同一套数值得出。
+    final double labelFontSize = compact ? 11 : 13;
+    final double labelLineHeight = labelFontSize * 1.25;
     final Widget content = _isAi
-        ? Icon(
-            Icons.smart_toy_outlined,
-            size: compact ? 12 : 15,
-            color: fg,
+        ? SizedBox(
+            width: compact ? 12 : 15,
+            height: labelLineHeight,
+            child: Center(
+              child: Icon(
+                Icons.smart_toy_outlined,
+                size: compact ? 12 : 15,
+                color: fg,
+              ),
+            ),
           )
         : Text(
             label ?? tag.name,
@@ -64,7 +78,9 @@ class TagChip extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: fg,
-              fontSize: compact ? 11 : 13,
+              fontSize: labelFontSize,
+              // 钉死行高，避免不同字体回退时行高变化导致胶囊忽高忽低。
+              height: 1.25,
               fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
             ),
           );

@@ -132,6 +132,14 @@ class _DiscussionPageState extends State<DiscussionPage> {
   /// 上一次的滚动偏移，仅用于诊断日志。
   double _lastPixels = 0;
 
+  /// 用户是否真的滚过这条列表。
+  ///
+  /// 阅读进度按「视口底边那一层」记，短帖一屏就能显示完，首屏一落位
+  /// 底边就已经是最后一层，于是「打开即读完」——下次再进来
+  /// `已读 + 1` 被夹到总楼层，直接跳到末尾。必须等用户实际滚动过
+  /// 才认为他在读，否则一律停在第 1 楼。
+  bool _userScrolled = false;
+
   @override
   void initState() {
     super.initState();
@@ -562,6 +570,9 @@ class _DiscussionPageState extends State<DiscussionPage> {
     // 超过 400px 的一帧位移只可能来自列表被重建。
     final delta = pixels - _lastPixels;
     _lastPixels = pixels;
+    // 用手指/惯性真正移动过才算读过。程序自己归零偏移（首屏落位、
+    // 跳楼层）也会走到这里，所以按位移量过滤掉。
+    if (delta.abs() > 2) _userScrolled = true;
     if (delta.abs() > 400) {
       AppLogger.instance.w(
         'scroll',
@@ -631,6 +642,9 @@ class _DiscussionPageState extends State<DiscussionPage> {
       // 重新解析一遍正文 HTML，正是长文滚动卡顿的来源。
       _currentFloor = topFloor;
     }
+    // 没滚动过就不记进度。否则短帖一打开就把整帖标成已读，
+    // 下次进来直接被送到末尾。
+    if (!_userScrolled) return;
     if (bottomFloor > _maxReadFloor) {
       _maxReadFloor = bottomFloor;
       _persistProgress(bottomFloor);
@@ -763,19 +777,20 @@ class _DiscussionPageState extends State<DiscussionPage> {
       );
       return;
     }
-    final uri = Uri.tryParse('${AppConfig.baseUrl}/u/$username');
-    if (uri != null) {
-      try {
-        await launchUrl(uri, mode: LaunchMode.externalApplication);
-      } catch (e, s) {
-        AppLogger.instance.swallow('discussion_page', '_openUser', e, s);
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('无法打开用户：$username')),
-          );
-        }
-      }
-    }
+    // 查不到用户时**不要**丢给外部浏览器。
+    //
+    // 这里原本是 launchUrl(externalApplication)，接口失败（限流、离线、
+    // 用户名带编码）就会把人从帖子里踢到浏览器，看着就像「点 @ 跳浏览器」。
+    // 站内用户打不开就在原地说明，别换应用。
+    AppLogger.instance.w(
+      'discussion_page',
+      '用户主页打开失败',
+      detail: 'username=$username',
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('打不开用户主页：$username')),
+    );
   }
 
   /// 查一次草稿状态，决定是否显示草稿条。
@@ -1395,7 +1410,21 @@ class _DiscussionPageState extends State<DiscussionPage> {
     final key = _keys.putIfAbsent(number, () => GlobalKey());
     final author = post.author;
     return _KeepAlive(
-      child: PostTile(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 楼层之间加一条细分隔线。首层不加：它紧贴正文，加一条
+          // 会和下方标签栏挤在一起。
+          if (number > 1)
+            Divider(
+              height: 1,
+              thickness: 1,
+              color: Theme.of(context)
+                  .colorScheme
+                  .onSurface
+                  .withOpacity(0.12),
+            ),
+          PostTile(
         key: key,
         post: post,
         isHighlighted: _highlightFloor == number,
@@ -1437,6 +1466,8 @@ class _DiscussionPageState extends State<DiscussionPage> {
         currentReactionEmoji: _reactionEmoji(post.userReactionIdentifier),
         reactionEmojis: _reactionEmojiMap,
         isOwnPost: _isOwnPost(post),
+          ),
+        ],
       ),
     );
   }
