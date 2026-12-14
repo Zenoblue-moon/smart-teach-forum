@@ -488,8 +488,10 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
             const Spacer(),
             Flexible(
               child: Text(
+                // 引导语要能在窄屏上完整显示，太长会被 ellipsis 截成
+                // 「选择合适的板块会…」。板块名本身可能更长，仍保留省略。
                 selected?.name ??
-                    (_loadingTags ? '加载中…' : '选择合适的板块会有更多的赞'),
+                    (_loadingTags ? '加载中…' : '选择合适的分区'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(

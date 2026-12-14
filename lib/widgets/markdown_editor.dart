@@ -84,15 +84,15 @@ class MarkdownEditorState extends State<MarkdownEditor> {
     );
   }
 
-  /// 插入黑幕（站点 spoiler），只用块级写法。
+  /// 插入黑幕（站点 spoiler）。
   ///
-  /// 站点支持两种黑幕，这里只做块级：
-  /// - 行内 `||文字||`：正则 `/[^\x17]+?/` 排除了段落分隔符，跨行就失效，
-  ///   而且散在一行里读起来很碎，不用。
-  /// - 块级 `>! 文字`：每行加前缀，末尾 `!<` 收尾，能整段隐藏。
+  /// 用官方编辑器的块级写法：只加 `>!` 前缀，紧跟正文，不加空格、
+  /// 不写收尾标记、不额外换行。站点前端的定义是
+  /// `{prefix: ">!", suffix: "!<", blockPrefix: ">! ", multiline: true}`，
+  /// 只有多行时才在每行前面补 `blockPrefix`，单行就是紧贴的 `>!文字`。
   ///
-  /// 有选区时把选中的每一行都加上前缀；没选区就插入一个空模板，
-  /// 光标落在内容起始处直接写。
+  /// 有选区时把选中的每一行都加上前缀；没选区就插入占位内容，
+  /// 光标落在占位文字上，直接打字覆盖。
   void insertSpoiler() {
     final text = _ctrl.text;
     final sel = _ctrl.selection;
@@ -100,37 +100,32 @@ class MarkdownEditorState extends State<MarkdownEditor> {
     final end = sel.isValid ? sel.end : text.length;
     final selected = text.substring(start, end);
 
+    // 插入的只有 `>!` 前缀本身，不带空格、不带 `!<` 收尾、不额外换行。
+    // 解析器认紧贴写法（`>!文字`），漏写收尾也会自愈，所以这些都不用写进
+    // 编辑器里，免得用户还要手动删。
     if (selected.isEmpty) {
-      // 空选区给一个占位模板。`>!` 后那个空格是解析器要求的，不是内容，
-      // 渲染时会被吃掉；占位文字整段选中，直接打字覆盖。
       const placeholder = '黑幕内容';
-      const block = '>! $placeholder\n!<';
+      const prefix = '>!';
+      final block = '$prefix$placeholder';
       final newText = text.replaceRange(start, end, block);
       _ctrl.value = TextEditingValue(
         text: newText,
         selection: TextSelection(
-          baseOffset: start + 3,
-          extentOffset: start + 3 + placeholder.length,
+          baseOffset: start + prefix.length,
+          extentOffset: start + block.length,
         ),
       );
       return;
     }
 
-    // 有选区时紧贴选区加标记：前后都不加空格，末尾也不换行。
-    //
-    // 站点要求每行都以 `>! ` 开头，所以多行选区只能逐行加前缀；
-    // 单行选区保持用户选中的原样，不额外引入空格。
-    final lines = selected.split('\n');
-    final body = lines.length == 1
-        ? '>! $selected'
-        : lines.map((l) => '>! $l').join('\n');
-    final block = '$body\n!<';
+    // 多行选区每行都要带前缀，但行与行之间保持原样，不加任何额外字符。
+    final body = selected.split('\n').map((l) => '>!$l').join('\n');
 
-    final newText = text.replaceRange(start, end, block);
+    final newText = text.replaceRange(start, end, body);
     _ctrl.value = TextEditingValue(
       text: newText,
       selection: TextSelection.collapsed(
-        offset: start + block.length,
+        offset: start + body.length,
       ),
     );
   }

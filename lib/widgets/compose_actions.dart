@@ -63,34 +63,42 @@ class ComposeBarButton extends StatelessWidget {
 
     final child = busy
         ? SizedBox(
-            width: 13,
-            height: 13,
+            width: 14,
+            height: 14,
             child: CircularProgressIndicator(strokeWidth: 2, color: fg),
           )
         : icon != null
-            ? Icon(icon, size: 15, color: fg)
+            ? Icon(icon, size: 16, color: fg)
             : Text(
                 label,
                 style: TextStyle(
-                  fontSize: 12.5,
+                  fontSize: 13.5,
                   height: 1.1,
                   fontWeight: FontWeight.w600,
                   color: fg,
                 ),
               );
 
-    return SizedBox(
-      height: height,
-      child: Material(
-        color: bg,
-        borderRadius: radius,
-        child: InkWell(
-          onTap: busy ? null : onPressed,
+    // 注意：AppBar 的 actions 是 CrossAxisAlignment.stretch 的 Row，
+    // 子项会被强制拉满工具栏高度（56），光写 SizedBox(height:) 不生效——
+    // 高度一直没变、只有内边距在变，就是这么来的。
+    // 这里用 Center 把自身从拉伸中解放出来，height 才真正起作用。
+    return Center(
+      widthFactor: 1,
+      heightFactor: 1,
+      child: SizedBox(
+        height: height,
+        child: Material(
+          color: bg,
           borderRadius: radius,
-          child: Padding(
-            // 有图标时左右留白收紧，避免胶囊过宽。
-            padding: EdgeInsets.symmetric(horizontal: icon != null ? 8 : 12),
-            child: Center(child: child),
+          child: InkWell(
+            onTap: busy ? null : onPressed,
+            borderRadius: radius,
+            child: Padding(
+              // 宽度回到原来的留白，只收高度。
+              padding: EdgeInsets.symmetric(horizontal: icon != null ? 10 : 14),
+              child: Center(child: child),
+            ),
           ),
         ),
       ),
