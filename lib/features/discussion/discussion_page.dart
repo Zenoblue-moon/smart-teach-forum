@@ -14,7 +14,7 @@ import '../../core/models.dart';
 import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
 import '../../core/utils.dart';
-import '../../widgets/draft_bar.dart';
+import '../../widgets/draft_morph_fab.dart';
 import '../../widgets/html_content.dart';
 import '../../widgets/tag_chip.dart';
 import '../../widgets/user_avatar.dart';
@@ -1287,19 +1287,17 @@ class _DiscussionPageState extends State<DiscussionPage> {
           ),
         ],
       ),
-      // 有草稿就把「回复」整个换成草稿按钮：单击继续编辑，长按删除。
-      floatingActionButton: _hasReplyDraft
-          ? DraftBar(
-              icon: Icons.reply,
-              label: '回复草稿',
-              onTap: () => _openReply(),
-              onLongPress: _confirmDeleteDraft,
-            )
-          : FloatingActionButton.extended(
-              onPressed: () => _openReply(),
-              icon: const Icon(Icons.reply),
-              label: const Text('回复'),
-            ),
+      // 回复和草稿是同一个入口的两种状态，形变交给 DraftMorphFab。
+      floatingActionButton: DraftMorphFab(
+        hasDraft: _hasReplyDraft,
+        draftIcon: Icons.edit_note,
+        draftLabel: '回复草稿',
+        normalIcon: Icons.reply,
+        normalLabel: '回复',
+        isExtended: true,
+        onTap: () => _openReply(),
+        onLongPressDraft: _confirmDeleteDraft,
+      ),
       body: _buildBody(),
     );
   }

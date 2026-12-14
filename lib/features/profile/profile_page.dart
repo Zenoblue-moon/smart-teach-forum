@@ -4,7 +4,9 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/config.dart';
 import '../../core/haptics.dart';
+import '../../core/card_prefs.dart';
 import '../../core/models.dart';
+import '../../core/theme_presets.dart';
 import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
 import '../../core/services/update_checker.dart';
@@ -12,10 +14,8 @@ import '../../widgets/user_avatar.dart';
 import '../auth/web_login_page.dart';
 import 'about_page.dart';
 import 'account_security_page.dart';
-import 'appearance_settings_page.dart';
 import 'edit_profile_page.dart';
 import 'ignored_users_page.dart';
-import 'interaction_settings_page.dart';
 import 'logs_page.dart';
 import 'user_page.dart';
 import '../../core/logger.dart';
@@ -361,37 +361,187 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   /// 偏好入口：外观与交互各自有独立页面，这里只挂入口。
+  /// 原来「外观」「交互与反馈」「列表与卡片」三个二级页，全部平铺到这里。
+  ///
+  /// 设置项本来就不多，二级页点进去只看得到两三个开关，来回切页比直接
+  /// 摊开更麻烦。卡片外观保持原样：圆角 12、无描边、分隔线分隔。
   Widget _buildPreferencesCard() {
+    final settings = context.watch<SettingsState>();
+    final scheme = Theme.of(context).colorScheme;
+    void haptic() => Haptics.play(
+        enabled: settings.hapticsEnabled, level: settings.hapticsLevel);
+
+    final presets = <Widget>[
+      for (var i = 0; i < kThemePresets.length; i++)
+        _PresetSwatch(
+          settings: settings,
+          scheme: scheme,
+          index: i,
+        ),
+    ];
+
     return Card(
       child: Column(
         children: [
+          // ── 外观 ──
           ListTile(
-            leading: const Icon(Icons.palette_outlined),
-            title: const Text('外观'),
-            subtitle: const Text('深色模式、配色预设、动态取色'),
-            trailing: const Icon(Icons.chevron_right, size: 20),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                  builder: (_) => const AppearanceSettingsPage()),
+            leading: const Icon(Icons.brightness_6_outlined),
+            title: const Text('深色模式'),
+            trailing: DropdownButton<ThemeMode>(
+              value: settings.themeMode,
+              isDense: true,
+              underline: const SizedBox.shrink(),
+              onChanged: (m) {
+                if (m != null) settings.setThemeMode(m);
+              },
+              items: const [
+                DropdownMenuItem(
+                    value: ThemeMode.system, child: Text('跟随系统')),
+                DropdownMenuItem(value: ThemeMode.light, child: Text('浅色')),
+                DropdownMenuItem(value: ThemeMode.dark, child: Text('深色')),
+              ],
             ),
           ),
           const Divider(height: 1),
-          ListTile(
-            leading: const Icon(Icons.touch_app_outlined),
-            title: const Text('交互与反馈'),
-            subtitle: const Text('震动、页面过渡动画'),
-            trailing: const Icon(Icons.chevron_right, size: 20),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                  builder: (_) => const InteractionSettingsPage()),
+          SwitchListTile(
+            secondary: const Icon(Icons.auto_awesome),
+            title: const Text('动态取色'),
+            subtitle: const Text('跟随壁纸生成配色，开启后不使用预设主题'),
+            value: settings.dynamicColor,
+            onChanged: (v) {
+              settings.setDynamicColor(v);
+              haptic();
+            },
+          ),
+          // 配色预设：只在不用动态取色时才有意义，收起来不留空档。
+          if (!settings.dynamicColor) ...[
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('配色预设',
+                      style: TextStyle(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 12),
+                  Wrap(spacing: 14, runSpacing: 14, children: presets),
+                ],
+              ),
             ),
+          ],
+
+          // ── 交互与反馈 ──
+          const Divider(height: 1),
+          SwitchListTile(
+            secondary: const Icon(Icons.vibration),
+            title: const Text('震动反馈'),
+            value: settings.hapticsEnabled,
+            onChanged: (v) {
+              settings.setHaptics(v);
+              // 打开时就按当前档位震一下，顺手给了个预览。
+              Haptics.play(enabled: v, level: settings.hapticsLevel);
+            },
+          ),
+          if (settings.hapticsEnabled) ...[
+            const Divider(height: 1),
+            ListTile(
+              leading: const Icon(Icons.graphic_eq),
+              title: const Text('震动强度'),
+              trailing: DropdownButton<HapticsLevel>(
+                value: settings.hapticsLevel,
+                isDense: true,
+                underline: const SizedBox.shrink(),
+                onChanged: (l) {
+                  if (l == null) return;
+                  settings.setHapticsLevel(l);
+                  // 选中即试，三档的差别能马上感觉到。
+                  Haptics.play(enabled: true, level: l);
+                },
+                items: [
+                  for (final l in HapticsLevel.values)
+                    DropdownMenuItem(value: l, child: Text(l.label)),
+                ],
+              ),
+            ),
+          ],
+          const Divider(height: 1),
+          ListTile(
+            leading: const Icon(Icons.animation),
+            title: const Text('页面过渡动画'),
+            trailing: DropdownButton<PageTransitionType>(
+              value: settings.pageTransition,
+              isDense: true,
+              underline: const SizedBox.shrink(),
+              onChanged: (t) {
+                if (t != null) settings.setPageTransition(t);
+              },
+              items: [
+                for (final t in PageTransitionType.values)
+                  DropdownMenuItem(value: t, child: Text(t.label)),
+              ],
+            ),
+          ),
+
+          // ── 列表与卡片 ──
+          const Divider(height: 1),
+          SwitchListTile(
+            secondary: const Icon(Icons.text_fields),
+            title: const Text('工具栏显示功能名'),
+            value: settings.toolbarLabels,
+            onChanged: (v) {
+              settings.setToolbarLabels(v);
+              haptic();
+            },
+          ),
+          const Divider(height: 1),
+          SwitchListTile(
+            secondary: const Icon(Icons.label_outline),
+            title: const Text('显示帖子板块'),
+            value: settings.showDiscussionTags,
+            onChanged: (v) {
+              settings.setShowDiscussionTags(v);
+              haptic();
+            },
+          ),
+          const Divider(height: 1),
+          ListTile(
+            enabled: settings.showDiscussionTags,
+            leading: const Icon(Icons.vertical_align_top),
+            title: const Text('板块显示位置'),
+            trailing: DropdownButton<CardTagPosition>(
+              value: settings.cardTagPosition,
+              isDense: true,
+              underline: const SizedBox.shrink(),
+              onChanged: settings.showDiscussionTags
+                  ? (p) {
+                      if (p != null) {
+                        settings.setCardTagPosition(p);
+                        haptic();
+                      }
+                    }
+                  : null,
+              items: [
+                for (final p in CardTagPosition.values)
+                  DropdownMenuItem(value: p, child: Text(p.label)),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          SwitchListTile(
+            secondary: const Icon(Icons.notes),
+            title: const Text('显示帖子内容'),
+            subtitle: const Text('在卡片里显示正文摘要'),
+            value: settings.showCardExcerpt,
+            onChanged: (v) {
+              settings.setShowCardExcerpt(v);
+              haptic();
+            },
           ),
         ],
       ),
     );
   }
 
-  /// 其他：签到横幅、运行日志、关于、开源许可，外加退出登录。
   Widget _buildOtherCard() {
     final settings = context.watch<SettingsState>();
     final auth = context.watch<AuthState>();
@@ -456,6 +606,68 @@ class _ProfilePageState extends State<ProfilePage> {
     Haptics.play(
       enabled: settings.hapticsEnabled,
       level: settings.hapticsLevel,
+    );
+  }
+}
+
+/// 主题预设色块。从外观二级页搬来，随设置项一起平铺。
+class _PresetSwatch extends StatelessWidget {
+  const _PresetSwatch({
+    Key? key,
+    required this.settings,
+    required this.scheme,
+    required this.index,
+  }) : super(key: key);
+
+  final SettingsState settings;
+  final ColorScheme scheme;
+  final int index;
+
+  @override
+  Widget build(BuildContext context) {
+    final preset = kThemePresets[index];
+    final selected = settings.themePresetIndex == index;
+    return GestureDetector(
+      onTap: () {
+        settings.setThemePreset(index);
+        Haptics.play(
+            enabled: settings.hapticsEnabled, level: settings.hapticsLevel);
+      },
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: preset.primary,
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: selected ? scheme.primary : Colors.transparent,
+                width: 2.5,
+              ),
+            ),
+            child: selected
+                ? const Icon(Icons.check, color: Colors.white, size: 20)
+                : null,
+          ),
+          const SizedBox(height: 6),
+          SizedBox(
+            width: 56,
+            child: Text(
+              preset.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 11,
+                color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

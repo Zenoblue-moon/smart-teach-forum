@@ -6,7 +6,7 @@ import '../../core/draft_store.dart';
 import '../../core/services/app_state.dart';
 import '../../widgets/checkin_banner.dart';
 import '../../widgets/discussion_list.dart';
-import '../../widgets/draft_bar.dart';
+import '../../widgets/draft_morph_fab.dart';
 import '../../widgets/user_avatar.dart';
 import '../auth/web_login_page.dart';
 import '../checkin/checkin_sheet.dart';
@@ -170,19 +170,18 @@ class _HomePageState extends State<HomePage>
           ],
         ),
       ),
-      // 有草稿就把「发帖」整个换成草稿按钮：单击继续编辑，长按删除。
-      floatingActionButton: _hasComposeDraft
-          ? DraftBar(
-              icon: Icons.edit,
-              label: '发帖草稿',
-              onTap: _openCompose,
-              onLongPress: _confirmDeleteDraft,
-            )
-          : FloatingActionButton(
-              tooltip: '发帖',
-              onPressed: _openCompose,
-              child: const Icon(Icons.edit),
-            ),
+      // 发帖和草稿是同一个入口的两种状态，交给 DraftMorphFab 在
+      // 一个容器里形变，不要三元硬换（会直接跳变）。
+      floatingActionButton: DraftMorphFab(
+        hasDraft: _hasComposeDraft,
+        draftIcon: Icons.edit_note,
+        draftLabel: '发帖草稿',
+        normalIcon: Icons.edit,
+        normalLabel: '发帖',
+        isExtended: false,
+        onTap: _openCompose,
+        onLongPressDraft: _confirmDeleteDraft,
+      ),
     );
   }
 
