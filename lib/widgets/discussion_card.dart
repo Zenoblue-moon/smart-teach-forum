@@ -323,8 +323,17 @@ class DiscussionCard extends StatelessWidget {
                 for (var i = 0; i < tags.length; i++) ...[
                   if (i > 0) const SizedBox(width: 6),
                   if (childTag != null && tags[i].id == childTag.id)
-                    // loose：名字短就按原宽度，不强行撑开。
-                    Flexible(child: _footerChip(tags[i]))
+                    // Expanded 拿到「其余胶囊量完之后剩下的全部宽度」，
+                    // 但里面套一层 Align 让胶囊本身的色块收缩到文字宽度：
+                    // 否则那一整条都会被染成板块色，像一条长条色带。
+                    // 文字排得下就按自然宽度靠右，排不下才在 Align 给的
+                    // 上限里收成省略号。
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: _footerChip(tags[i]),
+                      ),
+                    )
                   else
                     _footerChip(tags[i]),
                 ],
