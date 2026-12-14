@@ -19,12 +19,18 @@ class ReplyPage extends StatefulWidget {
   const ReplyPage({
     Key? key,
     required this.discussionId,
+    this.quoteContent,
     this.quoteAuthor,
     this.postId,
     this.editingPost,
   }) : super(key: key);
 
   final String discussionId;
+
+  /// 用户在楼层里选中一段文字后点「引用」带进来的原文。
+  ///
+  /// 只有这条路径会填它。普通点「回复」时为空，回复框里就只带楼层提及。
+  final String? quoteContent;
   final String? quoteAuthor;
 
   /// 被回复楼层的帖子 id，用于生成帖子提及（@xxx#p{id}）。
@@ -191,14 +197,22 @@ class _ReplyPageState extends State<ReplyPage> {
     return '@"${name.replaceAll('"', "'")}"#p${widget.postId}';
   }
 
-  /// 自动填进正文的内容：只有楼层提及。
+  /// 引用块（`> ` 前缀的 Markdown 引用）。
   ///
-  /// 以前还要带一段 `> 引用内容`，正文上方挂了「保留引用内容」开关让人
-  /// 自己选。现在默认就是只 @ 对方，不带引用块——回复框里已经显示了被
-  /// 回复的是哪一层，再贴一遍原文是重复信息，还把正文顶得很长。
+  /// 只有 `quoteContent` 有值时才生成，也就是「选中一段文字再点引用」
+  /// 这一条路径。普通回复不会带引用块。
+  String get _quote {
+    final q = widget.quoteContent;
+    if (q == null || q.isEmpty) return '';
+    return q.split('\n').map((l) => '> $l').join('\n');
+  }
+
+  /// 自动填进正文的内容：楼层提及 + 选中的引用块。
   String _buildContent() {
-    if (_mention.isEmpty) return '';
-    return '$_mention\n\n';
+    final parts = <String>[];
+    if (_mention.isNotEmpty) parts.add(_mention);
+    if (_quote.isNotEmpty) parts.add(_quote);
+    return parts.isEmpty ? '' : '${parts.join('\n\n')}\n\n';
   }
 
   Future<void> _submit() async {

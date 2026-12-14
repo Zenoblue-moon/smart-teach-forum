@@ -845,10 +845,15 @@ class _DiscussionPageState extends State<DiscussionPage> {
     setState(() => _hasReplyDraft = false);
   }
 
-  void _openReply({Post? quote}) {
+  void _openReply({Post? quote, String? selectedQuote}) {
+    String? quoteContent;
     String? quoteAuthor;
     String? quotePostId;
     if (quote != null) {
+      // 只有「选中一段文字再点引用」才把那段原文带过去。
+      // 普通点回复不带引用内容：回复框里已经显示被回复的是哪一层，
+      // 再抄一遍原文是重复信息，还把正文顶得很长。
+      quoteContent = selectedQuote;
       // 提及必须用显示名：`@"显示名"#p{id}`。
       final author = quote.author;
       quoteAuthor = (author == null || author.displayName.isEmpty)
@@ -860,6 +865,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
         .push(MaterialPageRoute(
       builder: (_) => ReplyPage(
         discussionId: widget.discussionId,
+        quoteContent: quoteContent,
         quoteAuthor: quoteAuthor,
         postId: quotePostId,
       ),
@@ -1453,8 +1459,11 @@ class _DiscussionPageState extends State<DiscussionPage> {
                       MaterialPageRoute(builder: (_) => UserPage(user: author)),
                     ),
             onReply: () => _openReply(quote: post),
-            // 选中一段正文后点「引用」：同样只带楼层提及，不再抄一遍原文。
-            onQuote: (_) => _openReply(quote: post),
+            // 选中一段正文后点「引用」：把选中那段原文带进回复页。
+            onQuote: (selected) => _openReply(
+              quote: post,
+              selectedQuote: selected,
+            ),
             onCopyLink: () => _copyLink(postNumber: number),
             // 编辑记录：只按「是否编辑过」判断，与登录状态无关。
             //
