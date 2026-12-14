@@ -67,6 +67,13 @@ class AppConfig {
   static const String kDraftComposeContent = 'draft_compose_content';
   static const String kDraftComposeTagIds = 'draft_compose_tag_ids';
 
+  /// 发帖草稿里已勾选的子版 id 列表。
+  static const String kDraftComposeSecondaryIds =
+      'draft_compose_secondary_ids';
+
+  /// 发帖草稿里 AI 子版是否勾选。空/缺省 = 没勾。
+  static const String kDraftComposeAiSelected = 'draft_compose_ai_selected';
+
   /// 回复草稿前缀（按讨论 id 区分）：draft_reply_{discussionId}
   static const String kDraftReplyPrefix = 'draft_reply_';
 

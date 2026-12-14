@@ -4,8 +4,13 @@ import 'package:flutter/rendering.dart';
 /// 正文的选择工具栏：在系统「复制 / 全选」之外加一个「引用」。
 ///
 /// Flutter 3.0.5 的 `SelectableText` 还没有 `contextMenuBuilder`，只能通过
-/// `selectionControls` 整个替换工具栏。这里自己搭一个横向胶囊，行为和系统
-/// 工具栏一致（贴近选区中点显示），额外多一个「引用」入口。
+/// `selectionControls` 整个替换工具栏。
+///
+/// 定位一定要交给 [TextSelectionToolbar]：外层 `_SelectionToolbarOverlay`
+/// 用 `CompositedTransformFollower` 把这里返回的东西挂在编辑区左上角，
+/// 并不会替我们摆位置。早先自己套 `Stack` + `Positioned`，坐标基准和框架
+/// 给的不一致，工具栏会跑到屏幕中间；改成只返回裸组件又贴在左上角。
+/// `TextSelectionToolbar` 内部按 anchor 算好上/下、贴边，正好是系统行为。
 class QuoteSelectionControls extends MaterialTextSelectionControls {
   QuoteSelectionControls({required this.onQuote});
 
@@ -24,75 +29,35 @@ class QuoteSelectionControls extends MaterialTextSelectionControls {
     Offset? lastSecondaryTapDownPosition,
   ) {
     final selected = delegate.textEditingValue.selection.textInside(
-          delegate.textEditingValue.text,
-        );
+      delegate.textEditingValue.text,
+    );
     if (selected.trim().isEmpty) return const SizedBox.shrink();
 
-    final scheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    // 不要再自己摆位置。TextSelectionOverlay 已经用 Positioned 把这里返回的
-    // widget 贴到选区上方了，早先再套一层 Stack + Positioned，等于把框架给
-    // 的坐标又当成从 0 起算，工具栏会跑到离选区很远的地方（截图里横在屏幕
-    // 中间那张就是）。这里只描述工具栏本身，位置交给框架。
-    return Material(
-      elevation: 3,
-      borderRadius: BorderRadius.circular(10),
-      color: isDark ? const Color(0xFF2A2E2A) : Colors.white,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _button(
-            context,
-            icon: Icons.copy_rounded,
-            label: '复制',
-            color: scheme.onSurface,
-            onTap: () =>
-                delegate.copySelection(SelectionChangedCause.toolbar),
-          ),
-          _button(
-            context,
-            icon: Icons.format_quote_rounded,
-            label: '引用',
-            color: scheme.primary,
-            onTap: () {
-              delegate.hideToolbar();
-              onQuote(selected.trim());
-            },
-          ),
-        ],
-      ),
+    // 锚点：选区中点。上方放不下时 TextSelectionToolbar 会自动翻到下面。
+    final anchor = Offset(
+      globalEditableRegion.left + selectionMidpoint.dx,
+      globalEditableRegion.top + selectionMidpoint.dy - textLineHeight,
     );
-  }
 
-  Widget _button(
-    BuildContext context, {
-    required IconData icon,
-    required String label,
-    required Color color,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 16, color: color),
-            const SizedBox(width: 5),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                color: color,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ],
+    return TextSelectionToolbar(
+      anchorAbove: anchor,
+      anchorBelow: anchor,
+      children: [
+        TextSelectionToolbarTextButton(
+          padding: TextSelectionToolbarTextButton.getPadding(0, 2),
+          onPressed: () =>
+              delegate.copySelection(SelectionChangedCause.toolbar),
+          child: const Text('复制'),
         ),
-      ),
+        TextSelectionToolbarTextButton(
+          padding: TextSelectionToolbarTextButton.getPadding(1, 2),
+          onPressed: () {
+            delegate.hideToolbar();
+            onQuote(selected.trim());
+          },
+          child: const Text('引用'),
+        ),
+      ],
     );
   }
 }

@@ -82,15 +82,27 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
       final title = prefs.getString(AppConfig.kDraftComposeTitle) ?? '';
       final content = prefs.getString(AppConfig.kDraftComposeContent) ?? '';
       final tagId = prefs.getString(AppConfig.kDraftComposeTagIds);
+      final secondaryIds =
+          prefs.getStringList(AppConfig.kDraftComposeSecondaryIds) ??
+              const <String>[];
+      final aiSelected =
+          prefs.getBool(AppConfig.kDraftComposeAiSelected) ?? false;
       if (!mounted) return;
       setState(() {
         if (title.isNotEmpty) _titleCtrl.text = title;
         if (content.isNotEmpty) _contentCtrl.text = content;
         _pendingPrimaryTagId = tagId;
-        // 读出任意一项即视为已有草稿，顶栏显示删除入口。
+        // 子版先放进来，等主板块恢复后 _secondaryIds 会按白名单过滤一遍，
+        // 不属于这个主板块的旧 id 自然被剔掉。
+        _secondaryIds
+          ..clear()
+          ..addAll(secondaryIds);
+        _aiSelected = aiSelected;
         _hasDraft = title.isNotEmpty ||
             content.isNotEmpty ||
-            (tagId != null && tagId.isNotEmpty);
+            (tagId != null && tagId.isNotEmpty) ||
+            secondaryIds.isNotEmpty ||
+            aiSelected;
       });
       _tryApplyPendingPrimary();
     } catch (e, s) {
@@ -105,7 +117,14 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
     if (id == null || id.isEmpty || _parentTags.isEmpty) return;
     for (final t in _parentTags) {
       if (t.id == id) {
-        setState(() => _primary = t);
+        setState(() {
+          _primary = t;
+          // 子版按这个主板块过滤，草稿里残留的其它板块 id 一并清掉。
+          final allowed = <String>{
+            for (final c in _grouped[t] ?? const <Tag>[]) c.id,
+          };
+          _secondaryIds.removeWhere((sid) => !allowed.contains(sid));
+        });
         break;
       }
     }
@@ -132,6 +151,23 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
       } else {
         await prefs.remove(AppConfig.kDraftComposeTagIds);
       }
+      // 子版也要存：只存主板块的话，重进时选好的子版全丢，
+      // 用户得重新勾一遍。
+      if (_secondaryIds.isEmpty) {
+        await prefs.remove(AppConfig.kDraftComposeSecondaryIds);
+      } else {
+        await prefs.setStringList(
+          AppConfig.kDraftComposeSecondaryIds,
+          _secondaryIds.toList(),
+        );
+      }
+      // AI 子版的勾选也一起存。它和普通子版是两个独立入口，
+      // 只存 _secondaryIds 的话重进就丢了。
+      if (_aiSelected) {
+        await prefs.setBool(AppConfig.kDraftComposeAiSelected, true);
+      } else {
+        await prefs.remove(AppConfig.kDraftComposeAiSelected);
+      }
       // 有任何内容才显示删除入口；全空时草稿等于不存在。
       final has = _titleCtrl.text.trim().isNotEmpty ||
           _contentCtrl.text.trim().isNotEmpty ||
@@ -152,6 +188,8 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
       await prefs.remove(AppConfig.kDraftComposeTitle);
       await prefs.remove(AppConfig.kDraftComposeContent);
       await prefs.remove(AppConfig.kDraftComposeTagIds);
+      await prefs.remove(AppConfig.kDraftComposeSecondaryIds);
+      await prefs.remove(AppConfig.kDraftComposeAiSelected);
       if (mounted) setState(() => _hasDraft = false);
     } catch (e, s) {
       AppLogger.instance.swallow('compose_discussion_page', '_clearDraft', e, s);
@@ -323,9 +361,17 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
           for (final c in _grouped[active] ?? const <Tag>[]) c.id,
         };
         _secondaryIds.removeWhere((id) => !allowed.contains(id));
-        if (_aiTag != null && _aiTag!.id != active.id) _aiSelected = false;
+        // 只有主板块真的换了才清 AI 子版。原来写成拿 _aiTag.id 和 active
+        // 比，两者永远不同，于是每次打开弹层都把勾选抹掉。
+        final changed = _primary?.id != active.id;
+        if (changed && _aiTag != null && _aiTag!.id != active.id) {
+          _aiSelected = false;
+        }
         _primary = active;
       });
+      // 选板块不会触发文本框监听，草稿得显式存一次，
+      // 否则这次选的子版/AI 子版在重进时全没了。
+      _scheduleDraftSave();
     }
   }
 

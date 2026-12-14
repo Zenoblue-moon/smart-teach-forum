@@ -54,9 +54,12 @@ class DraftStore {
       final t = prefs.getString(AppConfig.kDraftComposeTitle) ?? '';
       final c = prefs.getString(AppConfig.kDraftComposeContent) ?? '';
       final g = prefs.getString(AppConfig.kDraftComposeTagIds) ?? '';
+      final sub = prefs.getStringList(AppConfig.kDraftComposeSecondaryIds) ??
+          const <String>[];
       return t.trim().isNotEmpty ||
           c.trim().isNotEmpty ||
-          g.trim().isNotEmpty;
+          g.trim().isNotEmpty ||
+          sub.isNotEmpty;
     } catch (_) {
       return false;
     }
@@ -69,6 +72,7 @@ class DraftStore {
       await prefs.remove(AppConfig.kDraftComposeTitle);
       await prefs.remove(AppConfig.kDraftComposeContent);
       await prefs.remove(AppConfig.kDraftComposeTagIds);
+      await prefs.remove(AppConfig.kDraftComposeSecondaryIds);
     } catch (_) {
       // 删不掉就留着。
     }
