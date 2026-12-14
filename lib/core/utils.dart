@@ -1623,6 +1623,230 @@ final RegExp _reMentionPost = RegExp(r'@("|&quot;)([^"&]+)\1#p(\d+)');
 /// Flarum 用户提及：`@"username"`。
 final RegExp _reMentionUser = RegExp(r'@("|&quot;)([^"&]+)\1');
 
+/// BBcode → 标准 Markdown 的预转换。
+///
+/// 站点的 s9e TextFormatter 是 Markdown + BBcode 混合解析（BBcode 还比
+/// Markdown 优先），而本地预览只有 Markdown 引擎。不改写的话 `[b]粗体[/b]`
+/// 会原样显示成方括号。这里只覆盖站点实际启用的、能用 Markdown 表达的那些
+/// 标签；需要特殊渲染的（[CODE]、[CLOUD]、[MEDIA]、[ONEINDEX] 等）交给
+/// 后面转成 HTML 标签，由正文渲染层处理。
+String _bbcodeToMarkdown(String text) {
+  var out = text;
+
+  // 代码块最优先吃掉，内部不能再被其它规则改写。
+  final codeBlocks = <String>[];
+  out = out.replaceAllMapped(
+    RegExp(r'\[code(?:=([^\]]*))?\]([\s\S]*?)\[/code\]',
+        caseSensitive: false),
+    (m) {
+      final lang = (m.group(1) ?? '').trim();
+      final body = (m.group(2) ?? '').trim();
+      final fence = '```$lang\n$body\n```';
+      codeBlocks.add(fence);
+      return '\u0000CODE${codeBlocks.length - 1}\u0000';
+    },
+  );
+
+  // 行内代码同样先保护起来。
+  final inlineCodes = <String>[];
+  out = out.replaceAllMapped(
+    RegExp(r'\[c\]([\s\S]*?)\[/c\]', caseSensitive: false),
+    (m) {
+      inlineCodes.add('`${m.group(1) ?? ''}`');
+      return '\u0000ICODE${inlineCodes.length - 1}\u0000';
+    },
+  );
+
+  // 简单成对标签 → Markdown 标记。
+  const simple = <String, List<String>>{
+    'b': ['**', '**'],
+    'i': ['*', '*'],
+    'u': ['', ''], // Markdown 没有下划线，去掉标签保留文字
+    's': ['~~', '~~'],
+    'del': ['~~', '~~'],
+    'center': ['', ''],
+    'size': ['', ''],
+    'color': ['', ''],
+  };
+  simple.forEach((tag, marks) {
+    final re = RegExp('\\[$tag(?:=[^\\]]*)?\\]([\\s\\S]*?)\\[/$tag\\]',
+        caseSensitive: false);
+    out = out.replaceAllMapped(re, (m) => '${marks[0]}${m.group(1) ?? ''}${marks[1]}');
+  });
+
+  // 引用：可带作者。
+  out = out.replaceAllMapped(
+    RegExp(r'\[quote(?:=([^\]]*))?\]([\s\S]*?)\[/quote\]',
+        caseSensitive: false),
+    (m) {
+      final who = (m.group(1) ?? '').trim();
+      final body = (m.group(2) ?? '').trim();
+      final lines = body.split('\n').map((l) => '> $l').join('\n');
+      return who.isEmpty ? '$lines\n' : '> $who\n$lines\n';
+    },
+  );
+
+  // 图片：`[img]url[/img]`。
+  out = out.replaceAllMapped(
+    RegExp(r'\[img\]([\s\S]*?)\[/img\]', caseSensitive: false),
+    (m) => '![图片](${(m.group(1) ?? '').trim()})',
+  );
+
+  // 链接：`[url=地址]文字[/url]` 与 `[url]地址[/url]`。
+  out = out.replaceAllMapped(
+    RegExp(r'\[url=([^\]]*)\]([\s\S]*?)\[/url\]', caseSensitive: false),
+    (m) => '[${m.group(2) ?? ''}](${m.group(1) ?? ''})',
+  );
+  out = out.replaceAllMapped(
+    RegExp(r'\[url\]([\s\S]*?)\[/url\]', caseSensitive: false),
+    (m) {
+      final u = (m.group(1) ?? '').trim();
+      return '[$u]($u)';
+    },
+  );
+
+  // 列表：`[list][*]项[/list]` 与 `[list=1]`。Markdown 的列表语法要求
+  // 每项独占一行，先把 [*] 换成换行加项目符号。
+  out = out.replaceAllMapped(
+    RegExp(r'\[list(?:=([^\]]*))?\]([\s\S]*?)\[/list\]',
+        caseSensitive: false),
+    (m) {
+      final ordered = (m.group(1) ?? '').trim() == '1';
+      final body = m.group(2) ?? '';
+      final items = body
+          .split(RegExp(r'\[\*\]'))
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+      if (items.isEmpty) return '';
+      final lines = <String>[];
+      for (var i = 0; i < items.length; i++) {
+        lines.add(ordered ? '${i + 1}. ${items[i]}' : '- ${items[i]}');
+      }
+      return '\n${lines.join('\n')}\n';
+    },
+  );
+
+  // 警告框：两组前缀不同的标签，输出站点那套 HTML 结构，
+  // 这样预览和帖子页走同一份渲染（颜色、图标都一致）。
+  const alertTags = <String, String>{
+    // 站点只输出这四种颜色类，没有 aawarning / aabasic。
+    'AINFO': 'aainfo',
+    'ASUCCESS': 'aasuccess',
+    'AWARNING': 'aaerror',
+    'ABASIC': 'aabasic',
+    'BERROR': 'bberror',
+    'BINFO': 'bbinfo',
+    'BNOTICE': 'bbnotice',
+    'BWARNING': 'bbwarning',
+    'BSUCCESS': 'bbsuccess',
+  };
+  alertTags.forEach((tag, cls) {
+    final re = RegExp('\\[$tag\\]([\\s\\S]*?)\\[/$tag\\]',
+        caseSensitive: false);
+    out = out.replaceAllMapped(re, (m) {
+      final body = m.group(1) ?? '';
+      // aa 系列用 p.aainner，bb 系列用 span + p。
+      final isAa = cls.startsWith('aa');
+      if (isAa) {
+        // ABASIC 是裸的 aaalert，没有颜色类修饰。
+        final colorCls = cls == 'aabasic' ? '' : ' $cls';
+        return '<div id="aaalertbody"><div class="aaalert$colorCls">'
+            '<p class="aainner">$body</p></div></div>';
+      }
+      return '<div class="bbalert-box $cls"><p>$body</p></div>';
+    });
+  });
+
+  // 自定义颜色警告：[ACUSTOM]前景,背景,边框,内容[/ACUSTOM]。
+  out = out.replaceAllMapped(
+    RegExp(r'\[ACUSTOM\]([\s\S]*?)\[/ACUSTOM\]', caseSensitive: false),
+    (m) {
+      final parts = (m.group(1) ?? '').split(',');
+      if (parts.length < 4) {
+        return '<div id="aaalertbody"><div class="aaalert">'
+            '<p class="aainner">${m.group(1) ?? ''}</p></div></div>';
+      }
+      final c = parts[0].trim();
+      final bg = parts[1].trim();
+      final bd = parts[2].trim();
+      final body = parts.sublist(3).join(',').trim();
+      return '<div id="aaalertbody">'
+          '<div class="aaalert"><p class="aainner" '
+          'style="color:$c;background-color:$bg;border-color:$bd">'
+          '$body</p></div></div>';
+    },
+  );
+
+  // 限制查看：[LOGIN] / [LIKE] / [REPLY]。服务端没登录时本就不下发内容，
+  // 预览里保留一条提示，免得用户以为字丢了。
+  out = out.replaceAllMapped(
+    RegExp(r'\[(LOGIN|LIKE|REPLY)\]([\s\S]*?)\[/\1\]', caseSensitive: false),
+    (m) {
+      final kind = (m.group(1) ?? '').toUpperCase();
+      var hint = '回复后可见';
+      if (kind == 'LOGIN') hint = '登录后可见';
+      if (kind == 'LIKE') hint = '点赞后可见';
+      return '<div class="bbalert-box bbwarning"><p>'
+          '${m.group(2) ?? ''}（$hint）</p></div>';
+    },
+  );
+
+  // 网盘卡片：[cloud type=lz title=标题 url=地址]密码[/cloud]。
+  out = out.replaceAllMapped(
+    RegExp(r'\[cloud\b([^\]]*)\]([\s\S]*?)\[/cloud\]', caseSensitive: false),
+    (m) {
+      final attrs = m.group(1) ?? '';
+      String attrOf(String key) {
+        final hit =
+            RegExp(key + r'=([^\s\]]+)', caseSensitive: false).firstMatch(attrs);
+        if (hit == null) return '';
+        return hit.group(1)!.replaceAll(RegExp(r'^["]|["]$'), '');
+      }
+
+      final type = attrOf('type');
+      final title = attrOf('title');
+      final url = attrOf('url');
+      final pwd = (m.group(2) ?? '').trim();
+      final titleText = title.isEmpty ? '网盘链接' : title;
+      final pwdHtml = pwd.isEmpty ? '' : '<div class="cloud_password">$pwd</div>';
+      return '<div class="imeepo_cloud cloud_' +
+          type +
+          '">'
+              '<div class="cloud_title">' +
+          titleText +
+          '</div>'
+              '<div class="cloud_describe">' +
+          url +
+          '</div>' +
+          pwdHtml +
+          '</div>';
+    },
+  );
+
+  // 嵌入资源 [media]…[/media]。
+  out = out.replaceAllMapped(
+    RegExp(r'\[media\]([\s\S]*?)\[/media\]', caseSensitive: false),
+    (m) =>
+        '<div class="st-embed" data-src="${(m.group(1) ?? '').trim()}"></div>',
+  );
+
+  // 提及 [@名字]（站点自定义）与 [reply]…[/reply]。
+  out = out.replaceAllMapped(
+    RegExp(r'\[@([^\]]+)\]', caseSensitive: false),
+    (m) => '@"${m.group(1) ?? ''}"',
+  );
+
+  // 还原被保护的代码块。
+  for (var i = 0; i < codeBlocks.length; i++) {
+    out = out.replaceAll('\u0000CODE$i\u0000', codeBlocks[i]);
+  }
+  for (var i = 0; i < inlineCodes.length; i++) {
+    out = out.replaceAll('\u0000ICODE$i\u0000', inlineCodes[i]);
+  }
+  return out;
+}
+
 /// 把用户输入的 Markdown 转成 HTML，供回复框下的实时预览使用。
 ///
 /// 论坛正文由 s9e TextFormatter 渲染（Markdown + BBCode 混合），本地没法
@@ -1635,12 +1859,17 @@ String markdownToHtml(String text) {
   try {
     // 先把黑幕块 `>! 内容` + `!<` 改写成 `<details>`，再交给标准 Markdown。
     // 标准 Markdown 不认识这个语法，不改写的话预览里会原样显示 `>!` 和 `!<`。
-    final prepared = _spoilerToDetails(text);
+    // 先做 BBcode → Markdown，再把黑幕块改成 <details>。
+    final prepared = _spoilerToDetails(_bbcodeToMarkdown(text));
     // 用 GitHub 风格扩展集，额外支持删除线 / 表格 / 自动链接，更贴近论坛
     // s9e TextFormatter 的实际渲染。
     final html = md.markdownToHtml(
       prepared,
       extensionSet: md.ExtensionSet.gitHubFlavored,
+      // BBcode 转换会产出 <div class="bbalert-box"> 这类原始标签，
+      // 必须让它们穿过引擎；转义掉的话预览里会看到一坨 HTML 源码。
+      // 内容来自用户自己的输入框，不接外部数据，放行是安全的。
+      encodeHtml: false,
     );
     return _renderMentions(html);
   } catch (e, s) {
@@ -1662,6 +1891,11 @@ String markdownToHtml(String text) {
 ///
 /// 改写后交给 `markdownToHtml`，输出的 `<details>` 会被 `_reDetails` 转成
 /// 可折叠卡片，和网页端表现一致。
+/// 把黑幕块语法改写成 `<details>`，好让标准 Markdown 也能渲染。
+///
+/// 站点语法是每行以 `>!` 开头（`>` 后面紧跟空格是解析器的要求，
+/// 见 s9e 的 block 正则 `>(?!!)`），`!<` 独占一行收尾。这里整块吃掉，
+/// 换成 `<details>`，避免 `>!` 被 Markdown 当成普通引用块。
 String _spoilerToDetails(String text) {
   final lines = text.split('\n');
   final out = <String>[];
@@ -1670,25 +1904,35 @@ String _spoilerToDetails(String text) {
 
   void flush() {
     if (buf.isEmpty) return;
-    // 内容整块放进 div，交给 details 占位节点渲染。
-    out.add('<details class="spoiler">');
-    out.add('<div>');
-    out.addAll(buf);
-    out.add('</div>');
-    out.add('</details>');
+    // 前后各留一个空行：`<details>` 是块级标签，粘在段落上会被
+    // Markdown 当成行内内容，导致整块渲染成普通文字。
+    if (out.isNotEmpty && out.last.isNotEmpty) out.add('');
+    // 用行内 `<span class="spoiler">` 而不是 `<details>`：网页端黑幕是
+    // 一条黑色遮罩，点一下才显形（`.spoiler{background:#444;color:
+    // transparent}`）。走 `<details>` 会变成带「详情」标题的折叠块，
+    // 交互和外观都对不上。
+    out.add('<span class="spoiler">');
+    out.add(buf.join('\n'));
+    out.add('</span>');
+    out.add('');
     buf.clear();
   }
 
   for (final line in lines) {
     final trimmed = line.trimRight();
+    // 前缀既可能是 `>! `（带空格）也可能是 `>!文字`（紧贴），都要认。
+    String? spoilerLine(String s) {
+      if (s == '>!' || s == '>! ') return '';
+      if (s.startsWith('>! ')) return s.substring(3);
+      if (s.startsWith('>!')) return s.substring(2);
+      return null;
+    }
+
     if (!inSpoiler) {
-      if (trimmed.startsWith('>! ')) {
+      final content = spoilerLine(trimmed);
+      if (content != null) {
         inSpoiler = true;
-        buf.add(trimmed.substring(3));
-      } else if (trimmed == '>!') {
-        // 空的黑幕行，内容为空也要能收尾。
-        inSpoiler = true;
-        buf.add('');
+        buf.add(content);
       } else {
         out.add(line);
       }
@@ -1696,15 +1940,16 @@ String _spoilerToDetails(String text) {
       if (trimmed == '!<') {
         flush();
         inSpoiler = false;
-      } else if (trimmed.startsWith('>! ')) {
-        buf.add(trimmed.substring(3));
-      } else if (trimmed == '>!') {
-        buf.add('');
       } else {
-        // 没写收尾标记也自愈：把当前行当作黑幕结束。
-        flush();
-        inSpoiler = false;
-        out.add(line);
+        final content = spoilerLine(trimmed);
+        if (content != null) {
+          buf.add(content);
+        } else {
+          // 没写收尾标记也自愈：把当前行当作黑幕结束。
+          flush();
+          inSpoiler = false;
+          out.add(line);
+        }
       }
     }
   }
