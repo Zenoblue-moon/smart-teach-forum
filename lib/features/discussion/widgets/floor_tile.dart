@@ -226,6 +226,14 @@ class PostTile extends StatelessWidget {
 
   /// 系统事件帖子（改标签 / 置顶 / 锁定 / 改标题等）的可读卡片。
   Widget _buildEventTile(BuildContext context, ColorScheme scheme, int number) {
+    // 事件帖的 relationships.user 就是操作者，网页版会把它显示在描述前面。
+    final author = post.author;
+    final nameText = author == null
+        ? ''
+        : (author.displayName.isNotEmpty
+            ? author.displayName
+            : author.username);
+    final actor = nameText.isEmpty ? null : nameText;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
@@ -243,8 +251,23 @@ class PostTile extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                post.eventDescription,
+              // 与网页版一致：「unDefFtr 添加了板块…」。
+              // 网页端事件行的操作者名字和描述在同一行，颜色区分身份；
+              // 这里用主色加粗名字，描述用正文色。
+              Text.rich(
+                TextSpan(
+                  children: [
+                    if (actor != null)
+                      TextSpan(
+                        text: '$actor ',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: scheme.primary,
+                        ),
+                      ),
+                    TextSpan(text: post.eventDescription),
+                  ],
+                ),
                 style: const TextStyle(fontSize: 14, height: 1.4),
               ),
               const SizedBox(height: 2),

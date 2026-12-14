@@ -601,8 +601,17 @@ class Post {
         .map((b) => '<p>${esc(b).replaceAll('\n', '<br>')}</p>')
         .join();
   }
-  String get content =>
-      (attributes['content'] ?? attributes['contentHtml'] ?? '').toString();
+  String get content {
+    final raw = attributes['content'];
+    // 系统事件帖的 content 是对象或数组（如 {"sticky": true}），
+    // 直接 toString() 会得到 `{sticky: true}` 这种缺引号的伪 JSON，
+    // 下游 jsonDecode 必然失败，导致所有事件都退化成默认文案。
+    // 这里统一序列化成合法 JSON。
+    if (raw is Map || raw is List) return jsonEncode(raw);
+    final text = raw?.toString();
+    if (text != null && text.isNotEmpty) return text;
+    return (attributes['contentHtml'] ?? '').toString();
+  }
 
   /// 帖子类型：`comment` 为普通回复，其余为系统事件帖子
   /// （如 discussionTagged / discussionStickied / discussionRenamed …）。
@@ -708,22 +717,31 @@ class Post {
         final names = _eventTagNames;
         String nameFor(dynamic id) =>
             names[id?.toString() ?? ''] ?? '板块 ${id ?? ''}';
+        // 站点 Flarum 的约定（flarum-tags 的 initAttrs）：
+        // content[0] 是事件发生前的标签集合，content[1] 是之后的。
+        // 因此「新增」= 后 - 前，「移除」= 前 - 后，不能按顺序直接对应。
         final added = <String>[];
         final removed = <String>[];
         if (decoded is List && decoded.length >= 2) {
-          final a = decoded[0];
-          final r = decoded[1];
-          if (a is List) {
-            for (final id in a) {
-              final n = nameFor(id);
-              if (n.isNotEmpty) added.add(n);
-            }
+          final before = decoded[0];
+          final after = decoded[1];
+          final beforeIds = <String>{
+            if (before is List)
+              for (final id in before) id?.toString() ?? '',
+          };
+          final afterIds = <String>{
+            if (after is List)
+              for (final id in after) id?.toString() ?? '',
+          };
+          for (final id in afterIds) {
+            if (id.isEmpty || beforeIds.contains(id)) continue;
+            final n = nameFor(id);
+            if (n.isNotEmpty) added.add(n);
           }
-          if (r is List) {
-            for (final id in r) {
-              final n = nameFor(id);
-              if (n.isNotEmpty) removed.add(n);
-            }
+          for (final id in beforeIds) {
+            if (id.isEmpty || afterIds.contains(id)) continue;
+            final n = nameFor(id);
+            if (n.isNotEmpty) removed.add(n);
           }
         }
         if (added.isNotEmpty && removed.isNotEmpty) {
