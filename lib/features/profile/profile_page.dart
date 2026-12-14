@@ -569,6 +569,7 @@ class _ProfilePageState extends State<ProfilePage> {
     return Card(
       child: Column(
         children: [
+          _cardHeader('其他', Icons.more_horiz),
           ListTile(
             leading: const Icon(Icons.article_outlined),
             title: const Text('运行日志'),
