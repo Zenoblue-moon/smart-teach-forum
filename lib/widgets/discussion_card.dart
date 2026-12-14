@@ -311,26 +311,54 @@ class DiscussionCard extends StatelessWidget {
         if (showBottomTags && tags.isNotEmpty) ...[
           const SizedBox(width: 10),
           Expanded(
-            child: Wrap(
-              alignment: WrapAlignment.end,
-              // Wrap 的交叉轴只会把子项对齐到行首，文字胶囊与只有图标的
-              // AI 胶囊高度差一点点就会顶对齐，看起来就是「AI 没居中」。
-              // 这里显式按中线对齐，并把每个胶囊包一层 Center 兜住。
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 6,
-              runSpacing: 4,
-              children: [
-                for (final t in tags)
-                  TagChip(
-                    tag: t,
-                    compact: true,
-                    onTap: onTagTap == null ? null : () => onTagTap!(t),
-                  ),
-              ],
+            // Wrap 给子项的宽度上限就是整行宽度，长名字会一路撑满一行
+            // （「InkCanvasForClass Community Edition」这种）。要按可用
+            // 宽度收窄，得先拿到实际宽度。
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                // 子版名字最长，单独限宽；主板保持原样。
+                final childCap = constraints.maxWidth * 0.62;
+                return Wrap(
+                  alignment: WrapAlignment.end,
+                  // Wrap 的交叉轴只会把子项对齐到行首，文字胶囊与只有图标的
+                  // AI 胶囊高度差一点点就会顶对齐，看起来就是「AI 没居中」。
+                  // 这里显式按中线对齐，并把每个胶囊包一层 Center 兜住。
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final t in tags)
+                      _footerChip(
+                        t,
+                        // 只收紧子版：主板名字通常很短，限宽反而会把它裁掉。
+                        maxWidth: (childTag != null && t.id == childTag.id)
+                            ? childCap
+                            : null,
+                      ),
+                  ],
+                );
+              },
             ),
           ),
         ],
       ],
+    );
+  }
+
+  /// 底部标签栏里的一枚胶囊，可选限宽。
+  ///
+  /// 限宽是为了让长名字（子版全名往往很长）只用一行，超出部分省略号收尾，
+  /// 而不是独占一整行把卡片撑高。
+  Widget _footerChip(Tag tag, {double? maxWidth}) {
+    final chip = TagChip(
+      tag: tag,
+      compact: true,
+      onTap: onTagTap == null ? null : () => onTagTap!(tag),
+    );
+    if (maxWidth == null) return chip;
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: maxWidth),
+      child: chip,
     );
   }
 }
@@ -449,7 +477,6 @@ class _Metric extends StatelessWidget {
     );
   }
 }
-
 
 /// 数据 chip 里那串数字（4 位以上缩成 1.2k）。
 String _metricText(int value) =>
