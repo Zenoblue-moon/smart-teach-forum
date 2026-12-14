@@ -406,7 +406,6 @@ class _ProfilePageState extends State<ProfilePage> {
           SwitchListTile(
             secondary: const Icon(Icons.auto_awesome),
             title: const Text('动态取色'),
-            subtitle: const Text('跟随壁纸生成配色，开启后不使用预设主题'),
             value: settings.dynamicColor,
             onChanged: (v) {
               settings.setDynamicColor(v);
@@ -530,7 +529,6 @@ class _ProfilePageState extends State<ProfilePage> {
           SwitchListTile(
             secondary: const Icon(Icons.notes),
             title: const Text('显示帖子内容'),
-            subtitle: const Text('在卡片里显示正文摘要'),
             value: settings.showCardExcerpt,
             onChanged: (v) {
               settings.setShowCardExcerpt(v);

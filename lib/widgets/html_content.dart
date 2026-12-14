@@ -192,6 +192,7 @@ class _HtmlContentState extends State<HtmlContent> {
             children.add(_CodeBlock(
               key: ValueKey('code:$i:${block.code!.text.hashCode}'),
               info: block.code!,
+              width: width,
             ));
           } else if (block.isDetails) {
             children.add(_DetailsBlock(
@@ -1183,7 +1184,12 @@ class _AlertCard extends StatelessWidget {
 /// 用独立的卡片而不是 `<pre>` 样式：这样复制按钮才有地方放，长代码也
 /// 不会撑破楼层宽度（横向滚动即可）。
 class _CodeBlock extends StatefulWidget {
-  const _CodeBlock({Key? key, required this.info}) : super(key: key);
+  const _CodeBlock({Key? key, required this.info, required this.width})
+      : super(key: key);
+
+  /// 楼层正文的可用宽度。代码块必须钉死在这个宽度里，否则长行会把
+  /// 整个楼层撑宽（页面横向溢出），横向滚动也失去意义。
+  final double width;
 
   final CodeInfo info;
 
@@ -1209,7 +1215,11 @@ class _CodeBlockState extends State<_CodeBlock> {
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
+    // 宽度钉死：`SingleChildScrollView` 的横轴是 unbounded，
+    // 里面再长也不会溢出，但外层 Container 会被内容撑到那条长行的宽度，
+    // 于是整段正文横向溢出、右边被切掉。显式给一个宽度上限就守住了。
     return Container(
+      width: widget.width,
       margin: const EdgeInsets.symmetric(vertical: 8),
       decoration: BoxDecoration(
         color: isDark
@@ -1226,11 +1236,15 @@ class _CodeBlockState extends State<_CodeBlock> {
             child: Row(
               children: [
                 if (widget.info.language.isNotEmpty)
-                  Text(
-                    widget.info.language,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: Colors.white.withOpacity(0.55),
+                  Flexible(
+                    child: Text(
+                      widget.info.language,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Colors.white.withOpacity(0.55),
+                      ),
                     ),
                   ),
                 const Spacer(),
