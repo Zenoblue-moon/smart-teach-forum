@@ -337,24 +337,20 @@ class _TagGroup extends StatelessWidget {
             ),            // 子版白卡内嵌在主板色块内部，形成「包裹」归属。
             if (count > 0) ...[
               const SizedBox(height: 12),
-              // 子版直接复用正文里那套标签胶囊：同一个标签在帖子和
-              // 板块页长得一样，也不用再维护两份配色。
-              // 胶囊颜色取子版自己的（33 个都有配），不是父板块色。
-              Wrap(
-                spacing: 7,
-                runSpacing: 7,
+              GridView.count(
+                crossAxisCount: 2,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                mainAxisSpacing: 8,
+                crossAxisSpacing: 8,
+                childAspectRatio: 2.55,
                 children: [
                   for (final c in children)
-                    TagMentionChip(
-                      name: c.name,
-                      icon: TagIcons.of(c),
-                      color: colorFromHex(
-                        c.color,
-                        fallback: boardColor(parent),
-                      ),
-                      padding: EdgeInsets.zero,
-                      dense: false,
+                    _ChildTile(
+                      tag: c,
+                      accent: base,
                       onTap: () => onTapTag(c),
+                      onSubscription: () => onSubscription(c),
                     ),
                 ],
               ),
@@ -397,6 +393,99 @@ class _SubscriptionButton extends StatelessWidget {
             active ? subscription.icon : Icons.notifications_none_rounded,
             size: 17,
             color: Colors.white,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ChildTile extends StatelessWidget {
+  const _ChildTile({
+    required this.tag,
+    required this.accent,
+    required this.onTap,
+    required this.onSubscription,
+  });
+
+  final Tag tag;
+  final Color accent;
+  final VoidCallback onTap;
+  final VoidCallback onSubscription;
+
+  @override
+  Widget build(BuildContext context) {
+    // 浅色主题：主板色混白 32%，浅卡 + 深字；
+    // 深色主题：卡片色混主板色 26%，深卡 + 亮字，避免暗界面里一片浅色格子。
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final cardSurface =
+        Theme.of(context).cardTheme.color ?? Theme.of(context).cardColor;
+    final cardTint = isDark
+        ? Color.lerp(cardSurface, accent, 0.26)!
+        : Color.lerp(Colors.white, accent, 0.32)!;
+    final titleColor =
+        isDark ? const Color(0xFFEAEFEA) : const Color(0xFF26332B);
+    // 图标沿用板块页胶囊那套：实心色圆 + 提亮图标，
+    // 不再走项目 logo（logo 和板块色容易撞在一起）。
+    final dotColor = colorFromHex(tag.color, fallback: accent);
+    final onDot =
+        ThemeData.estimateBrightnessForColor(dotColor) == Brightness.dark
+            ? Colors.white
+            : Colors.black87;
+    return Material(
+      color: cardTint,
+      // 不描边：卡片底色已经和主板色块拉开，细边只会显脏。
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(11),
+      ),
+      child: InkWell(
+        onTap: onTap,
+        // 长按子版开关注设置；主板上则有一个常驻图标按钮。
+        onLongPress: onSubscription,
+        borderRadius: BorderRadius.circular(11),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+          // 图标固定在最左一列，所有格子的文字起点一致；
+          // 名称跟在图标后面左对齐，长名字按剩余宽度省略。
+          child: Row(
+            children: [
+              Container(
+                width: 21,
+                height: 21,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: dotColor,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(TagIcons.of(tag), size: 12, color: onDot),
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  tag.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: titleColor,
+                  ),
+                ),
+              ),
+              // 忽略 / 隐藏会改变「全部讨论」里出现的内容，给个小角标；
+              // 关注类状态不额外打扰界面。
+              if (tag.subscription == 'hide' ||
+                  tag.subscription == 'ignore') ...[
+                const SizedBox(width: 4),
+                Icon(
+                  tag.subscription == 'hide'
+                      ? Icons.visibility_off_rounded
+                      : Icons.notifications_off_rounded,
+                  size: 13,
+                  color: titleColor.withOpacity(0.5),
+                ),
+              ],
+            ],
           ),
         ),
       ),
