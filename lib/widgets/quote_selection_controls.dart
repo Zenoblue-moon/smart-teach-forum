@@ -31,15 +31,16 @@ class QuoteSelectionControls extends MaterialTextSelectionControls {
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    // 贴着选区中点上方显示，和系统工具栏观感一致。
+    // 贴着选区上方显示：工具栏自身高约 34（9 + 16 + 9），再留 6px 间隙。
+    // 关键是只减「高度 + 小间隙」，减太多会飘到离选区很远的地方。
+    const toolbarHeight = 34.0;
+    const gap = 6.0;
     return Stack(
       children: [
         Positioned(
           left: selectionMidpoint.dx.clamp(8.0, double.infinity),
-          top: (selectionMidpoint.dy - textLineHeight - 52).clamp(
-            8.0,
-            double.infinity,
-          ),
+          top: (selectionMidpoint.dy - textLineHeight - toolbarHeight - gap)
+              .clamp(0.0, double.infinity),
           child: Material(
             elevation: 3,
             borderRadius: BorderRadius.circular(10),

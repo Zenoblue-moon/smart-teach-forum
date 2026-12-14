@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../core/image_saver.dart';
+import '../core/services/forum_service.dart';
 import '../core/services/github_repo_service.dart';
 import '../core/services/link_preview_service.dart';
 import '../core/services/image_cache.dart';
@@ -334,6 +335,8 @@ class _HtmlContentState extends State<HtmlContent> {
           if (!tree.elementClasses.contains('PostMention')) return null;
 
           final name = (tree.element?.text ?? '').trim();
+          // 被引用那条回复的帖子 ID，官网写在 data-id 上。
+          final quoteId = (tree.attributes['data-id'] ?? '').trim();
 
           return WidgetSpan(
             alignment: PlaceholderAlignment.middle,
@@ -341,6 +344,16 @@ class _HtmlContentState extends State<HtmlContent> {
               name: name.isNotEmpty ? name : '原回复',
               color: scheme.primary,
               onTap: () {
+                // 点名字在上方弹窗看原文（官网行为）。
+                if (quoteId.isNotEmpty) {
+                  _showQuoteDialog(
+                    context.buildContext,
+                    name: name.isNotEmpty ? name : '原回复',
+                    postId: quoteId,
+                  );
+                  return;
+                }
+                // 没有 data-id 的旧数据退回跳转楼层。
                 final m = _floorRe.firstMatch(href);
                 if (m == null) return;
                 final dId = m.group(1) ?? '';
@@ -1891,6 +1904,155 @@ class _EmbedPlayerPageState extends State<_EmbedPlayerPage> {
 }
 
 /// 楼层引用的内联样式：回复图标 + 昵称。
+/// 点「引用回复」里的名字时，在上方弹窗展示被引用那条回复的原文。
+///
+/// 原文不在当前帖子里（`[quote]` 只留了名字和链接），得按 `data-id` 单独
+/// 拉一次 `GET /posts/{id}`。
+Future<void> _showQuoteDialog(
+  BuildContext context, {
+  required String name,
+  required String postId,
+  String fallback = '',
+}) {
+  final scheme = Theme.of(context).colorScheme;
+  return showDialog<void>(
+    context: context,
+    barrierColor: Colors.black.withOpacity(0.35),
+    builder: (ctx) => _QuoteDialog(
+      name: name,
+      postId: postId,
+      fallback: fallback,
+      scheme: scheme,
+    ),
+  );
+}
+
+class _QuoteDialog extends StatefulWidget {
+  const _QuoteDialog({
+    Key? key,
+    required this.name,
+    required this.postId,
+    required this.fallback,
+    required this.scheme,
+  }) : super(key: key);
+
+  final String name;
+  final String postId;
+  final String fallback;
+  final ColorScheme scheme;
+
+  @override
+  State<_QuoteDialog> createState() => _QuoteDialogState();
+}
+
+class _QuoteDialogState extends State<_QuoteDialog> {
+  String? _html;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _fetch();
+  }
+
+  Future<void> _fetch() async {
+    final post = widget.postId.isEmpty
+        ? null
+        : await ForumService.instance.getPost(widget.postId);
+    if (!mounted) return;
+    setState(() {
+      _html = post?.contentHtml ?? '';
+      _loading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = widget.scheme;
+    final html = _html ?? '';
+    return Dialog(
+      insetPadding: const EdgeInsets.fromLTRB(20, 60, 20, 140),
+      backgroundColor: scheme.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 360),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+              child: Row(
+                children: [
+                  Icon(Icons.reply, size: 16, color: scheme.primary),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      widget.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: scheme.primary,
+                      ),
+                    ),
+                  ),
+                  GestureDetector(
+                    onTap: () => Navigator.of(context).pop(),
+                    child: Icon(Icons.close,
+                        size: 18, color: scheme.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            ),
+            Divider(
+              height: 1,
+              thickness: 1,
+              color: scheme.onSurface.withOpacity(0.08),
+            ),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+                child: _buildBody(scheme, html),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody(ColorScheme scheme, String html) {
+    if (_loading) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 26),
+        child: Center(
+          child: SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        ),
+      );
+    }
+    if (html.trim().isNotEmpty) {
+      // 复用正文渲染，图片、代码块、表情都能正常显示。
+      return HtmlContent(html: html);
+    }
+    if (widget.fallback.trim().isNotEmpty) {
+      return Text(
+        widget.fallback,
+        style: TextStyle(fontSize: 14, height: 1.6, color: scheme.onSurface),
+      );
+    }
+    return Text(
+      '这条回复已删除或不可见',
+      style: TextStyle(fontSize: 13.5, color: scheme.onSurfaceVariant),
+    );
+  }
+}
+
 class _PostMentionInline extends StatelessWidget {
   const _PostMentionInline({
     Key? key,

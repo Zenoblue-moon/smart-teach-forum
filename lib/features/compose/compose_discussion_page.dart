@@ -159,39 +159,6 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
     }
   }
 
-  /// 删除草稿前的二次确认。删掉后输入内容也一并清空，
-  /// 否则用户以为已丢弃，实际还留在输入框里。
-  Future<void> _confirmClearDraft() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('删除草稿？'),
-        content: const Text('已自动保存的标题、正文和板块选择都会被清空，且无法恢复。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            style: TextButton.styleFrom(
-              primary: Theme.of(ctx).colorScheme.error,
-            ),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
-    await _clearDraft();
-    if (!mounted) return;
-    setState(() {
-      _titleCtrl.clear();
-      _contentCtrl.clear();
-      _primary = null;
-    });
-  }
-
   Future<void> _loadTags() async {
     try {
       final tags = await ForumService.instance.getTags();
@@ -267,9 +234,10 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        // 左：主分区
+                        // 左：主分区。给宽一点，板块名普遍四五个字，
+                        // 132 会频繁省略号截断，读起来要靠猜。
                         SizedBox(
-                          width: 132,
+                          width: 168,
                           child: Container(
                             color: scheme.surfaceVariant.withOpacity(0.35),
                             child: ListView(
@@ -348,11 +316,14 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
     );
     if (picked == true) {
       setState(() {
-        // 换主分区就清掉旧子版：子版只对原主分区有效。
-        if (_primary?.id != active.id) {
-          _secondaryIds.clear();
-          if (_aiTag?.id == active.id) _aiSelected = false;
-        }
+        // 只保留属于新主分区的子版。原来这里是「换了主分区就整块清空」，
+        // 首次选择时 _primary 还是 null，和 active 必然不同，于是刚在
+        // 弹层里勾好的子版出门就被清光——第一次选板块永远存不住子版。
+        final allowed = <String>{
+          for (final c in _grouped[active] ?? const <Tag>[]) c.id,
+        };
+        _secondaryIds.removeWhere((id) => !allowed.contains(id));
+        if (_aiTag != null && _aiTag!.id != active.id) _aiSelected = false;
         _primary = active;
       });
     }
@@ -366,7 +337,8 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
     required VoidCallback onTap,
   }) {
     final scheme = Theme.of(ctx).colorScheme;
-    final c = Color(Tag.parseColor(tag.color) ?? 0xFF26A03D);
+    // 主栏统一用主题色：十几个板块各带一种官网色，排在一起像调色盘，
+    // 反而看不出哪个是当前选中的。层级只靠底色和字重区分。
     return InkWell(
       onTap: onTap,
       child: Container(
@@ -374,7 +346,7 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
           color: active ? scheme.surface : Colors.transparent,
           border: Border(
             left: BorderSide(
-              color: active ? c : Colors.transparent,
+              color: active ? scheme.primary : Colors.transparent,
               width: 3,
             ),
           ),
@@ -383,7 +355,7 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
         child: Row(
           children: [
             Icon(TagIcons.of(tag), size: 17,
-                color: active ? c : scheme.onSurfaceVariant),
+                color: active ? scheme.primary : scheme.onSurfaceVariant),
             const SizedBox(width: 6),
             Expanded(
               child: Text(
@@ -411,7 +383,7 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
     String? trailing,
   }) {
     final scheme = Theme.of(ctx).colorScheme;
-    final c = Color(Tag.parseColor(tag.color) ?? 0xFF26A03D);
+    // 和主栏一致：图标、勾选一律主题色，不再取各板块自己的官网色。
     return InkWell(
       onTap: onTap,
       child: Padding(
@@ -419,7 +391,7 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
         child: Row(
           children: [
             Icon(TagIcons.of(tag), size: 17,
-                color: selected ? c : scheme.onSurfaceVariant),
+                color: selected ? scheme.primary : scheme.onSurfaceVariant),
             const SizedBox(width: 9),
             Expanded(
               child: Text(
@@ -448,7 +420,9 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
                   ? Icons.check_circle_rounded
                   : Icons.radio_button_unchecked,
               size: 18,
-              color: selected ? c : scheme.onSurfaceVariant.withOpacity(0.5),
+              color: selected
+                  ? scheme.primary
+                  : scheme.onSurfaceVariant.withOpacity(0.5),
             ),
           ],
         ),
@@ -530,16 +504,8 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
         ),
         title: const Text('发布图文'),
         actions: [
-          // 有草稿时在提交按钮左边多一个删除草稿的入口。
-          if (_hasDraft) ...[
-            ComposeBarButton(
-              label: '删除草稿',
-              icon: Icons.delete_outline,
-              danger: true,
-              onPressed: _confirmClearDraft,
-            ),
-            const SizedBox(width: 8),
-          ],
+          // 删除草稿的入口不放在这里了：顶栏挤三个按钮，最危险的
+          // 「删」贴着「发布」，误触代价太大。改成回列表后浮在发布按钮上方的草稿条。
           // 预览用文字方框按钮，和提交按钮同一高度。
           ComposeBarButton(
             label: _previewing ? '继续编辑' : '预览',

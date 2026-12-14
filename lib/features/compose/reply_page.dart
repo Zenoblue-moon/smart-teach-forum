@@ -92,8 +92,21 @@ class _ReplyPageState extends State<ReplyPage> {
       // 忽略。
     }
     if (!mounted) return;
-    final text =
-        draft.trim().isNotEmpty ? draft : _buildContent(keepQuote: true);
+
+    // 这次带进来的引用 / 提及（选中正文点「引用」时生成）。
+    final incoming = _buildContent(keepQuote: true);
+    String text;
+    if (draft.trim().isEmpty) {
+      text = incoming;
+    } else if (incoming.trim().isEmpty || draft.contains(incoming.trim())) {
+      // 没有新引用，或草稿里已经有这同一段，直接用草稿，避免重复贴。
+      text = draft;
+    } else {
+      // 已有草稿 + 这次又引用了别处：追加到末尾。
+      // 用户常常引用一段、返回、再引用一段，攒着一起发。
+      final tail = draft.endsWith('\n') ? '' : '\n\n';
+      text = '$draft$tail$incoming';
+    }
     setState(() {
       _contentCtrl.text = text;
       // 只有真正读到草稿才算「已有草稿」；默认引用内容是自动生成的，不算。

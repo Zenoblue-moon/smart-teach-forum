@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/models.dart';
+import '../../core/draft_store.dart';
 import '../../core/services/app_state.dart';
 import '../../widgets/checkin_banner.dart';
 import '../../widgets/discussion_list.dart';
+import '../../widgets/draft_bar.dart';
 import '../../widgets/user_avatar.dart';
 import '../auth/web_login_page.dart';
 import '../checkin/checkin_sheet.dart';
@@ -25,10 +27,63 @@ class _HomePageState extends State<HomePage>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
 
+  /// 是否有未发布的发帖草稿。有就在「发帖」上方浮一条草稿条。
+  bool _hasComposeDraft = false;
+
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
+    _refreshDraft();
+  }
+
+  Future<void> _refreshDraft() async {
+    final has = await DraftStore.hasComposeDraft();
+    if (!mounted || has == _hasComposeDraft) return;
+    setState(() => _hasComposeDraft = has);
+  }
+
+  /// 打开发帖页；回来时刷新草稿条（可能发出去了，也可能刚存下草稿）。
+  Future<void> _openCompose() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const ComposeDiscussionPage()),
+    );
+    if (!mounted) return;
+    await _refreshDraft();
+  }
+
+  /// 长按草稿条：确认后删除。
+  Future<void> _confirmDeleteDraft() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除草稿？'),
+        content: const Text('删掉后这次发帖的内容就找不回来了。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('删除',
+                style: TextStyle(color: Color(0xFFE53935))),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await DraftStore.clearComposeDraft();
+    if (!mounted) return;
+    setState(() => _hasComposeDraft = false);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 草稿可能在别的页面被写或清（发帖页存盘、抽屉里清空），
+    // 每次回到首页都重新核一次。
+    _refreshDraft();
   }
 
   @override
@@ -115,13 +170,19 @@ class _HomePageState extends State<HomePage>
           ],
         ),
       ),
-      floatingActionButton: FloatingActionButton(
-        tooltip: '发帖',
-        onPressed: () => Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => const ComposeDiscussionPage()),
-        ),
-        child: const Icon(Icons.edit),
-      ),
+      // 有草稿就把「发帖」整个换成草稿按钮：单击继续编辑，长按删除。
+      floatingActionButton: _hasComposeDraft
+          ? DraftBar(
+              icon: Icons.edit,
+              label: '发帖草稿',
+              onTap: _openCompose,
+              onLongPress: _confirmDeleteDraft,
+            )
+          : FloatingActionButton(
+              tooltip: '发帖',
+              onPressed: _openCompose,
+              child: const Icon(Icons.edit),
+            ),
     );
   }
 

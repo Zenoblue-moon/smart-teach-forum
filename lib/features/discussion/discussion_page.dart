@@ -7,12 +7,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/config.dart';
+import '../../core/draft_store.dart';
 import '../../core/design_tokens.dart';
 import '../../core/logger.dart';
 import '../../core/models.dart';
 import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
 import '../../core/utils.dart';
+import '../../widgets/draft_bar.dart';
 import '../../widgets/html_content.dart';
 import '../../widgets/tag_chip.dart';
 import '../../widgets/user_avatar.dart';
@@ -83,6 +85,9 @@ class _DiscussionPageState extends State<DiscussionPage> {
   String _title = '';
   bool _loading = true;
   bool _loadingMore = false;
+
+  /// 本讨论下是否有未发送的回复草稿。有就在「回复」按钮上方浮一条草稿条。
+  bool _hasReplyDraft = false;
   bool _loadingEarlier = false;
   bool _hasMoreAfter = true;
   bool _hasMoreBefore = false;
@@ -141,6 +146,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
     _bootstrap();
     _loadReactions();
     _loadTags();
+    _refreshDraftPreview();
   }
 
   @override
@@ -772,6 +778,38 @@ class _DiscussionPageState extends State<DiscussionPage> {
     }
   }
 
+  /// 查一次草稿状态，决定是否显示草稿条。
+  Future<void> _refreshDraftPreview() async {
+    final has = await DraftStore.hasReplyDraft(widget.discussionId);
+    if (!mounted || has == _hasReplyDraft) return;
+    setState(() => _hasReplyDraft = has);
+  }
+
+  /// 长按草稿条：确认后删除。
+  Future<void> _confirmDeleteDraft() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除草稿？'),
+        content: const Text('删掉后这条回复就没法恢复了。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('删除', style: TextStyle(color: Color(0xFFE53935))),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await DraftStore.clearReplyDraft(widget.discussionId);
+    if (!mounted) return;
+    setState(() => _hasReplyDraft = false);
+  }
+
   void _openReply({Post? quote, String? overrideQuoteContent}) {
     String? quoteContent;
     String? quoteAuthor;
@@ -796,7 +834,11 @@ class _DiscussionPageState extends State<DiscussionPage> {
             postId: quotePostId,
           ),
         ))
-        .then((_) => _refresh());
+        .then((_) {
+      _refresh();
+      // 回来时草稿可能已经被发出去或又改过，草稿条要跟着变。
+      _refreshDraftPreview();
+    });
   }
 
   void _replacePost(Post updated) {
@@ -1245,11 +1287,19 @@ class _DiscussionPageState extends State<DiscussionPage> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _openReply(),
-        icon: const Icon(Icons.reply),
-        label: const Text('回复'),
-      ),
+      // 有草稿就把「回复」整个换成草稿按钮：单击继续编辑，长按删除。
+      floatingActionButton: _hasReplyDraft
+          ? DraftBar(
+              icon: Icons.reply,
+              label: '回复草稿',
+              onTap: () => _openReply(),
+              onLongPress: _confirmDeleteDraft,
+            )
+          : FloatingActionButton.extended(
+              onPressed: () => _openReply(),
+              icon: const Icon(Icons.reply),
+              label: const Text('回复'),
+            ),
       body: _buildBody(),
     );
   }
