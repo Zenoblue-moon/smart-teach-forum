@@ -580,9 +580,17 @@ class _DiscussionPageState extends State<DiscussionPage> {
           .where((p) => (p.number ?? 0) < first && !p.isHiddenPost)
           .toList()
         ..sort((a, b) => (a.number ?? 0).compareTo(b.number ?? 0));
-      final beforeMax =
-          _scroll.hasClients ? _scroll.position.maxScrollExtent : 0.0;
       final beforePixels = _scroll.hasClients ? _scroll.position.pixels : 0.0;
+      // 记住「插入前第一层楼」在屏幕上的纵向位置。插入完成后用它的位移
+      // 反向补偿，画面里的内容就不会动。
+      final anchorNumber = _posts.isNotEmpty ? _posts.first.number : null;
+      double? anchorBeforeY;
+      if (anchorNumber != null) {
+        final box = _keys[anchorNumber]?.currentContext?.findRenderObject();
+        if (box is RenderBox && box.attached && box.hasSize) {
+          anchorBeforeY = box.localToGlobal(Offset.zero).dy;
+        }
+      }
       final newFirst = fresh.isNotEmpty ? (fresh.first.number ?? first) : first;
       AppLogger.instance.i(
         'scroll',
@@ -594,24 +602,44 @@ class _DiscussionPageState extends State<DiscussionPage> {
         _hasMoreBefore = fresh.isNotEmpty && newFirst > 1;
         _loadingEarlier = false;
       });
-      // 顶部插入内容后，用「可滚动高度增加了多少」来补偿位置：
-      // 插入多少高度就向下平移多少，画面里的内容保持不动。
+      // 顶部插入内容后要把画面钉在原处。
       //
-      // 之前用「原第一楼此刻在屏幕上的 y」反推偏移量，当第一楼已经被回收
-      // 或不在视口内时会算出一个很大的正值，clamp 之后正好落在
-      // maxScrollExtent —— 表现就是向上滚一下被强行拽到列表底部。
+      // 不要再拿 maxScrollExtent 的差值当补偿量：整条列表的总高度是 sliver
+      // 按已布局子项的平均高度外推出来的，插入 40 层后这个外推值会剧烈跳动
+      // （实测 10624 → 80064 都出现过），差值毫无意义，补偿完就被甩到别的
+      // 位置——用户看到的就是「点加载更早，人被抓到上面去」。
+      //
+      // 实测锚点最可靠：记录插入前第一层楼在屏幕上的 y，插入后同一层楼
+      // 位移了多少，就把 pixels 反向修多少。锚点没布局出来时（离屏太远）
+      // 不做补偿，宁可不动，也不要乱跳。
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !_scroll.hasClients || fresh.isEmpty) return;
         final position = _scroll.position;
-        final grown = position.maxScrollExtent - beforeMax;
-        if (grown <= 0) return;
+        if (anchorBeforeY == null) {
+          AppLogger.instance.i(
+            'scroll',
+            '前文插入：锚点未布局，跳过补偿（before=${beforePixels.toStringAsFixed(0)}）',
+          );
+          return;
+        }
+        final anchorNow = anchorNumber == null
+            ? null
+            : _keys[anchorNumber]?.currentContext?.findRenderObject();
+        if (anchorNow is! RenderBox ||
+            !anchorNow.attached ||
+            !anchorNow.hasSize) {
+          AppLogger.instance.i('scroll', '前文插入：锚点插入后消失，跳过补偿');
+          return;
+        }
+        final delta = anchorNow.localToGlobal(Offset.zero).dy - anchorBeforeY;
+        if (delta.abs() < 1) return;
         final target =
-            (beforePixels + grown).clamp(0.0, position.maxScrollExtent);
+            (position.pixels + delta).clamp(0.0, position.maxScrollExtent);
         AppLogger.instance.i(
           'scroll',
-          '前文插入补偿：before=${beforePixels.toStringAsFixed(0)} '
-          'grown=${grown.toStringAsFixed(0)} target=${target.toStringAsFixed(0)} '
-          'now=${position.pixels.toStringAsFixed(0)}',
+          '前文插入补偿：锚点 #$anchorNumber 位移 ${delta.toStringAsFixed(0)}px '
+          'pixels ${position.pixels.toStringAsFixed(0)} → '
+          '${target.toStringAsFixed(0)}',
         );
         if ((target - position.pixels).abs() > 1) {
           _expectingJump = true;
