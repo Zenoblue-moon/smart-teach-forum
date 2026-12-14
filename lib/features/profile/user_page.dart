@@ -284,10 +284,8 @@ class _UserPageState extends State<UserPage>
                 pinned: true,
                 expandedHeight: 440,
                 elevation: innerBoxIsScrolled ? 4 : 0,
-                // 收起后顶栏用中性表面色：标签文字/指示条要取主题色，
-                // 若底色也用 primary 就会和它糊成一色。
-                backgroundColor:
-                    innerBoxIsScrolled ? scheme.surface : scheme.primary,
+                // 折叠与展开都用主题色，保持视觉一致（沿用改动前的表现）。
+                backgroundColor: scheme.primary,
                 foregroundColor: onHeader,
                 title: AnimatedOpacity(
                   opacity: innerBoxIsScrolled ? 1 : 0,
@@ -336,21 +334,18 @@ class _UserPageState extends State<UserPage>
                 bottom: TabBar(
                   controller: _tab,
                   isScrollable: true,
-                  // 展开态压在封面黑色渐变上 → 白字；
-                  // 收起态顶栏换成中性底色 → 选中用主题色、未选中用次要色，
-                  // 两段状态各自都有对比度，又不会和折叠后的底色撞色。
-                  labelColor:
-                      innerBoxIsScrolled ? scheme.primary : Colors.white,
-                  unselectedLabelColor: innerBoxIsScrolled
-                      ? scheme.onSurfaceVariant
-                      : Colors.white70,
+                  // 顶栏底色始终是 primary，所以两种状态都在 primary 上取色：
+                  // 选中用 onPrimary，未选中用 onPrimary 降透明度。
+                  // 不能写死白色——浅色主题下 primary 可能是浅色，白字会糊掉。
+                  labelColor: scheme.onPrimary,
+                  unselectedLabelColor: scheme.onPrimary.withOpacity(0.7),
                   // 必须用 indicator 而不是 indicatorColor：主题里的
                   // TabBarTheme.indicator 优先级更高，会把它整个盖掉
                   // （见 tabs.dart 的 _indicator：先取 widget.indicator，
                   // 再取 tabBarTheme.indicator，最后才用 indicatorColor）。
                   indicator: UnderlineTabIndicator(
                     borderSide: BorderSide(
-                      color: innerBoxIsScrolled ? scheme.primary : Colors.white,
+                      color: scheme.onPrimary,
                       width: 2,
                     ),
                   ),
@@ -855,9 +850,11 @@ class _HeaderBlur extends StatelessWidget {
 
   final Widget child;
 
-  /// 完全收起时的最大模糊半径（逻辑像素）。取 18 是为了在深色封面上
-  /// 仍能透过标签栏看清底下内容，再大就会糊成一块色块。
-  static const double _maxSigma = 18;
+  /// 完全收起时的最大模糊半径（逻辑像素）。
+  ///
+  /// 原来取 18，滑动时每帧都要重算高斯核，低端机明显掉帧；
+  /// 降到 10 观感差别不大，开销却降一个量级。
+  static const double _maxSigma = 10;
 
   @override
   Widget build(BuildContext context) {
@@ -878,21 +875,18 @@ class _HeaderBlur extends StatelessWidget {
 
     final sigma = _maxSigma * collapsed;
 
-    // 必须自己裁剪：BackdropFilter 采样的是「父级已绘制内容」，
-    // 不裁剪会把头部下方的列表一起糊掉，也会让模糊溢出圆角之外。
-    // 外层 FlexibleSpaceBar 已用 Positioned 限高并做整体淡出，
-    // 这里再包一层 ClipRect 保证只在头部范围内生效。
+    // 用 ImageFiltered 而不是 BackdropFilter：
+    //
+    // BackdropFilter 要先把「父级已绘制内容」抓成一张巨大的离屏纹理，
+    // 再逐帧重算高斯模糊——头图高度有 440，列表在下面滚动时几乎每帧都在
+    // 重新截屏，这就是卡顿的来源。ImageFiltered 只对 child 自身做一次
+    // 图层处理，范围固定在头图内，开销小得多。
+    //
+    // 封面本就是一张静态图，糊它和糊底层内容在观感上没有差别。
     return ClipRect(
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          child,
-          // 只糊下层内容，不加色板，保持封面本身的颜色。
-          BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-            child: const SizedBox.expand(),
-          ),
-        ],
+      child: ImageFiltered(
+        imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+        child: child,
       ),
     );
   }
