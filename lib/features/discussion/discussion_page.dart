@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -28,6 +30,18 @@ part 'widgets/quick_jump_sheet.dart';
 part 'widgets/warning_banner.dart';
 
 /// 帖子详情页：标题 + 楼层列表。
+///
+/// 列表用「中心锚点」结构（[CustomScrollView.center]）承载：
+///
+/// - 内部按**楼层号**（而不是列表下标）定位每一项。向上补更早的回复时，
+///   新增内容只是往反向 sliver 的尾部追加，已渲染楼层的下标一个都不动。
+/// - 滚动偏移 0 永远对着锚点楼层。反向内容变多只会让 `minScrollExtent`
+///   变得更负，`pixels` 本身纹丝不动——所以「加载更早」不需要任何补偿
+///   计算，画面天生钉在原处。
+///
+/// 旧实现用普通 ListView + 前后插入 + 事后补偿，先后试过 maxScrollExtent
+/// 差值和实测锚点位移，两者都会在大量插入时失真（前者实测外推值从
+/// 10624 跳到 391201，后者算出 NaN）。换成这个结构后，补偿逻辑整段消失。
 class DiscussionPage extends StatefulWidget {
   const DiscussionPage({
     Key? key,
@@ -39,7 +53,7 @@ class DiscussionPage extends StatefulWidget {
   final String discussionId;
   final String initialTitle;
 
-  /// 进入后自动定位到的楼层号（如来自通知）。
+  /// 进入后自动定位到的楼层号（如来自通知、引用跳转）。
   final int? initialPostNumber;
 
   @override
@@ -47,9 +61,23 @@ class DiscussionPage extends StatefulWidget {
 }
 
 class _DiscussionPageState extends State<DiscussionPage> {
-  final List<Post> _posts = [];
-  final ScrollController _scroll = ScrollController();
+  /// 已加载的楼层，键是楼层号。用楼层号而不是下标，是整套滚动稳定性的
+  /// 地基：向前补内容时下标会整体平移，楼层号不会。
+  final Map<int, Post> _byNumber = {};
   final Map<int, GlobalKey> _keys = {};
+  final ScrollController _scroll = ScrollController();
+
+  /// 楼层号升序缓存，`_byNumber` 变化时置空。
+  List<int>? _order;
+
+  /// 中心锚点楼层号：偏移 0 时贴着视口顶部的那一层。
+  int _anchor = 0;
+
+  /// 中心 sliver 的键。`CustomScrollView.center` 必须拿到某个 sliver 的 Key。
+  static const Key _centerKey = ValueKey('stream-center');
+
+  int _minNumber = 0;
+  int _maxNumber = 0;
 
   Discussion? _discussion;
   String _title = '';
@@ -60,9 +88,11 @@ class _DiscussionPageState extends State<DiscussionPage> {
   bool _hasMoreBefore = false;
   String? _error;
   int? _highlightFloor;
+
+  /// 当前视口顶部所在的楼层，供快速跳转面板显示进度。
   int _currentFloor = 0;
 
-  /// 正文大标题滚出视口后，顶栏才浮现标题，避免顶部标题重复。
+  /// 正文大标题滚出视口后，顶栏才浮现标题。
   bool _showAppBarTitle = false;
 
   List<Reaction> _reactions = const [];
@@ -70,107 +100,47 @@ class _DiscussionPageState extends State<DiscussionPage> {
   final Set<String> _pendingReact = {};
   final Set<String> _pendingDelete = {};
 
-  /// 是否已完成首次进入时的阅读进度恢复（避免回复后刷新时又跳走）。
-  bool _didInitialRestore = false;
-
-  /// 上次持久化阅读进度的时间（节流用）。
-  DateTime? _lastProgressSave;
-
   /// 服务端已确认的阅读楼层（Flarum 的 `lastReadPostNumber`）。
   int _serverReadFloor = 0;
 
-  /// 读到过的最深楼层。进度只前进不后退，与论坛 Web 端一致：
-  /// 向上翻回去再退出，不会把「已读到第几楼」改小。
+  /// 读到过的最深楼层。进度只前进不后退，与网页端一致。
   int _maxReadFloor = 0;
 
-  /// 上次向服务端同步进度的时刻（节流用，写接口比写盘贵得多）。
+  DateTime? _lastProgressSave;
   DateTime? _lastServerSync;
 
-  /// 当前会话能否把进度写到服务端；游客只能存本地。
+  /// 游客不能写服务端进度（Flarum 的 `assertRegistered` 会直接 403）。
   bool _canSyncProgress = false;
 
-  /// 当前用户对该主题的关注方式：null / follow / ignore。
   String? _subscription;
   bool _savingSubscription = false;
 
-  /// 上次追踪视口楼层的时刻。
-  ///
-  /// `_updateCurrentFloor` 要对每个已渲染楼层做一次全局坐标换算，长贴里
-  /// 有几百层，跟着每个滚动事件跑就是白白吃帧；150ms 一次足够定位进度。
-  DateTime _lastFloorCheck = DateTime.fromMillisecondsSinceEpoch(0);
+  /// 滚动位置计算防抖，对齐网页端 PostStream 的 100ms。
+  Timer? _positionDebounce;
 
-  /// 楼层号升序缓存。滚动事件里每次 `keys.toList()..sort()` 是纯浪费。
-  List<int>? _floorOrder;
-
-  /// 上一帧的滚动位置，用来识别「非手势」造成的位移。
-  ///
-  /// 用户手指滑动时偏移每帧只变一点；而 `jumpTo`、分页补偿、列表被整棵
-  /// 换掉造成的偏移会在一帧里跨很大距离——用户说的「一直复位」就是它。
-  double _lastScrollPixels = 0;
-
-  /// 程序自己主动定位（jumpTo）时置位，避免把主动跳转误记成异常位移。
-  bool _expectingJump = false;
-
-  /// `_load()` 是否已经成功跑过至少一次。
-  ///
-  /// 不能用 `_posts.isEmpty` 判断「是不是首次加载」——`_ensureFloorLoaded`
-  /// 换页时会先 clear() 再 addAll()，中间那一瞬 `_posts` 是空的；如果此时
-  /// 恰好有刷新进来，就会误判成首次加载，把用户正在看的一整段楼层换成
-  /// 另一段（日志里「楼层 1-21」18 秒后变成「楼层 148-187」就是这么来的）。
-  bool _loadDone = false;
-
-  /// 上一帧的列表总高度与楼层数，用来发现「数据没变但内容被顶走」。
-  double _lastMaxExtent = 0;
-  int _lastPostCount = 0;
-
-  /// 首次加载并完成定位之前，禁止自动补前文。
-  ///
-  /// 刚进页面时 pixels 天然是 0，若不加这个开关，一进页面就会立刻触发
-  /// 「加载更早」，把用户正在等待的首屏顶掉。
-  bool _initialPositioned = false;
-
-  /// 自动补前文失败后的冷却截止时间，避免停在顶部时每帧重试。
+  /// 自动补前文的最小间隔，防止一次上滑连触三次把列表顶飞。
   DateTime _earlierCooldownUntil = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// 首屏锚点是否已落位。落位前一律不做自动补前文。
+  bool _anchored = false;
+
+  /// 上一次的滚动偏移，仅用于诊断日志。
+  double _lastPixels = 0;
 
   @override
   void initState() {
     super.initState();
     _title = widget.initialTitle;
     _scroll.addListener(_onScroll);
-    // 记录页面实例的建立。配合 dispose 的日志，能直接看出「复位」到底是
-    // 滚动位置被改，还是整个页面被销毁重建——这两者现象相似但修法完全
-    // 不同，之前就是在这里分不清而绕了远路。
     AppLogger.instance.i(
       'discussion_page',
       '页面创建 #$hashCode',
       detail: 'discussion=${widget.discussionId} '
           'initialPost=${widget.initialPostNumber ?? "-"}',
     );
-    _load();
+    _bootstrap();
     _loadReactions();
     _loadTags();
-  }
-
-  Future<void> _loadReactions() async {
-    try {
-      final list = await ForumService.instance.getReactions();
-      if (mounted) setState(() => _reactions = list);
-    } catch (e, s) {
-      AppLogger.instance.swallow('discussion_page', '_loadReactions', e, s);
-      // 表情列表加载失败不影响主体。
-    }
-  }
-
-  /// 拉取全部标签，填充全局标签名称缓存，供「修改板块」等系统信息
-  /// 解析出真实的中文板块名（事件帖子的响应本身不含标签对象）。
-  Future<void> _loadTags() async {
-    try {
-      await ForumService.instance.getTags();
-      if (mounted) setState(() {});
-    } catch (e, s) {
-      AppLogger.instance.swallow('discussion_page', '_loadTags', e, s);
-      // 标签缓存失败不影响主体。
-    }
   }
 
   @override
@@ -181,13 +151,12 @@ class _DiscussionPageState extends State<DiscussionPage> {
 
   @override
   void dispose() {
-    // 记录最终阅读位置：本地强制写盘跳过节流，服务端再补一次，
-    // 避免「刚看完就退出」的那一段进度丢掉。
+    _positionDebounce?.cancel();
     AppLogger.instance.i(
       'discussion_page',
       '页面销毁 #$hashCode',
       detail: 'maxRead=$_maxReadFloor floor=$_currentFloor '
-          'posts=${_posts.length}',
+          'posts=${_byNumber.length}',
     );
     _persistProgress(_maxReadFloor, force: true);
     _syncServerProgress(_maxReadFloor, force: true);
@@ -195,14 +164,485 @@ class _DiscussionPageState extends State<DiscussionPage> {
     super.dispose();
   }
 
-  String get _progressKey => '${AppConfig.kReadProgressPrefix}${widget.discussionId}';
+  // ---------------------------------------------------------------------
+  // 数据
+  // ---------------------------------------------------------------------
 
-  /// 把进度写到服务端（Flarum 的 `lastReadPostNumber`）。
+  String get _progressKey =>
+      '${AppConfig.kReadProgressPrefix}${widget.discussionId}';
+
+  int get _totalFloors {
+    final d = _discussion;
+    if (d != null && d.lastPostNumber > 0) return d.lastPostNumber;
+    return _maxNumber;
+  }
+
+  List<int> get _sortedNumbers {
+    final cached = _order;
+    if (cached != null) return cached;
+    return _order = _byNumber.keys.toList()..sort();
+  }
+
+  Post? _postForFloor(int floor) => _byNumber[floor];
+
+  void _recomputeBounds() {
+    if (_byNumber.isEmpty) {
+      _minNumber = 0;
+      _maxNumber = 0;
+      return;
+    }
+    var lo = 1 << 30;
+    var hi = 0;
+    for (final n in _byNumber.keys) {
+      if (n < lo) lo = n;
+      if (n > hi) hi = n;
+    }
+    _minNumber = lo;
+    _maxNumber = hi;
+  }
+
+  /// 首次加载。目标楼层按网页端口径：`min(总楼层, 已读楼层 + 1)`。
   ///
-  /// 节流 5 秒 + 只提交更大的楼层：滚动时每帧都发请求既没必要，也会让
-  /// 长贴的滚动被网络抖动带出卡顿。失败就回退标记，下次滚动再试。
+  /// 网页端在 `DiscussionListItem.tsx` 里就是
+  /// `jumpTo = Math.min(lastPostNumber, (lastReadPostNumber || 0) + 1)`，
+  /// 即落在「已读的下一层」，不是已读那一层本身。
+  Future<void> _bootstrap() async {
+    try {
+      final results = await Future.wait([
+        ForumService.instance.getDiscussion(widget.discussionId),
+        SharedPreferences.getInstance(),
+      ]);
+      if (!mounted) return;
+      final discussion = results[0] as Discussion;
+      final prefs = results[1] as SharedPreferences;
+      final total = discussion.lastPostNumber;
+      final server = discussion.lastReadPostNumber;
+      _serverReadFloor = server;
+      _subscription = discussion.subscription;
+      final local = prefs.getInt(_progressKey) ?? 0;
+      // 服务端是权威值；本地值可能更新（刚读完但同步请求失败），取较大者。
+      final saved = local > server ? local : server;
+      _maxReadFloor = saved;
+
+      var target = 1;
+      final explicit = widget.initialPostNumber ?? 0;
+      if (explicit > 0) {
+        target = explicit;
+      } else if (saved > 0) {
+        target = saved + 1;
+      }
+      if (total > 0 && target > total) target = total;
+      if (target < 1) target = 1;
+
+      final posts = await ForumService.instance
+          .getPostsNear(widget.discussionId, target, limit: 40);
+      if (!mounted) return;
+      _applySegment(discussion, posts, target);
+      _anchored = true;
+      if (target > 1) _highlightFloor = target;
+      // 必须先结束 loading：占位状态下列表还没挂到 controller 上，
+      // 此刻去归零偏移会直接被 `hasClients` 挡掉，落点就失效了。
+      if (mounted) setState(() => _loading = false);
+      // 落在第 1 楼时页头（标题 / 板块 / 作者）在锚点上方，要把偏移推到
+      // 列表最顶端才能看见它；落在中间楼层时锚点贴住视口顶部即可。
+      await _resetScrollToAnchor(showHeader: _anchor <= 1);
+      // 等一帧再做首次进度计算，此时楼层已有真实高度。
+      _schedulePositionCalc();
+      AppLogger.instance.i(
+        'discussion_page',
+        '首屏落位',
+        detail: 'target=$target total=$total 已加载 $_minNumber-$_maxNumber '
+            '共 ${_byNumber.length} 层 '
+            'hasMoreBefore=$_hasMoreBefore hasMoreAfter=$_hasMoreAfter',
+      );
+    } catch (e, s) {
+      AppLogger.instance.e('discussion_page', '帖子加载失败',
+          error: e, stack: s);
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  /// 用一段楼层重建整条列表，并把锚点设在 [anchor] 上。
+  void _applySegment(Discussion discussion, List<Post> raw, int anchor) {
+    final visible = raw.where((p) => !p.isHiddenPost).toList()
+      ..sort((a, b) => (a.number ?? 0).compareTo(b.number ?? 0));
+    final total = discussion.lastPostNumber;
+    _discussion = discussion;
+    if (discussion.title.isNotEmpty) _title = discussion.title;
+    _byNumber.clear();
+    _keys.clear();
+    _order = null;
+    for (final p in visible) {
+      final n = p.number;
+      if (n != null) _byNumber[n] = p;
+    }
+    _recomputeBounds();
+    _anchor = _byNumber.containsKey(anchor)
+        ? anchor
+        : (_minNumber > 0 ? _minNumber : 1);
+    _hasMoreBefore = _minNumber > 1;
+    _hasMoreAfter = total > 0 ? _maxNumber < total : visible.length >= 20;
+    _error = null;
+    _loadingMore = false;
+    _loadingEarlier = false;
+    if (mounted) setState(() {});
+  }
+
+  /// 把滚动偏移归零，让锚点楼层贴住视口顶部。
+  ///
+  /// 重新锚定（跳转、换段）后旧的偏移指向的是上一段内容，必须清掉，
+  /// 否则会落在新段的随机位置。
+  Future<void> _resetScrollToAnchor({bool showHeader = false}) async {
+    if (!mounted) return;
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || !_scroll.hasClients) return;
+    final pos = _scroll.position;
+    final want = showHeader ? pos.minScrollExtent : 0.0;
+    final target = want.clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    if (pos.pixels != target) {
+      pos.jumpTo(target);
+    }
+    _lastPixels = target;
+  }
+
+  /// 静默刷新：只更新讨论元信息、就地替换同号楼层，绝不重建列表。
+  ///
+  /// 回复完成、下拉刷新都会走这里。旧实现在这条路径上 clear() + addAll()，
+  /// 等于把整段楼层换掉，滚动位置随之丢失——这正是「回了条消息回来就被
+  /// 扔回第一页」的直接原因。
+  Future<void> _refresh() async {
+    if (_anchor <= 0) return _bootstrap();
+    try {
+      final discussion =
+          await ForumService.instance.getDiscussion(widget.discussionId);
+      if (!mounted) return;
+      final posts = await ForumService.instance
+          .getPostsNear(widget.discussionId, _anchor, limit: 40);
+      if (!mounted) return;
+      _subscription = discussion.subscription;
+      _serverReadFloor = discussion.lastReadPostNumber;
+      for (final p in posts) {
+        final n = p.number;
+        if (n == null || n < _minNumber || n > _maxNumber) continue;
+        if (p.isHiddenPost) {
+          _byNumber.remove(n);
+        } else {
+          _byNumber[n] = p;
+        }
+      }
+      _order = null;
+      _recomputeBounds();
+      final total = discussion.lastPostNumber;
+      // 锚点楼层如果被删掉了，就近重新落位。
+      final anchorLost =
+          !_byNumber.containsKey(_anchor) && _byNumber.isNotEmpty;
+      if (anchorLost) _anchor = _minNumber;
+      setState(() {
+        _discussion = discussion;
+        if (discussion.title.isNotEmpty) _title = discussion.title;
+        _hasMoreBefore = _minNumber > 1;
+        _hasMoreAfter = total > 0 ? _maxNumber < total : _hasMoreAfter;
+        _error = null;
+      });
+      // 必须等这次重建落地后再归零：否则量的是旧布局的位置。
+      if (anchorLost) await _resetScrollToAnchor(showHeader: _anchor <= 1);
+      AppLogger.instance.i(
+        'discussion_page',
+        '后台刷新完成（未重建列表）',
+        detail: 'anchor=$_anchor 已加载 $_minNumber-$_maxNumber '
+            'pixels=${_scroll.hasClients ? _scroll.position.pixels.toStringAsFixed(0) : "-"}',
+      );
+    } catch (e, s) {
+      AppLogger.instance.swallow('discussion_page', '_refresh', e, s);
+    }
+  }
+
+  /// 跳到指定楼层：以目标为中心重新取一段，并把锚点设到它上面。
+  ///
+  /// 不再做「估算层高 → jumpTo → ensureVisible 收口」那一套。估算值会随
+  /// 懒构建不断漂移，每一轮都算出不同的目标，表现出来就是页面自己往下蹦。
+  /// 重新锚定是一次性的、确定性的。
+  Future<void> _jumpTo(int number) async {
+    final total = _totalFloors;
+    var target = number;
+    if (total > 0) target = target.clamp(1, total);
+    if (target < 1) return;
+    if (_byNumber.containsKey(target) && target == _anchor) {
+      // 已经锚在这一层，只是用户滑走了：把视图拉回锚点即可。
+      await _resetScrollToAnchor(showHeader: target <= 1);
+      return;
+    }
+
+    // 目标已在当前段内：只需改锚点，不必再请求网络。
+    if (_byNumber.containsKey(target)) {
+      _anchor = target;
+      setState(() {});
+      _highlightFloor = target;
+      await _resetScrollToAnchor(showHeader: target <= 1);
+      _schedulePositionCalc();
+      _clearHighlightLater(target);
+      return;
+    }
+
+    try {
+      final posts = await ForumService.instance
+          .getPostsNear(widget.discussionId, target, limit: 40);
+      if (!mounted) return;
+      final d = _discussion;
+      if (d == null) return;
+      _applySegment(d, posts, target);
+      await _resetScrollToAnchor(showHeader: _anchor <= 1);
+      _highlightFloor = target;
+      if (mounted) setState(() {});
+      _schedulePositionCalc();
+      _clearHighlightLater(target);
+    } catch (e, s) {
+      AppLogger.instance.swallow('discussion_page', '_jumpTo', e, s);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('无法跳转到该楼层')),
+        );
+      }
+    }
+  }
+
+  void _clearHighlightLater(int number) {
+    Future.delayed(const Duration(milliseconds: 2500), () {
+      if (mounted && _highlightFloor == number) {
+        setState(() => _highlightFloor = null);
+      }
+    });
+  }
+
+  /// 楼层引用跳转。
+  Future<void> _jumpToFloor(String discussionId, int number) async {
+    if (number <= 0) return;
+    if (discussionId != widget.discussionId) {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => DiscussionPage(
+            discussionId: discussionId,
+            initialPostNumber: number,
+          ),
+        ),
+      );
+      return;
+    }
+    await _jumpTo(number);
+  }
+
+  // ---------------------------------------------------------------------
+  // 分页
+  // ---------------------------------------------------------------------
+
+  Future<void> _loadMore() async {
+    if (_loading || _loadingMore || !_hasMoreAfter || _byNumber.isEmpty) return;
+    _loadingMore = true;
+    final from = _maxNumber;
+    try {
+      final posts = await ForumService.instance
+          .getPostsNear(widget.discussionId, from + 20, limit: 40);
+      if (!mounted) return;
+      final fresh = posts
+          .where((p) => (p.number ?? 0) > from && !p.isHiddenPost)
+          .toList();
+      final total = _totalFloors;
+      setState(() {
+        for (final p in fresh) {
+          final n = p.number;
+          if (n != null) _byNumber[n] = p;
+        }
+        _order = null;
+        _recomputeBounds();
+        _hasMoreAfter =
+            fresh.isNotEmpty && (total > 0 ? _maxNumber < total : true);
+        _loadingMore = false;
+      });
+      AppLogger.instance.debug(
+        'discussion_page',
+        '加载更多：$from → $_maxNumber（+${fresh.length} 层）',
+      );
+      _schedulePositionCalc();
+    } catch (e, s) {
+      AppLogger.instance.swallow('discussion_page', '_loadMore', e, s);
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
+  /// 向上补更早的楼层。
+  ///
+  /// 新楼层被追加到反向 sliver 的尾部（离锚点更远的那一端），已渲染楼层
+  /// 的下标不变，`pixels` 也不变——画面完全不动。这正是网页端 anchorScroll
+  /// 想要达到的效果，只是这里由布局结构天然保证，不需要事后再修位置。
+  Future<void> _loadEarlier() async {
+    if (_loading || _loadingEarlier || !_hasMoreBefore || _byNumber.isEmpty) {
+      return;
+    }
+    final from = _minNumber;
+    if (from <= 1) {
+      if (mounted) setState(() => _hasMoreBefore = false);
+      return;
+    }
+    _loadingEarlier = true;
+    _earlierCooldownUntil = DateTime.now().add(const Duration(seconds: 2));
+    final beforePixels = _scroll.hasClients ? _scroll.position.pixels : 0.0;
+    try {
+      final near = (from - 20).clamp(1, from - 1);
+      final posts = await ForumService.instance
+          .getPostsNear(widget.discussionId, near, limit: 40);
+      if (!mounted) return;
+      final fresh = posts
+          .where((p) => (p.number ?? 0) < from && !p.isHiddenPost)
+          .toList();
+      setState(() {
+        for (final p in fresh) {
+          final n = p.number;
+          if (n != null) _byNumber[n] = p;
+        }
+        _order = null;
+        _recomputeBounds();
+        _hasMoreBefore = fresh.isNotEmpty && _minNumber > 1;
+        _loadingEarlier = false;
+      });
+      AppLogger.instance.i(
+        'scroll',
+        '前文插入：$from → $_minNumber',
+        detail: '插入 ${fresh.length} 层',
+      );
+      // 漂移要在这一帧重建落地之后量，否则量到的还是插入前的旧布局，
+      // 恒等于 0，等于没测。
+      await WidgetsBinding.instance.endOfFrame;
+      if (mounted && _scroll.hasClients) {
+        final drift = (_scroll.position.pixels - beforePixels).abs();
+        if (drift > 1) {
+          AppLogger.instance.w(
+            'scroll',
+            '前文插入后偏移漂移 ${drift.toStringAsFixed(1)}px',
+            detail: 'pixels=${_scroll.position.pixels.toStringAsFixed(0)} '
+                'min=${_scroll.position.minScrollExtent.toStringAsFixed(0)} '
+                'anchor=$_anchor',
+          );
+        } else {
+          AppLogger.instance.debug('scroll', '前文插入：偏移未动（符合预期）');
+        }
+      }
+      _schedulePositionCalc();
+    } catch (e, s) {
+      AppLogger.instance.swallow('discussion_page', '_loadEarlier', e, s);
+      if (mounted) {
+        setState(() {
+          _loadingEarlier = false;
+          _earlierCooldownUntil =
+              DateTime.now().add(const Duration(seconds: 8));
+        });
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // 滚动与阅读进度
+  // ---------------------------------------------------------------------
+
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    final pos = _scroll.position;
+    final pixels = pos.pixels;
+
+    // 诊断：只记「程序自己动了位置」的证据。手势 fling 一帧约 130px 属正常，
+    // 超过 400px 的一帧位移只可能来自列表被重建。
+    final delta = pixels - _lastPixels;
+    _lastPixels = pixels;
+    if (delta.abs() > 400) {
+      AppLogger.instance.w(
+        'scroll',
+        '异常位移 ${delta.toStringAsFixed(0)}px',
+        detail: 'pixels=${pixels.toStringAsFixed(0)} '
+            'min=${pos.minScrollExtent.toStringAsFixed(0)} '
+            'max=${pos.maxScrollExtent.toStringAsFixed(0)} '
+            'anchor=$_anchor posts=${_byNumber.length} '
+            'activity=${pos.isScrollingNotifier.value ? "滚动中" : "静止"}',
+      );
+    }
+
+    // 300px 预取距离，对齐网页端的 loadAheadDistance。
+    if (pos.maxScrollExtent > 0 && pixels >= pos.maxScrollExtent - 300) {
+      _loadMore();
+    }
+    if (_hasMoreBefore &&
+        _anchored &&
+        !_loadingEarlier &&
+        !_loading &&
+        DateTime.now().isAfter(_earlierCooldownUntil) &&
+        pixels <= pos.minScrollExtent + 300) {
+      _loadEarlier();
+    }
+
+    final shouldShow = _anchor > 1 || pixels > 180;
+    if (shouldShow != _showAppBarTitle && mounted) {
+      setState(() => _showAppBarTitle = shouldShow);
+    }
+
+    // 网页端在滚动里 100ms 防抖后再算阅读位置；这里照做，避免每帧遍历
+    // 所有已渲染楼层做全局坐标换算。
+    _positionDebounce?.cancel();
+    _positionDebounce =
+        Timer(const Duration(milliseconds: 100), _calculatePosition);
+  }
+
+  /// 计算当前阅读位置。
+  ///
+  /// 口径对齐网页端 PostStream.calculatePosition 的 `endNumber`：以**视口
+  /// 底边**为界，取最后一层已经实质可见的楼层。旧实现用「视口中心线」，
+  /// 短帖的最后几层永远够不到中心线，读完了也记不成已读。
+  void _calculatePosition() {
+    if (!mounted || !_scroll.hasClients || _byNumber.isEmpty) return;
+    final pos = _scroll.position;
+    final viewport = pos.context.storageContext.findRenderObject();
+    if (viewport is! RenderBox || !viewport.attached) return;
+    final viewportTop = viewport.localToGlobal(Offset.zero).dy;
+    final bottomLine = viewportTop + viewport.size.height - 40;
+
+    var topFloor = 0;
+    var bottomFloor = 0;
+    for (final n in _sortedNumbers) {
+      final box = _keys[n]?.currentContext?.findRenderObject();
+      if (box is! RenderBox || !box.attached || !box.hasSize) continue;
+      final top = box.localToGlobal(Offset.zero).dy;
+      if (top <= viewportTop + 1) {
+        topFloor = n;
+      }
+      if (top <= bottomLine) {
+        bottomFloor = n;
+      }
+    }
+
+    if (topFloor > 0 && topFloor != _currentFloor) {
+      // 不 setState：楼层变化在滚动时极频繁，重建整页会让每个可见楼层
+      // 重新解析一遍正文 HTML，正是长文滚动卡顿的来源。
+      _currentFloor = topFloor;
+    }
+    if (bottomFloor > _maxReadFloor) {
+      _maxReadFloor = bottomFloor;
+      _persistProgress(bottomFloor);
+      _syncServerProgress(bottomFloor);
+    }
+  }
+
+  void _schedulePositionCalc() {
+    _positionDebounce?.cancel();
+    _positionDebounce =
+        Timer(const Duration(milliseconds: 120), _calculatePosition);
+  }
+
+  /// 把进度写到服务端。只提交更大的楼层，游客不发，加载中不发。
   void _syncServerProgress(int floor, {bool force = false}) {
-    if (!_canSyncProgress || floor <= 1 || floor <= _serverReadFloor) return;
+    if (!_canSyncProgress) return;
+    if (floor <= 1 || floor <= _serverReadFloor) return;
+    if (_loading || _loadingEarlier || _loadingMore) return;
     final now = DateTime.now();
     if (!force &&
         _lastServerSync != null &&
@@ -215,12 +655,10 @@ class _DiscussionPageState extends State<DiscussionPage> {
     ForumService.instance
         .saveReadProgress(widget.discussionId, floor)
         .catchError((Object _) {
-      // 同步失败不影响阅读，回退后下次滚动会重新提交这一段。
       if (_serverReadFloor == floor) _serverReadFloor = previous;
     });
   }
 
-  /// 持久化阅读进度（节流：楼层变化且距上次保存 >1.5s 才写盘）。
   Future<void> _persistProgress(int floor, {bool force = false}) async {
     if (floor <= 0) return;
     final now = DateTime.now();
@@ -235,629 +673,33 @@ class _DiscussionPageState extends State<DiscussionPage> {
       await prefs.setInt(_progressKey, floor);
     } catch (e, s) {
       AppLogger.instance.swallow('discussion_page', '_persistProgress', e, s);
-      // 忽略写盘失败。
     }
   }
 
-  void _onScroll() {
-    if (!_scroll.hasClients) return;
-    final position = _scroll.position;
-    final pixels = position.pixels;
+  // ---------------------------------------------------------------------
+  // 表情 / 投票 / 其它交互
+  // ---------------------------------------------------------------------
 
-    // 诊断：只认「程序自己动了位置」，不认手势。
-    //
-    // 阈值不能按像素绝对值定：快速甩动（fling）时 8000px/s ÷ 60fps ≈ 133px
-    // 一帧，完全正常，之前 120px 的阈值把正常惯性全记成了告警。
-    // 真正有诊断价值的是 idle/ballistic 状态下位置的突变——那才是列表被
-    // 重建、总高度重算把内容顶走的证据。
-    final delta = pixels - _lastScrollPixels;
-    _lastScrollPixels = pixels;
-    final activity = position.activity.runtimeType.toString();
-    final userDriven =
-        activity == 'DragScrollActivity' || activity == 'BallisticScrollActivity';
-    // 诊断必须覆盖手势期间。
-    //
-    // 旧条件要求 !userDriven，而「向上滑一下被弹回」恰恰发生在
-    // BallisticScrollActivity 里——正是被排除的那一类，于是最该被
-    // 记录的现象一条日志都没留下。
-    //
-    // 手势期间无法从 ScrollActivity 基类拿到速度（velocity 只在子类上），
-    // 用固定阈值：正常 fling 一帧约 130px 以内，突跳会明显超过 200。
-    final threshold = userDriven ? 200.0 : 120.0;
-    if (delta.abs() > threshold && !_expectingJump) {
-      AppLogger.instance.w(
-        'scroll',
-        userDriven ? '手势期突跳 ${delta.toStringAsFixed(0)}px'
-                   : '空闲态位移 ${delta.toStringAsFixed(0)}px',
-        detail: 'pixels=${pixels.toStringAsFixed(0)} '
-            'max=${position.maxScrollExtent.toStringAsFixed(0)} '
-            'posts=${_posts.length} '
-            'first=${_posts.isNotEmpty ? _posts.first.number : "-"} '
-            'floor=$_currentFloor '
-            'activity=$activity',
-      );
-    }
-    _expectingJump = false;
-
-    // 总高度在数据没变的情况下突然缩小，是「列表把内容顶走」的铁证。
-    // 正常惰性构建会让 max 缓慢增长，缩水只可能来自重建或估算漂移。
-    final maxExtent = position.maxScrollExtent;
-    if (_lastMaxExtent > 0 &&
-        maxExtent < _lastMaxExtent - 400 &&
-        _posts.length == _lastPostCount) {
-      AppLogger.instance.w(
-        'scroll',
-        '列表总高度缩水 ${(_lastMaxExtent - maxExtent).toStringAsFixed(0)}px',
-        detail: 'max $_lastMaxExtent → $maxExtent '
-            'posts=${_posts.length}（未变）'
-            'first=${_posts.isNotEmpty ? _posts.first.number : "-"} '
-            'activity=$activity '
-            'hasMoreBefore=$_hasMoreBefore',
-      );
-    }
-    _lastMaxExtent = maxExtent;
-    _lastPostCount = _posts.length;
-
-    if (pixels >= position.maxScrollExtent - 400) {
-      _loadMore();
-    }
-    // 滚到接近顶部时自动补前文，向上浏览不再需要手动点。
-    //
-    // 之前不敢自动加载，是因为旧补偿拿 maxScrollExtent 的差值当补偿量：
-    // 网络往返期间用户往往已经继续上滑了几百像素，那段位移会被一起抹掉，
-    // 表现为「往上滑一下又被弹回原处，像被卡住」。
-    //
-    // 现在补偿改成实测锚点——记录插入前第一层楼的屏幕位置，插入后同一层
-    // 楼位移多少就把 pixels 反向修多少。它只抵消新内容撑开的高度，用户
-    // 在这期间滑动的距离原样保留，所以滚动途中自动加载是安全的。
-    //
-    // 提前 600px 触发：网络通常 2-3 秒，等滑到顶再请求必然空窗。
-    if (_hasMoreBefore &&
-        _initialPositioned &&
-        !_loadingEarlier &&
-        !_loading &&
-        _posts.isNotEmpty &&
-        DateTime.now().isAfter(_earlierCooldownUntil) &&
-        pixels < 600) {
-      _loadEarlier();
-    }
-    // 正文标题（约 180px 区域）滚出后顶栏才显示标题，消除顶部重复。
-    final shouldShow = pixels > 180;
-    if (shouldShow != _showAppBarTitle && mounted) {
-      setState(() => _showAppBarTitle = shouldShow);
-    }
-    _updateCurrentFloor();
-  }
-
-  /// 楼层号升序缓存，key 数量变化（翻页）时才重排。
-  List<int> get _sortedFloors {
-    final cached = _floorOrder;
-    if (cached != null &&
-        cached.length == _keys.length &&
-        (cached.isEmpty || _keys.containsKey(cached.first))) {
-      return cached;
-    }
-    return _floorOrder = _keys.keys.toList()..sort();
-  }
-
-  /// 追踪当前阅读进度所在的楼层（用于快速跳转面板显示 x / y 条）。
-  ///
-  /// 进度以「视口中心线」所在的楼层为准：中心线所在那一层才是用户真正在
-  /// 看的楼层。旧实现按「楼层顶部一露进视口底边」就算已读，会把只露出
-  /// 一个头的下一层提前记为已读，导致进度超前、退出重进时被带到更靠后的
-  /// 位置。例外：已经滚到页面底部时，页尾内容已全部露出，此时把最深的
-  /// 一层记为已读（否则中心线永远够不到短帖的最后几层，读不完）。
-  void _updateCurrentFloor() {
-    if (!_scroll.hasClients || !mounted) return;
-    final now = DateTime.now();
-    if (now.difference(_lastFloorCheck).inMilliseconds < 150) return;
-    _lastFloorCheck = now;
-    final position = _scroll.position;
-    final viewportDim = position.viewportDimension;
-    final viewportCtx = position.context.storageContext;
-    final viewportBox = viewportCtx.findRenderObject() as RenderBox?;
-    if (viewportBox == null || !viewportBox.attached) return;
-    final viewportTop = viewportBox.localToGlobal(Offset.zero).dy;
-
-    // 参考线：默认取视口中心；已贴底（内容不足一屏或已滚到最底）时取底边。
-    final atBottom = position.maxScrollExtent <= 0 ||
-        position.pixels >= position.maxScrollExtent - 1;
-    final referenceY =
-        viewportTop + (atBottom ? viewportDim : viewportDim / 2);
-
-    int? current;
-    int? deepest;
-    final numbers = _sortedFloors;
-    for (final n in numbers) {
-      final ctx = _keys[n]?.currentContext;
-      if (ctx == null) continue;
-      final box = ctx.findRenderObject() as RenderBox?;
-      if (box == null || !box.attached || !box.hasSize) continue;
-      final top = box.localToGlobal(Offset.zero).dy;
-      if (top <= referenceY) {
-        current ??= n;
-        deepest = n;
-      }
-    }
-    if (current != null && current != _currentFloor) {
-      // 只记录位置，不 setState：楼层变化在滚动时非常频繁，重建整页会让
-      // 每个可见楼层把正文 HTML 重新解析一遍，这正是长文滚动卡顿的来源。
-      _currentFloor = current;
-    }
-    if (deepest != null && deepest > _maxReadFloor) {
-      _maxReadFloor = deepest;
-      _persistProgress(deepest);
-      _syncServerProgress(deepest);
-    }
-  }
-
-  Future<void> _load() async {
-    // 只在「首次加载」时显示整页转圈。
-    //
-    // 旧实现无论如何都置 _loading = true，而 _buildBody 在 _loading 为真
-    // 时直接返回 Center(CircularProgressIndicator)，整个 ListView 被换掉，
-    // 滚动位置随之清零。回复完成返回、下拉刷新等场景都会走 _load()，于是
-    // 用户看到的就是「滑到中间、回了条消息、回来又被扔回第一楼」。
-    // 已有内容时改为后台静默刷新，列表保持挂载，位置自然不动。
-    // 用「跑过没有」而不是「列表空不空」判断：换页过程中列表会瞬时为空。
-    final firstLoad = !_loadDone;
-    AppLogger.instance.i(
-      'discussion_page',
-      firstLoad ? '_load 开始（首次）' : '_load 开始（静默刷新）',
-      detail: 'posts=${_posts.length} '
-          'first=${_posts.isNotEmpty ? _posts.first.number : "-"} '
-          'pixels=${_scroll.hasClients ? _scroll.position.pixels.toStringAsFixed(0) : "-"}',
-    );
-    if (firstLoad) {
-      setState(() {
-        _loading = true;
-        _error = null;
-      });
-    } else if (_error != null) {
-      setState(() => _error = null);
-    }
-    // 回复后刷新时，以当前已阅读的楼层段为锚点，避免跳回第一页。
-    final anchor =
-        _didInitialRestore && _posts.isNotEmpty ? _posts.first.number : null;
+  Future<void> _loadReactions() async {
     try {
-      final results = await Future.wait([
-        ForumService.instance.getDiscussion(widget.discussionId),
-        SharedPreferences.getInstance(),
-      ]);
-      final discussion = results[0] as Discussion;
-      final prefs = results[1] as SharedPreferences;
-      final total = discussion.lastPostNumber;
-      // 服务端进度是权威值：在网页端或别的设备读到第 30 楼，换到手机上
-      // 也要能从 30 楼接着读。本地值只做离线/游客兜底，可能比服务端新
-      // （刚读完但同步请求失败了），所以取两者较大者。
-      final server = discussion.lastReadPostNumber;
-      _serverReadFloor = server;
-      _subscription = discussion.subscription;
-      final local = prefs.getInt(_progressKey) ?? 0;
-      final saved = local > server ? local : server;
-      // 重新加载（如回复后刷新）时不能把已读位置改小。
-      if (saved > _maxReadFloor) _maxReadFloor = saved;
-
-      int? target;
-      if ((widget.initialPostNumber ?? 0) > 0) {
-        target = widget.initialPostNumber;
-      } else if (!_didInitialRestore && saved > 1) {
-        target = saved;
-      } else if (anchor != null && anchor > 1) {
-        target = anchor;
-      }
-      if (target != null && total > 0 && target > total) target = total;
-
-      // 需要定位到中间楼层时用 page[near] 直接取目标附近的一页，
-      // 既不要求从第一页顺序翻页，也能保证目标楼层马上可渲染。
-      List<Post> raw;
-      if (target != null && target > 1) {
-        raw = await ForumService.instance
-            .getPostsNear(widget.discussionId, target, limit: 40);
-      } else {
-        final page = await ForumService.instance
-            .getPosts(widget.discussionId, offset: 0);
-        raw = List<Post>.from(page.items);
-      }
-      if (!mounted) return;
-
-      raw.sort((a, b) => (a.number ?? 0).compareTo(b.number ?? 0));
-      final visible = raw.where((p) => !p.isHiddenPost).toList();
-      final firstN = visible.isNotEmpty ? (visible.first.number ?? 1) : 1;
-      final lastN =
-          visible.isNotEmpty ? (visible.last.number ?? total) : total;
-
-      if (firstLoad) {
-        setState(() {
-          _discussion = discussion;
-          _title = discussion.title.isNotEmpty ? discussion.title : _title;
-          // 过滤掉「已删除 / 未批准 / 空白残留」的楼层，避免显示已删除的评论。
-          _posts
-            ..clear()
-            ..addAll(visible);
-          _hasMoreBefore = firstN > 1;
-          _hasMoreAfter = total > 0 ? lastN < total : raw.length >= 20;
-          _loading = false;
-        });
-        _loadDone = true;
-      } else {
-        // 静默刷新：原地更新，不重建列表。
-        //
-        // 旧实现刷新时也会 clear() 后 addAll()，等于把整段楼层换掉：
-        // ListView 里所有项都是新对象，正在显示的内容全部重建，配合
-        // _hasMoreBefore 变化引起的 itemCount 平移，滚动位置就没了。
-        // 这里按「楼层号」就地替换，列表项的 key 与顺序都不变，
-        // 只有内容变了的楼层会重绘。
-        final byNumber = <int, Post>{
-          for (final p in visible)
-            if (p.number != null) p.number!: p,
-        };
-        final beforePixels =
-            _scroll.hasClients ? _scroll.position.pixels : 0.0;
-        var changed = false;
-        for (var i = 0; i < _posts.length; i++) {
-          final n = _posts[i].number;
-          final fresh = n == null ? null : byNumber[n];
-          if (fresh != null && fresh.id != _posts[i].id) {
-            _posts[i] = fresh;
-            changed = true;
-          }
-        }
-        if (changed ||
-            _discussion?.lastPostNumber != discussion.lastPostNumber) {
-          setState(() {
-            _discussion = discussion;
-            _title = discussion.title.isNotEmpty ? discussion.title : _title;
-          });
-        }
-        // 刷新期间用户可能还在滑动，位置若被挤动就补回去。
-        if (_scroll.hasClients) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted || !_scroll.hasClients) return;
-            final now = _scroll.position.pixels;
-            if ((now - beforePixels).abs() > 1) {
-              _expectingJump = true;
-              _scroll.jumpTo(beforePixels.clamp(
-                  0.0, _scroll.position.maxScrollExtent));
-            }
-          });
-        }
-      }
-      _didInitialRestore = true;
-
-      // 只有首次恢复阅读位置时才需要跳转；刷新时保持原地。
-      if (firstLoad && target != null && target > 1) {
-        await _jumpToFloor(widget.discussionId, target);
-      }
-      // 定位到此结束，之后才允许自动补前文。
-      _initialPositioned = true;
-      AppLogger.instance.i(
-        'discussion_page',
-        firstLoad ? '首次加载完成' : '后台刷新完成',
-        detail: '楼层 $firstN-$lastN / 共 $total，'
-            '已加载 ${_posts.length} 层，'
-            'target=${target ?? "-"} '
-            'hasMoreBefore=$_hasMoreBefore hasMoreAfter=$_hasMoreAfter',
-      );
-    } catch (e) {
-      if (!mounted) return;
-      AppLogger.instance.e(
-        'discussion_page',
-        '帖子加载失败',
-        error: e,
-      );
-      setState(() {
-        _error = e.toString();
-        _loading = false;
-      });
-    }
-  }
-
-  /// 向下加载更多楼层（以当前最后一楼为中心取下一页）。
-  Future<void> _loadMore() async {
-    if (_loading || _loadingMore || !_hasMoreAfter || _posts.isEmpty) return;
-    final last = _posts.last.number ?? 1;
-    final total = _totalFloors;
-    if (total > 0 && last >= total) {
-      setState(() => _hasMoreAfter = false);
-      return;
-    }
-    setState(() => _loadingMore = true);
-    try {
-      final near = total > 0 ? (last + 20).clamp(1, total) : last + 20;
-      final items = await ForumService.instance
-          .getPostsNear(widget.discussionId, near, limit: 40);
-      if (!mounted) return;
-      final fresh = items
-          .where((p) => (p.number ?? 0) > last && !p.isHiddenPost)
-          .toList()
-        ..sort((a, b) => (a.number ?? 0).compareTo(b.number ?? 0));
-      final newLast = fresh.isNotEmpty ? (fresh.last.number ?? last) : last;
-      AppLogger.instance.debug(
-        'discussion_page',
-        '加载更多：$last → $newLast（+${fresh.length} 层）',
-        detail: 'total=$total hasMoreAfter=$_hasMoreAfter',
-      );
-      setState(() {
-        _posts.addAll(fresh);
-        _hasMoreAfter =
-            fresh.isNotEmpty && (total > 0 ? newLast < total : true);
-        _loadingMore = false;
-      });
+      final list = await ForumService.instance.getReactions();
+      if (mounted) setState(() => _reactions = list);
     } catch (e, s) {
-      AppLogger.instance.swallow('discussion_page', '_loadMore', e, s);
-      if (!mounted) return;
-      setState(() => _loadingMore = false);
+      AppLogger.instance.swallow('discussion_page', '_loadReactions', e, s);
     }
   }
 
-  /// 向上加载更早的楼层（从中间楼层恢复阅读进度后补全前文）。
-  Future<void> _loadEarlier() async {
-    if (_loading || _loadingEarlier || !_hasMoreBefore || _posts.isEmpty) {
-      return;
-    }
-    final first = _posts.first.number ?? 1;
-    if (first <= 1) {
-      if (mounted) setState(() => _hasMoreBefore = false);
-      return;
-    }
-    setState(() => _loadingEarlier = true);
+  Future<void> _loadTags() async {
     try {
-      final near = (first - 20).clamp(1, first - 1);
-      final items = await ForumService.instance
-          .getPostsNear(widget.discussionId, near, limit: 40);
-      if (!mounted) return;
-      final fresh = items
-          .where((p) => (p.number ?? 0) < first && !p.isHiddenPost)
-          .toList()
-        ..sort((a, b) => (a.number ?? 0).compareTo(b.number ?? 0));
-      final beforePixels = _scroll.hasClients ? _scroll.position.pixels : 0.0;
-      // 记住「插入前第一层楼」在屏幕上的纵向位置。插入完成后用它的位移
-      // 反向补偿，画面里的内容就不会动。
-      final anchorNumber = _posts.isNotEmpty ? _posts.first.number : null;
-      double? anchorBeforeY;
-      if (anchorNumber != null) {
-        final box = _keys[anchorNumber]?.currentContext?.findRenderObject();
-        if (box is RenderBox && box.attached && box.hasSize) {
-          anchorBeforeY = box.localToGlobal(Offset.zero).dy;
-        }
-      }
-      final newFirst = fresh.isNotEmpty ? (fresh.first.number ?? first) : first;
-      AppLogger.instance.i(
-        'scroll',
-        '加载更早：取到 ${fresh.length} 层（$newFirst-$first）',
-        detail: 'posts=${_posts.length} hasMoreBefore=$_hasMoreBefore',
-      );
-      setState(() {
-        _posts.insertAll(0, fresh);
-        _hasMoreBefore = fresh.isNotEmpty && newFirst > 1;
-        _loadingEarlier = false;
-      });
-      // 顶部插入内容后要把画面钉在原处。
-      //
-      // 不要再拿 maxScrollExtent 的差值当补偿量：整条列表的总高度是 sliver
-      // 按已布局子项的平均高度外推出来的，插入 40 层后这个外推值会剧烈跳动
-      // （实测 10624 → 80064 都出现过），差值毫无意义，补偿完就被甩到别的
-      // 位置——用户看到的就是「点加载更早，人被抓到上面去」。
-      //
-      // 实测锚点最可靠：记录插入前第一层楼在屏幕上的 y，插入后同一层楼
-      // 位移了多少，就把 pixels 反向修多少。锚点没布局出来时（离屏太远）
-      // 不做补偿，宁可不动，也不要乱跳。
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !_scroll.hasClients || fresh.isEmpty) return;
-        final position = _scroll.position;
-        if (anchorBeforeY == null) {
-          AppLogger.instance.i(
-            'scroll',
-            '前文插入：锚点未布局，跳过补偿（before=${beforePixels.toStringAsFixed(0)}）',
-          );
-          return;
-        }
-        final anchorNow = anchorNumber == null
-            ? null
-            : _keys[anchorNumber]?.currentContext?.findRenderObject();
-        if (anchorNow is! RenderBox ||
-            !anchorNow.attached ||
-            !anchorNow.hasSize) {
-          AppLogger.instance.i('scroll', '前文插入：锚点插入后消失，跳过补偿');
-          return;
-        }
-        final delta = anchorNow.localToGlobal(Offset.zero).dy - anchorBeforeY;
-        if (delta.abs() < 1) return;
-        final target =
-            (position.pixels + delta).clamp(0.0, position.maxScrollExtent);
-        AppLogger.instance.i(
-          'scroll',
-          '前文插入补偿：锚点 #$anchorNumber 位移 ${delta.toStringAsFixed(0)}px '
-          'pixels ${position.pixels.toStringAsFixed(0)} → '
-          '${target.toStringAsFixed(0)}',
-        );
-        if ((target - position.pixels).abs() > 1) {
-          _expectingJump = true;
-          position.jumpTo(target);
-        }
-      });
+      await ForumService.instance.getTags();
+      if (mounted) setState(() {});
     } catch (e, s) {
-      AppLogger.instance.swallow('discussion_page', '_loadEarlier', e, s);
-      if (!mounted) return;
-      // 自动补前文失败后要冷却，否则用户停在顶部时每帧都会重试，
-      // 网络差的时候会打出一串失败请求。
-      setState(() {
-        _loadingEarlier = false;
-        _earlierCooldownUntil =
-            DateTime.now().add(const Duration(seconds: 8));
-      });
-    }
-  }
-
-  bool _hasFloor(int number) => _posts.any((p) => p.number == number);
-
-  /// 楼层引用跳转。
-  Future<void> _jumpToFloor(String discussionId, int number) async {
-    if (discussionId != widget.discussionId) {
-      // 跳转到其它帖子的楼层：打开新帖子并定位到该楼层。
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => DiscussionPage(
-            discussionId: discussionId,
-            initialPostNumber: number > 0 ? number : null,
-          ),
-        ),
-      );
-      return;
-    }
-    if (number <= 0) return;
-
-    await _ensureFloorLoaded(number);
-    if (!_hasFloor(number) || !mounted) return;
-
-    setState(() => _highlightFloor = number);
-    await _scrollToPost(number);
-
-    // 2.5 秒后取消高亮。
-    Future.delayed(const Duration(milliseconds: 2500), () {
-      if (mounted && _highlightFloor == number) {
-        setState(() => _highlightFloor = null);
-      }
-    });
-  }
-
-  /// 滚动定位到指定楼层。
-  ///
-  /// ListView 只会构建视口附近的项，目标楼层即使数据已加载也可能还没有
-  /// 对应的 RenderObject。进入帖子恢复阅读位置时，目标楼层还没构建，这里
-  /// 先按「目标楼层在已加载楼层里的位置 × 实测平均层高」一次性估算偏移并
-  /// jumpTo 过去，把目标楼层拉进构建范围，再靠 ensureVisible 精确对齐。
-  ///
-  /// 平均层高取「当前已布局楼层的实测高度」，而不是 `maxScrollExtent /
-  /// _posts.length`——后者会随着懒构建不断变大，估算值一路漂移，表现为
-  /// 恢复阅读位置时页面反复跳闪、像被卡住。
-  Future<void> _scrollToPost(int number, {bool instant = true}) async {
-    await WidgetsBinding.instance.endOfFrame;
-    // 估算式跳转只允许一次。
-    //
-    // 旧实现最多重试 24 次：每轮都按「index × 估算层高」重新 jumpTo，
-    // 而跳转本身会把新楼层拉进构建范围、改变总高度，下一轮算出的目标又
-    // 不一样——于是连续跳了十几次，用户看到的就是页面自己往下蹦。
-    // 目标楼层一旦有了 RenderObject 就立刻 ensureVisible 收口，不再估算。
-    var jumped = false;
-    for (var attempt = 0; attempt < 24; attempt++) {
-      if (!mounted) return;
-
-      final ctx = _keys[number]?.currentContext;
-      if (ctx != null) {
-        await Scrollable.ensureVisible(
-          ctx,
-          duration: instant ? Duration.zero : const Duration(milliseconds: 300),
-          curve: Curves.easeInOut,
-          alignment: 0.05,
-        );
-        return;
-      }
-
-      if (!_scroll.hasClients) {
-        await Future<void>.delayed(const Duration(milliseconds: 16));
-        continue;
-      }
-      // 已经估算跳过一次就只等构建，不再重复估算：重复估算正是抖动的来源。
-      if (jumped) {
-        await WidgetsBinding.instance.endOfFrame;
-        continue;
-      }
-      final pos = _scroll.position;
-
-      final index = _posts.indexWhere((p) => p.number == number);
-      double target;
-      if (index >= 0) {
-        // 头部（标题 + 板块 + 作者）约 150px，加上「加载更早」入口与
-        // 目标楼层前面已经加载出来的楼层。
-        final head = 150.0 + (_hasMoreBefore ? 48.0 : 0.0);
-        target = head + index * _averagePostHeight();
-      } else {
-        // 数据里没有该楼层（正常不会发生）：退化为按方向翻一屏。
-        target = pos.pixels + pos.viewportDimension * 0.85;
-      }
-      target = target.clamp(0.0, pos.maxScrollExtent);
-      if ((target - pos.pixels).abs() > 1) {
-        _expectingJump = true;
-        _scroll.jumpTo(target);
-        jumped = true;
-      }
-      await WidgetsBinding.instance.endOfFrame;
-    }
-  }
-
-  /// 当前已布局楼层的实测平均高度，用于估算目标楼层的滚动偏移。
-  /// 一条纯文本楼层的常见高度约 220，拿不到实测值时用它兜底。
-  double _averagePostHeight() {
-    double sum = 0;
-    int count = 0;
-    for (final n in _sortedFloors) {
-      final ctx = _keys[n]?.currentContext;
-      if (ctx == null) continue;
-      final box = ctx.findRenderObject() as RenderBox?;
-      if (box == null || !box.attached || !box.hasSize) continue;
-      sum += box.size.height;
-      count++;
-    }
-    return count > 0 ? (sum / count).clamp(60.0, 900.0) : 220.0;
-  }
-
-  /// 补载目标楼层（先向后、再向前），直到数据到位。
-  Future<void> _ensureFloorLoaded(int number) async {
-    if (_hasFloor(number)) return;
-
-    // 目标离当前段很远（快速跳转 / 引用跳转）：直接以目标为中心重建
-    // 楼层段，避免从上往下逐页请求几十次。
-    final lastLoaded = _posts.isNotEmpty ? (_posts.last.number ?? 0) : 0;
-    if (number > lastLoaded + 40) {
-      try {
-        final raw = await ForumService.instance
-            .getPostsNear(widget.discussionId, number, limit: 40);
-        if (!mounted) return;
-        raw.sort((a, b) => (a.number ?? 0).compareTo(b.number ?? 0));
-        final visible = raw.where((p) => !p.isHiddenPost).toList();
-        if (visible.isEmpty) return;
-        final total = _totalFloors;
-        setState(() {
-          _posts
-            ..clear()
-            ..addAll(visible);
-          _hasMoreBefore = (visible.first.number ?? 1) > 1;
-          _hasMoreAfter =
-              total > 0 ? (visible.last.number ?? total) < total : true;
-        });
-        await WidgetsBinding.instance.endOfFrame;
-        // 换了一整段楼层，旧的滚动偏移已经没有意义：它指向的是上一段
-        // 内容里的某个位置，落到新段上就是随机位置（日志里 pixels 从
-        // 8069 直接撞上 first=139 的新段）。这里回到顶部，由调用方
-        // 随后用 _scrollToPost 精确对齐到目标楼层。
-        if (mounted && _scroll.hasClients && _scroll.position.pixels > 0) {
-          _expectingJump = true;
-          _scroll.jumpTo(0);
-          await WidgetsBinding.instance.endOfFrame;
-        }
-      } catch (e, s) {
-        AppLogger.instance.swallow('discussion_page', '_ensureFloorLoaded', e, s);
-        // 失败时回退到顺序加载。
-      }
-      if (_hasFloor(number)) return;
-    }
-
-    var guard = 0;
-    while (!_hasFloor(number) && _hasMoreAfter && guard < 80) {
-      await _loadMore();
-      guard++;
-    }
-    guard = 0;
-    while (!_hasFloor(number) && _hasMoreBefore && guard < 80) {
-      await _loadEarlier();
-      guard++;
+      AppLogger.instance.swallow('discussion_page', '_loadTags', e, s);
     }
   }
 
   void _copyLink({int? postNumber}) {
-    final base = AppConfig.baseUrl;
+    const base = AppConfig.baseUrl;
     final url = postNumber == null
         ? '$base/d/${widget.discussionId}'
         : '$base/d/${widget.discussionId}/$postNumber';
@@ -867,7 +709,6 @@ class _DiscussionPageState extends State<DiscussionPage> {
     );
   }
 
-  /// 用外部浏览器打开当前帖子。
   Future<void> _openInBrowser() async {
     final uri = Uri.tryParse('${AppConfig.baseUrl}/d/${widget.discussionId}');
     if (uri == null) return;
@@ -883,20 +724,6 @@ class _DiscussionPageState extends State<DiscussionPage> {
     }
   }
 
-  int get _totalFloors {
-    final d = _discussion;
-    if (d != null && d.lastPostNumber > 0) return d.lastPostNumber;
-    if (_posts.isEmpty) return 0;
-    return _posts.last.number ?? _posts.length;
-  }
-
-  Post? _postForFloor(int floor) {
-    for (final p in _posts) {
-      if (p.number == floor) return p;
-    }
-    return null;
-  }
-
   String _yearMonth(String? iso) {
     if (iso == null || iso.isEmpty) return '';
     final t = DateTime.tryParse(iso)?.toLocal();
@@ -904,81 +731,24 @@ class _DiscussionPageState extends State<DiscussionPage> {
     return '${t.year}年${t.month}月';
   }
 
-  Future<void> _jumpToEarliest() async {
-    // 若当前处于中间的楼层段，先重建为从第一页开始。
-    if (_posts.isNotEmpty && (_posts.first.number ?? 1) > 1) {
-      try {
-        final page = await ForumService.instance
-            .getPosts(widget.discussionId, offset: 0);
-        if (!mounted) return;
-        final visible = page.items.where((p) => !p.isHiddenPost).toList();
-        final total = _totalFloors;
-        setState(() {
-          _posts
-            ..clear()
-            ..addAll(visible);
-          _hasMoreBefore = false;
-          _hasMoreAfter = visible.isNotEmpty
-              ? (visible.last.number ?? total) < total
-              : false;
-        });
-        await WidgetsBinding.instance.endOfFrame;
-      } catch (e, s) {
-        AppLogger.instance.swallow('discussion_page', '_jumpToEarliest', e, s);
-        // 失败时退化为滚到当前段顶部。
-      }
-    }
-    if (!mounted) return;
-    if (_scroll.hasClients) {
-      await _scroll.animateTo(
-        0,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeOut,
-      );
-    }
-  }
-
-  Future<void> _jumpToLatest() async {
-    // 补齐剩余楼层后再定位到底部。
-    var guard = 0;
-    while (_hasMoreAfter && !_loadingMore && guard < 100) {
-      await _loadMore();
-      guard++;
-    }
-    if (!mounted) return;
-    await WidgetsBinding.instance.endOfFrame;
-    if (!mounted || !_scroll.hasClients) return;
-    _scroll.animateTo(
-      _scroll.position.maxScrollExtent,
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeOut,
-    );
-  }
-
-  /// 快速跳转面板：最早内容 / 可拖动时间轴（x/y 条 + 日期）/ 最新回复。
   void _showQuickJump() {
     final total = _totalFloors;
     if (total <= 0) return;
     final initialFloor = _currentFloor > 0 ? _currentFloor.clamp(1, total) : 1;
-
     showModalBottomSheet<void>(
       context: context,
       builder: (_) => _QuickJumpSheet(
         total: total,
         initialFloor: initialFloor,
         yearMonthFor: (floor) => _yearMonth(_postForFloor(floor)?.createdAt),
-        onJump: (floor) async {
-          await _ensureFloorLoaded(floor);
-          await _scrollToPost(floor, instant: true);
-        },
-        onEarliest: _jumpToEarliest,
-        onLatest: _jumpToLatest,
+        onJump: (floor) => _jumpTo(floor),
+        onEarliest: () => _jumpTo(1),
+        onLatest: () => _jumpTo(total),
       ),
     );
   }
 
   Future<void> _openUser(String username) async {
-    // 优先解析为本地用户主页，失败则浏览器打开论坛主页。
     final user = await ForumService.instance.getUserByUsername(username);
     if (!mounted) return;
     if (user != null && user.id.isNotEmpty) {
@@ -1008,8 +778,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
     String? quotePostId;
     if (quote != null) {
       quoteContent = stripHtml(quote.contentHtml);
-      // 帖子提及必须用「显示名」：`@"显示名"#p{id}`。用 username 时，昵称
-      // 与用户名不一致的账号会被服务端解析成用户提及或纯文本，分类就错了。
+      // 提及必须用显示名：`@"显示名"#p{id}`。
       final author = quote.author;
       quoteAuthor = (author == null || author.displayName.isEmpty)
           ? author?.username
@@ -1026,17 +795,15 @@ class _DiscussionPageState extends State<DiscussionPage> {
             postId: quotePostId,
           ),
         ))
-        .then((_) => _load());
+        .then((_) => _refresh());
   }
 
   void _replacePost(Post updated) {
-    final idx = _posts.indexWhere((p) => p.id == updated.id);
-    if (idx >= 0 && mounted) {
-      setState(() => _posts[idx] = updated);
-    }
+    final n = updated.number;
+    if (n == null || !mounted) return;
+    setState(() => _byNumber[n] = updated);
   }
 
-  /// 打开某个楼层的编辑记录。
   void _openEditHistory(Post post) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -1049,7 +816,6 @@ class _DiscussionPageState extends State<DiscussionPage> {
     );
   }
 
-  /// 编辑自己的回复：重新打开回复页并预填原文，成功后就地替换该楼层。
   Future<void> _openEdit(Post post) async {
     if (!_loggedIn) return _requireLogin();
     if (post.rawContent == null) {
@@ -1068,14 +834,15 @@ class _DiscussionPageState extends State<DiscussionPage> {
       ),
     );
     if (!mounted || updated == null) return;
-    final idx = _posts.indexWhere((p) => p.id == post.id);
-    if (idx >= 0) setState(() => _posts[idx] = updated);
+    setState(() {
+      final n = updated.number ?? post.number;
+      if (n != null) _byNumber[n] = updated;
+    });
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('修改已保存'), duration: Duration(seconds: 2)),
     );
   }
 
-  /// 举报一条回复（flarum-flags）：选原因 + 可选补充说明。
   Future<void> _reportPost(Post post) async {
     if (!_loggedIn) return _requireLogin();
     final result = await showDialog<Map<String, String?>>(
@@ -1101,7 +868,6 @@ class _DiscussionPageState extends State<DiscussionPage> {
     }
   }
 
-  /// 设置该主题的关注方式：不关注 / 关注 / 忽略（核心 flarum-subscriptions）。
   Future<void> _setSubscription(String? value) async {
     if (!_loggedIn) return _requireLogin();
     if (_savingSubscription) return;
@@ -1110,8 +876,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
       final updated = await ForumService.instance
           .setDiscussionSubscription(widget.discussionId, value);
       if (!mounted) return;
-      // 只更新关注状态：PATCH 的返回体不含 tags/firstPost 等关系，
-      // 整个替换会把页头的板块胶囊冲掉。
+      // 只更新关注状态：PATCH 返回体不含 tags 等关系，整个替换会冲掉页头。
       setState(() => _subscription = updated.subscription);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -1135,7 +900,6 @@ class _DiscussionPageState extends State<DiscussionPage> {
     return '不关注';
   }
 
-  /// 顶栏的关注按钮：图标即当前状态，点开三选一。
   Widget _subscriptionAction(ColorScheme scheme) {
     final v = _subscription;
     final icon = v == 'follow'
@@ -1193,7 +957,6 @@ class _DiscussionPageState extends State<DiscussionPage> {
     );
   }
 
-  /// 删除回复（软删除）。首帖删除会连带删除整个主题，需要额外确认。
   Future<void> _confirmDelete(Post post) async {
     if (!_loggedIn) return _requireLogin();
     if (_pendingDelete.contains(post.id)) return;
@@ -1238,9 +1001,14 @@ class _DiscussionPageState extends State<DiscussionPage> {
         return;
       }
       setState(() {
-        _posts.removeWhere((p) => p.id == post.id);
+        _byNumber.remove(number);
         _keys.remove(number);
+        _order = null;
+        _recomputeBounds();
+        if (_anchor == number && _byNumber.isNotEmpty) _anchor = _minNumber;
       });
+      await _resetScrollToAnchor(showHeader: _anchor <= 1);
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('回复已删除')),
       );
@@ -1256,7 +1024,6 @@ class _DiscussionPageState extends State<DiscussionPage> {
 
   bool get _loggedIn => context.read<AuthState>().isLoggedIn;
 
-  /// 当前登录用户是否为该帖作者（自己的回复不显示表情按钮）。
   bool _isOwnPost(Post post) {
     final uid = context.read<AuthState>().userId;
     return uid != null && uid.isNotEmpty && post.author?.id == uid;
@@ -1317,12 +1084,10 @@ class _DiscussionPageState extends State<DiscussionPage> {
     return null;
   }
 
-  /// reaction id -> Emoji，供楼层底部的表情按钮展示所有人的回应。
   Map<String, String> get _reactionEmojiMap => {
         for (final r in _reactions) r.id: r.emoji,
       };
 
-  /// 弹出表情选择面板（排除会转换为赞/踩的 thumbsup/thumbsdown）。
   void _showReactions(Post post) {
     final options = _reactions
         .where(
@@ -1401,11 +1166,6 @@ class _DiscussionPageState extends State<DiscussionPage> {
           color: selected
               ? Theme.of(context).colorScheme.primary.withOpacity(0.12)
               : Colors.transparent,
-          border: Border.all(
-            color: selected
-                ? Theme.of(context).colorScheme.primary
-                : Colors.transparent,
-          ),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1421,6 +1181,10 @@ class _DiscussionPageState extends State<DiscussionPage> {
       ),
     );
   }
+
+  // ---------------------------------------------------------------------
+  // 构建
+  // ---------------------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
@@ -1446,30 +1210,30 @@ class _DiscussionPageState extends State<DiscussionPage> {
               if (v == 'browser') _openInBrowser();
             },
             itemBuilder: (ctx) => [
-              PopupMenuItem(
+              PopupMenuItem<String>(
                 value: 'copy',
                 child: Row(
-                  children: const [
+                  children: [
                     Icon(Icons.link, size: 20),
                     SizedBox(width: 10),
                     Text('复制链接'),
                   ],
                 ),
               ),
-              PopupMenuItem(
+              PopupMenuItem<String>(
                 value: 'jump',
                 child: Row(
-                  children: const [
+                  children: [
                     Icon(Icons.swap_vert, size: 20),
                     SizedBox(width: 10),
                     Text('快速跳转'),
                   ],
                 ),
               ),
-              PopupMenuItem(
+              PopupMenuItem<String>(
                 value: 'browser',
                 child: Row(
-                  children: const [
+                  children: [
                     Icon(Icons.open_in_browser, size: 20),
                     SizedBox(width: 10),
                     Text('从浏览器打开'),
@@ -1493,7 +1257,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (_error != null && _posts.isEmpty) {
+    if (_error != null && _byNumber.isEmpty) {
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1501,7 +1265,13 @@ class _DiscussionPageState extends State<DiscussionPage> {
             const Text('帖子加载失败'),
             const SizedBox(height: 12),
             ElevatedButton.icon(
-              onPressed: _load,
+              onPressed: () {
+                setState(() {
+                  _loading = true;
+                  _error = null;
+                });
+                _bootstrap();
+              },
               icon: const Icon(Icons.refresh),
               label: const Text('重试'),
             ),
@@ -1509,114 +1279,113 @@ class _DiscussionPageState extends State<DiscussionPage> {
         ),
       );
     }
+    if (_byNumber.isEmpty) {
+      return const Center(child: Text('这里还没有回复'));
+    }
 
-    // 列表头部固定占两格：0 是正文标题，1 是「加载更早回复」。
-    //
-    // 关键点：第 1 格**永远存在**，没有更早楼层时也放一个 0 高度的占位。
-    // 旧实现是 `1 + (_hasMoreBefore ? 1 : 0)`，一旦 _hasMoreBefore 从
-    // true 变 false，后面所有楼层的索引整体 -1，ListView 按索引复用元素
-    // 就会把「原来的第 n 项」当成「原来的第 n-1 项」——用户表现为向上滑
-    // 一下、内容自己跳回后面几层。索引恒定，这个错位就不可能发生。
-    const leadingCount = 2;
-    return ListView.separated(
+    // 单 sliver 不能同时向两头生长，所以用两个 sliver 夹住中心锚点：
+    // 反向那个承载比锚点更早的楼层（越靠后离锚点越远 = 越靠上），
+    // 正向那个承载锚点及其之后的楼层。
+    final reverseCount = _anchor - _minNumber;
+    final forwardCount = _maxNumber - _anchor + 1;
+
+    return CustomScrollView(
       controller: _scroll,
-      padding: const EdgeInsets.only(bottom: 88),
-      // 预构建视口上下一屏半的楼层。
-      //
-      // ListView 默认 cacheExtent 只有 250px，没构建过的项高度全靠估算，
-      // 滑过去时才用真实高度替换。楼层高度差异大（一张图、一段引用就能
-      // 差几百像素），估算误差累积几层之后 maxScrollExtent 会突然重算，
-      // 表现为「滑着滑着内容整体往上跳」。加大缓存范围能让实际高度提前
-      // 就位，把重算幅度压到最小。
+      // 中心锚点：偏移 0 时锚点楼层的顶部贴住视口顶部。
+      center: _centerKey,
       cacheExtent: MediaQuery.of(context).size.height * 1.5,
-      itemCount: leadingCount + _posts.length + (_hasMoreAfter ? 1 : 0),
-      separatorBuilder: (_, __) => const Divider(height: 1),
-      itemBuilder: (context, i) {
-        if (i == 0) {
-          return KeyedSubtree(
-            key: const ValueKey('header'),
-            child: _buildHeader(),
-          );
-        }
-        if (i == 1) {
-          // 有更早楼层时是入口按钮；没有时是 0 高度占位，索引保持不变。
-          return _hasMoreBefore
-              ? KeyedSubtree(
-                  key: const ValueKey('earlier'),
-                  child: _buildEarlierLoader(),
-                )
-              : const SizedBox.shrink(key: ValueKey('earlier-empty'));
-        }
-        final postIndex = i - leadingCount;
-        if (postIndex >= _posts.length) {
-          return const KeyedSubtree(
-            key: ValueKey('more'),
-            child: Padding(
-              padding: EdgeInsets.all(16),
-              child: Center(
-                child: SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              ),
-            ),
-          );
-        }
-        final post = _posts[postIndex];
-        final number = post.number ?? (postIndex + 1);
-        if (!_keys.containsKey(number)) {
-          _keys[number] = GlobalKey();
-        }
-        return _KeepAlive(
-          child: PostTile(
-          key: _keys[number],
-          post: post,
-          isHighlighted: _highlightFloor == number,
-          onImageTap: (urls, index) => Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => ImageViewerPage(urls: urls, initialIndex: index),
-            ),
+      slivers: [
+        // ---- 锚点之前（越往后越早）----
+        SliverList(
+          delegate: SliverChildBuilderDelegate(
+            (context, i) {
+              if (i == reverseCount) return _buildEarlierRow();
+              // 反向 sliver 的最远端就是整条列表的最顶端。只有真正加载到
+              // 第 1 楼之后，那里才是页头该在的位置；还没加载到就留零高度，
+              // 免得页头浮在「加载更早」上方冒充顶部。
+              if (i == reverseCount + 1) {
+                return _minNumber <= 1
+                    ? KeyedSubtree(
+                        key: const ValueKey('header'),
+                        child: _buildHeader(),
+                      )
+                    : const SizedBox.shrink(key: ValueKey('header-empty'));
+              }
+              return _buildFloor(_anchor - 1 - i);
+            },
+            childCount: reverseCount + 2,
           ),
-          onFloorLink: _jumpToFloor,
-          onUserLink: _openUser,
-          onAuthorTap: post.author == null
-              ? null
-              : () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                        builder: (_) => UserPage(user: post.author!)),
-                  ),
-          onReply: () => _openReply(quote: post),
-          onCopyLink: () => _copyLink(postNumber: number),
-          onEditHistory:
-              // 只编辑过一次的帖子不提供编辑记录：里面只有初始版本，
-              // 打开也是空信息，反而多一层跳转。
-              post.canViewEditHistory && post.revisionCount > 1
-                  ? () => _openEditHistory(post)
-                  : null,
-          onEdit: post.canEdit == true ? () => _openEdit(post) : null,
-          onDelete: post.canDelete == true ? () => _confirmDelete(post) : null,
-          onReport: post.canFlag ? () => _reportPost(post) : null,
-          onVote: (up, down) => _onVote(post, upvote: up, downvote: down),
-          onReact: () => _showReactions(post),
-          currentReactionEmoji: _reactionEmoji(post.userReactionIdentifier),
-          reactionEmojis: _reactionEmojiMap,
-          isOwnPost: _isOwnPost(post),
+        ),
+        // ---- 锚点及之后 ----
+        SliverList(
+          key: _centerKey,
+          delegate: SliverChildBuilderDelegate(
+            (context, i) {
+              if (i == forwardCount) return _buildMoreRow();
+              return _buildFloor(_anchor + i);
+            },
+            childCount: forwardCount + 1,
           ),
-        );
-      },
+        ),
+      ],
     );
   }
 
-  /// 从中间楼层恢复阅读进度时，列表顶部的「加载更早回复」入口。
-  Widget _buildEarlierLoader() {
-    return InkWell(
-      onTap: _loadingEarlier ? null : _loadEarlier,
+  Widget _buildFloor(int number) {
+    final post = _byNumber[number];
+    // 该楼层尚未加载（例如中间有隐藏楼层留下的空档）：占位零高度，
+    // 不能凭空生成高度，否则锚点坐标会跟着漂。
+    if (post == null) return SizedBox.shrink(key: ValueKey('gap-$number'));
+    final key = _keys.putIfAbsent(number, () => GlobalKey());
+    final author = post.author;
+    return _KeepAlive(
+      child: PostTile(
+        key: key,
+        post: post,
+        isHighlighted: _highlightFloor == number,
+        onImageTap: (urls, index) => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => ImageViewerPage(urls: urls, initialIndex: index),
+          ),
+        ),
+        onFloorLink: _jumpToFloor,
+        onUserLink: _openUser,
+        onAuthorTap: author == null
+            ? null
+            : () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => UserPage(user: author)),
+                ),
+        onReply: () => _openReply(quote: post),
+        onCopyLink: () => _copyLink(postNumber: number),
+        onEditHistory: post.canViewEditHistory && post.revisionCount > 1
+            ? () => _openEditHistory(post)
+            : null,
+        onEdit: post.canEdit == true ? () => _openEdit(post) : null,
+        onDelete: post.canDelete == true ? () => _confirmDelete(post) : null,
+        onReport: post.canFlag ? () => _reportPost(post) : null,
+        onVote: (up, down) => _onVote(post, upvote: up, downvote: down),
+        onReact: () => _showReactions(post),
+        currentReactionEmoji: _reactionEmoji(post.userReactionIdentifier),
+        reactionEmojis: _reactionEmojiMap,
+        isOwnPost: _isOwnPost(post),
+      ),
+    );
+  }
+
+  /// 反向 sliver 的尾端：更早内容的加载中提示 / 到位提示。
+  ///
+  /// 这个槽位永远存在，只是没有更早内容时高度为 0。槽位恒定才能保证
+  /// 楼层下标不随 `_hasMoreBefore` 变化而整体平移。
+  Widget _buildEarlierRow() {
+    if (!_hasMoreBefore) {
+      return const SizedBox.shrink(key: ValueKey('earlier-empty'));
+    }
+    return KeyedSubtree(
+      key: const ValueKey('earlier'),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 14),
         child: Center(
           child: _loadingEarlier
-              // 自动加载时这里是「正在补前文」，不再是一个需要点的按钮。
               ? Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -1642,7 +1411,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
                         size: 18,
                         color: Theme.of(context).colorScheme.primary),
                     const SizedBox(width: 6),
-                    Text('加载更早的回复',
+                    Text('继续上滑加载更早回复',
                         style: TextStyle(
                             fontSize: 13,
                             color: Theme.of(context).colorScheme.primary)),
@@ -1653,15 +1422,31 @@ class _DiscussionPageState extends State<DiscussionPage> {
     );
   }
 
+  Widget _buildMoreRow() {
+    if (!_hasMoreAfter) {
+      return const SizedBox.shrink(key: ValueKey('more-empty'));
+    }
+    return const KeyedSubtree(
+      key: ValueKey('more'),
+      child: Padding(
+        padding: EdgeInsets.all(16),
+        child: Center(
+          child: SizedBox(
+            width: 22,
+            height: 22,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildHeader() {
     final scheme = Theme.of(context).colorScheme;
     final d = _discussion;
     final tags = d?.tags ?? const <Tag>[];
-    final firstPost = _posts.isNotEmpty && (_posts.first.number ?? 1) <= 1
-        ? _posts.first
-        : null;
+    final firstPost = _byNumber[1];
 
-    // 语义状态胶囊
     final badges = <Widget>[];
     if (d != null) {
       if (d.isStickiest || d.isSticky) {
@@ -1683,8 +1468,6 @@ class _DiscussionPageState extends State<DiscussionPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 板块标识与「置顶 / 已解决 / 已锁定」并排，整体在标题上方；
-          // 详情页固定这样，不跟首页的显示位置设置走。
           if (badges.isNotEmpty || tags.isNotEmpty)
             Wrap(
               spacing: 6,
@@ -1708,7 +1491,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
           Text(
             _title,
             style: TextStyle(
-                      fontSize: 22,
+              fontSize: 22,
               fontWeight: FontWeight.w700,
               height: 1.35,
               letterSpacing: -0.4,
@@ -1749,7 +1532,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
                                 color: AppTokens.orange.withOpacity(0.14),
                                 borderRadius: BorderRadius.circular(4),
                               ),
-                              child: Text('LV. ADMIN',
+                              child: const Text('LV. ADMIN',
                                   style: TextStyle(
                                       fontSize: 8.5,
                                       fontWeight: FontWeight.w700,

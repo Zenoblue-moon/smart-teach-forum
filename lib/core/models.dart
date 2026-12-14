@@ -561,6 +561,14 @@ class Post {
   final ApiDocument _doc;
   final Map<String, dynamic> _json;
 
+  /// `eventDescription` 的缓存。
+  ///
+  /// 这个 getter 在每次构建时都会被调用，而事件帖子的 `content` 常常不是
+  /// 合法 JSON。原先每解析失败一次就打一整条堆栈，长列表里能刷出上百行。
+  /// 缓存后只算一次，失败也只记一行摘要。
+  String? _eventDescCache;
+  bool _eventDescFailed = false;
+
   int? get number {
     final v = attributes['number'];
     return v is num ? v.toInt() : null;
@@ -671,13 +679,29 @@ class Post {
   /// - discussionRenamed：`[旧标题, 新标题]`
   /// - discussionLocked：`{"locked": bool}`
   String get eventDescription {
+    final cached = _eventDescCache;
+    if (cached != null) return cached;
     dynamic decoded;
     try {
       decoded = jsonDecode(content);
-    } catch (e, s) {
-      AppLogger.instance.swallow('models', 'esc', e, s);
+    } catch (e) {
+      // 事件帖子的 content 不是 JSON 属于正常情况，不值得打堆栈。
+      if (!_eventDescFailed) {
+        _eventDescFailed = true;
+        AppLogger.instance.debug(
+          'models',
+          '事件帖子 content 不是 JSON，按默认文案显示',
+          detail: 'contentType=$contentType id=$id',
+        );
+      }
       decoded = null;
     }
+    final text = _describeEvent(decoded);
+    _eventDescCache = text;
+    return text;
+  }
+
+  String _describeEvent(dynamic decoded) {
 
     switch (contentType) {
       case 'discussionTagged':
