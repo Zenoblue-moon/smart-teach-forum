@@ -409,14 +409,37 @@ class _ReplyPageState extends State<ReplyPage> {
   }
 
   Widget _toolItem(IconData icon, String label, VoidCallback onTap) {
+    // 图标下面的功能名，和发帖页共用 设置 → 外观 里的同一个开关。
+    //
+    // 这里原本是纯图标 + Tooltip：工具栏一排方块，不熟悉的按钮（「黑幕」
+    // 「剧透」这些站点特有的）只能长按看提示，设置里那个开关对回复页
+    // 也不起作用。两边工具栏本来就是同一套按钮，样式必须跟着设置走。
+    final showLabels = context.watch<SettingsState>().toolbarLabels;
     return Tooltip(
       message: label,
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(8),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          child: Icon(icon, size: 21),
+          padding: EdgeInsets.symmetric(
+            horizontal: showLabels ? 8 : 10,
+            vertical: showLabels ? 6 : 8,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 21),
+              if (showLabels) ...[
+                const SizedBox(height: 2),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 10, height: 1.1),
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );
