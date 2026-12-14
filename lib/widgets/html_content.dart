@@ -396,7 +396,35 @@ class _HtmlContentState extends State<HtmlContent> {
           final isMention = tree.elementClasses.contains('PostMention') ||
               (tree.attributes['data-id'] != null &&
                   _floorRe.hasMatch(href));
-          if (!isMention) return null;
+          if (!isMention) {
+            // 普通链接同样要拦。返回 null 会落回 flutter_html 默认渲染，
+            // 在 SelectableText.rich 里被包成可选中文字——点一下先弹文本
+            // 选择框，onLinkTap 收不到，链接就「点不动」了。
+            final label = (tree.element?.text ?? '').trim();
+            if (href.isEmpty || label.isEmpty) return null;
+            return WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _handleLink(
+                  context.buildContext,
+                  href,
+                  imageUrls,
+                  attributes: tree.attributes,
+                  element: tree.element,
+                ),
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: widget.baseFontSize,
+                    color: scheme.primary,
+                    decoration: TextDecoration.underline,
+                    decorationColor: scheme.primary.withOpacity(0.4),
+                  ),
+                ),
+              ),
+            );
+          }
 
           final name = (tree.element?.text ?? '').trim();
           // 被引用那条回复的帖子 ID，官网写在 data-id 上。
