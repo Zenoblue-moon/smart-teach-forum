@@ -154,7 +154,6 @@ class _CheckinBannerState extends State<CheckinBanner> {
     final devMode = settings.developerMode;
     final user = _user;
     final canCheckin = user?.canCheckin ?? false;
-    final continuous = user?.totalContinuousCheckIn ?? 0;
 
     // 登录状态变了（刚在 WebView 里登录回来 / 退出登录）就重新拉一次。
     // initState 只拉一次，之后不重试的话，登录后横幅要等冷启动才出现。
@@ -172,9 +171,13 @@ class _CheckinBannerState extends State<CheckinBanner> {
     }
     _lastLoggedIn = logged;
 
-    // 今日已签到（或刚签完）也给一行紧凑状态条：功能得让人看得见，
-    // 而且连续天数本身也是信息。从没签到过且扩展没开时不占位。
-    final checkedIn = !canCheckin && (_justCheckedIn || continuous > 0);
+    // 只有「这一次打开 App 后刚签完」才给一行紧凑状态条，5 秒后收起；
+    // 冷启动时今天已经签过就完全不占位。
+    //
+    // 早先这里还额外判断了 `continuous > 0`，于是已签到的用户每次重开
+    // 首页都会再弹一次那条紧凑条——既和本组件「今日已签到不占位」的
+    // 设计相反，也确实是用户反馈的那个重复弹出。
+    final checkedIn = _justCheckedIn;
     // 开发者模式：不管签没签到都钉在展开态，方便对版式；叉掉也不生效。
     // 未登录时用占位数据预览，否则没数据就没法看版式。
     if (devMode) {
