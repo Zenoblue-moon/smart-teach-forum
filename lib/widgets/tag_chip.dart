@@ -132,13 +132,6 @@ class _ChipText extends StatelessWidget {
           height: 1.25,
           fontWeight: bold ? FontWeight.w700 : FontWeight.w600,
         );
-        final label = Text(
-          text,
-          maxLines: 1,
-          softWrap: false,
-          overflow: TextOverflow.ellipsis,
-          style: style,
-        );
         // 只有被外部「撑开」时才按上限给宽度。
         //
         // 判断依据是紧约束：`Expanded` / `SizedBox` 这类会同时给出
@@ -146,9 +139,51 @@ class _ChipText extends StatelessWidget {
         // 其余场景（作者行那枚 140 限宽、板块路径、标签选择器）给的是
         // loose 约束，必须按内容收缩，否则整排胶囊会被撑成一样宽。
         if (!cs.maxWidth.isFinite || cs.minWidth != cs.maxWidth) {
-          return label;
+          return Text(
+            text,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            style: style,
+          );
         }
-        return SizedBox(width: cs.maxWidth, child: label);
+        // 撑开时不再把截断交给 Text 自己算：它在紧约束下的省略位置
+        // 会提前收一截（截图里胶囊右侧空出约 19 逻辑像素，就是我省
+        // 掉的两三个字符）。这里用 TextPainter 按真实字宽逐字回退，
+        // 停在「再放一个字就超出」的位置，末尾补省略号，保证把可用
+        // 宽度用满。
+        final painter = TextPainter(
+          textDirection: Directionality.of(context),
+          maxLines: 1,
+          ellipsis: '...',
+        );
+        var fitted = text;
+        painter.text = TextSpan(text: fitted, style: style);
+        painter.layout(maxWidth: cs.maxWidth);
+        if (painter.didExceedMaxLines) {
+          // 二分查找最长能放下的前缀。名字一般不超过几十个字符，
+          // 二分比逐字符快，也不会有肉眼可见的抖动。
+          var lo = 0;
+          var hi = text.length;
+          while (lo < hi) {
+            final mid = (lo + hi + 1) ~/ 2;
+            painter.text =
+                TextSpan(text: '${text.substring(0, mid)}...', style: style);
+            painter.layout(maxWidth: cs.maxWidth);
+            if (painter.didExceedMaxLines || painter.width > cs.maxWidth) {
+              hi = mid - 1;
+            } else {
+              lo = mid;
+            }
+          }
+          fitted = '${text.substring(0, lo).trimRight()}...';
+        }
+        return Text(
+          fitted,
+          maxLines: 1,
+          softWrap: false,
+          style: style,
+        );
       },
     );
   }
