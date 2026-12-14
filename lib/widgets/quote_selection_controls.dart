@@ -31,45 +31,37 @@ class QuoteSelectionControls extends MaterialTextSelectionControls {
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    // 贴着选区上方显示：工具栏自身高约 34（9 + 16 + 9），再留 6px 间隙。
-    // 关键是只减「高度 + 小间隙」，减太多会飘到离选区很远的地方。
-    const toolbarHeight = 34.0;
-    const gap = 6.0;
-    return Stack(
-      children: [
-        Positioned(
-          left: selectionMidpoint.dx.clamp(8.0, double.infinity),
-          top: (selectionMidpoint.dy - textLineHeight - toolbarHeight - gap)
-              .clamp(0.0, double.infinity),
-          child: Material(
-            elevation: 3,
-            borderRadius: BorderRadius.circular(10),
-            color: isDark ? const Color(0xFF2A2E2A) : Colors.white,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _button(
-                  context,
-                  icon: Icons.copy_rounded,
-                  label: '复制',
-                  color: scheme.onSurface,
-                  onTap: () => delegate.copySelection(SelectionChangedCause.toolbar),
-                ),
-                _button(
-                  context,
-                  icon: Icons.format_quote_rounded,
-                  label: '引用',
-                  color: scheme.primary,
-                  onTap: () {
-                    delegate.hideToolbar();
-                    onQuote(selected.trim());
-                  },
-                ),
-              ],
-            ),
+    // 不要再自己摆位置。TextSelectionOverlay 已经用 Positioned 把这里返回的
+    // widget 贴到选区上方了，早先再套一层 Stack + Positioned，等于把框架给
+    // 的坐标又当成从 0 起算，工具栏会跑到离选区很远的地方（截图里横在屏幕
+    // 中间那张就是）。这里只描述工具栏本身，位置交给框架。
+    return Material(
+      elevation: 3,
+      borderRadius: BorderRadius.circular(10),
+      color: isDark ? const Color(0xFF2A2E2A) : Colors.white,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _button(
+            context,
+            icon: Icons.copy_rounded,
+            label: '复制',
+            color: scheme.onSurface,
+            onTap: () =>
+                delegate.copySelection(SelectionChangedCause.toolbar),
           ),
-        ),
-      ],
+          _button(
+            context,
+            icon: Icons.format_quote_rounded,
+            label: '引用',
+            color: scheme.primary,
+            onTap: () {
+              delegate.hideToolbar();
+              onQuote(selected.trim());
+            },
+          ),
+        ],
+      ),
     );
   }
 
