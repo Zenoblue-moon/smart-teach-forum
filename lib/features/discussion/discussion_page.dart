@@ -116,6 +116,15 @@ class _DiscussionPageState extends State<DiscussionPage> {
   double _lastMaxExtent = 0;
   int _lastPostCount = 0;
 
+  /// 首次加载并完成定位之前，禁止自动补前文。
+  ///
+  /// 刚进页面时 pixels 天然是 0，若不加这个开关，一进页面就会立刻触发
+  /// 「加载更早」，把用户正在等待的首屏顶掉。
+  bool _initialPositioned = false;
+
+  /// 自动补前文失败后的冷却截止时间，避免停在顶部时每帧重试。
+  DateTime _earlierCooldownUntil = DateTime.fromMillisecondsSinceEpoch(0);
+
   @override
   void initState() {
     super.initState();
@@ -285,13 +294,26 @@ class _DiscussionPageState extends State<DiscussionPage> {
     if (pixels >= position.maxScrollExtent - 400) {
       _loadMore();
     }
-    // 不要在滚动到顶部时自动补前文。
+    // 滚到接近顶部时自动补前文，向上浏览不再需要手动点。
     //
-    // 旧实现里 pixels <= 60 就调 _loadEarlier，而它是在请求开始时记下
-    // beforePixels、响应回来再 jumpTo(beforePixels + 插入高度)。网络往返
-    // 期间用户往往已经继续上滑了几百像素，补偿会把这段位移原样抹掉——
-    // 表现就是「往上滑一下又被弹回原处，像被卡住」。前文交给顶部那个
-    // 「加载更早的回复」入口，由用户主动点，插入位置才不会和手势打架。
+    // 之前不敢自动加载，是因为旧补偿拿 maxScrollExtent 的差值当补偿量：
+    // 网络往返期间用户往往已经继续上滑了几百像素，那段位移会被一起抹掉，
+    // 表现为「往上滑一下又被弹回原处，像被卡住」。
+    //
+    // 现在补偿改成实测锚点——记录插入前第一层楼的屏幕位置，插入后同一层
+    // 楼位移多少就把 pixels 反向修多少。它只抵消新内容撑开的高度，用户
+    // 在这期间滑动的距离原样保留，所以滚动途中自动加载是安全的。
+    //
+    // 提前 600px 触发：网络通常 2-3 秒，等滑到顶再请求必然空窗。
+    if (_hasMoreBefore &&
+        _initialPositioned &&
+        !_loadingEarlier &&
+        !_loading &&
+        _posts.isNotEmpty &&
+        DateTime.now().isAfter(_earlierCooldownUntil) &&
+        pixels < 600) {
+      _loadEarlier();
+    }
     // 正文标题（约 180px 区域）滚出后顶栏才显示标题，消除顶部重复。
     final shouldShow = pixels > 180;
     if (shouldShow != _showAppBarTitle && mounted) {
@@ -500,6 +522,8 @@ class _DiscussionPageState extends State<DiscussionPage> {
       if (firstLoad && target != null && target > 1) {
         await _jumpToFloor(widget.discussionId, target);
       }
+      // 定位到此结束，之后才允许自动补前文。
+      _initialPositioned = true;
       AppLogger.instance.i(
         'discussion_page',
         firstLoad ? '首次加载完成' : '后台刷新完成',
@@ -649,7 +673,13 @@ class _DiscussionPageState extends State<DiscussionPage> {
     } catch (e, s) {
       AppLogger.instance.swallow('discussion_page', '_loadEarlier', e, s);
       if (!mounted) return;
-      setState(() => _loadingEarlier = false);
+      // 自动补前文失败后要冷却，否则用户停在顶部时每帧都会重试，
+      // 网络差的时候会打出一串失败请求。
+      setState(() {
+        _loadingEarlier = false;
+        _earlierCooldownUntil =
+            DateTime.now().add(const Duration(seconds: 8));
+      });
     }
   }
 
@@ -1579,10 +1609,24 @@ class _DiscussionPageState extends State<DiscussionPage> {
         padding: const EdgeInsets.symmetric(vertical: 14),
         child: Center(
           child: _loadingEarlier
-              ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+              // 自动加载时这里是「正在补前文」，不再是一个需要点的按钮。
+              ? Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '正在加载更早的回复',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
                 )
               : Row(
                   mainAxisSize: MainAxisSize.min,
