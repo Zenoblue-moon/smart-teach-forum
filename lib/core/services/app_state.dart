@@ -188,6 +188,7 @@ class SettingsState extends ChangeNotifier {
   ThemeMode _themeMode = ThemeMode.system;
   int _themePresetIndex = 0;
   bool _dynamicColor = false;
+  bool _toolbarLabels = true;
   PageTransitionType _pageTransition = PageTransitionType.fadeUpwards;
   bool _haptics = true;
   HapticsLevel _hapticsLevel = HapticsLevel.medium;
@@ -205,6 +206,9 @@ class SettingsState extends ChangeNotifier {
       _themePresetIndex.clamp(0, kThemePresets.length - 1);
   Color get accentColor => themePreset.primary;
   bool get dynamicColor => _dynamicColor;
+
+  /// 工具栏图标下方是否显示功能名（标题、粗体…）。
+  bool get toolbarLabels => _toolbarLabels;
   PageTransitionType get pageTransition => _pageTransition;
   bool get hapticsEnabled => _haptics;
   HapticsLevel get hapticsLevel => _hapticsLevel;
@@ -227,6 +231,7 @@ class SettingsState extends ChangeNotifier {
     }
     _themePresetIndex = prefs.getInt(AppConfig.kThemePreset) ?? 0;
     _dynamicColor = prefs.getBool(AppConfig.kDynamicColor) ?? false;
+    _toolbarLabels = prefs.getBool(AppConfig.kToolbarLabels) ?? true;
     final pt = prefs.getString(AppConfig.kPageTransition);
     _pageTransition = PageTransitionType.values.firstWhere(
       (e) => e.name == pt,
@@ -279,6 +284,13 @@ class SettingsState extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(AppConfig.kDynamicColor, value);
+  }
+
+  Future<void> setToolbarLabels(bool value) async {
+    _toolbarLabels = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(AppConfig.kToolbarLabels, value);
   }
 
   Future<void> setPageTransition(PageTransitionType type) async {

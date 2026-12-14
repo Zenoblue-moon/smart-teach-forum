@@ -49,6 +49,7 @@ class AppConfig {
   static const String kShowDiscussionTags = 'show_discussion_tags';
   static const String kCardTagPosition = 'card_tag_position';
   static const String kShowCardExcerpt = 'show_card_excerpt';
+  static const String kToolbarLabels = 'toolbar_labels';
   static const String kShowCheckinBanner = 'show_checkin_banner';
 
   /// 开发者模式：签到横幅强制常驻展开态，便于观察版式。

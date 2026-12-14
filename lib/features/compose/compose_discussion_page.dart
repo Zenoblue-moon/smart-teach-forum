@@ -208,65 +208,238 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
     }
   }
 
+  /// 分区选择：左边一列主分区，右边一列它下面的子分区 + 附加板块。
+  ///
+  /// 以前是一个只有主分区的底部弹层，选完还得回到页面再选子版；
+  /// 主分区和子分区本来就是一棵树，放在一个弹层里左右对照更快。
   Future<void> _pickPrimary() async {
-    final selected = await showModalBottomSheet<Tag>(
+    if (_parentTags.isEmpty) return;
+    // 进来时左栏高亮当前主分区，没选过就落在第一个。
+    var active = _primary ?? _parentTags.first;
+    final picked = await showModalBottomSheet<bool>(
       context: context,
-      builder: (ctx) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
-              child: Row(
-                children: const [
-                  Text('选择板块',
-                      style:
-                          TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-                  SizedBox(width: 8),
-                  Text('必选',
-                      style: TextStyle(fontSize: 12, color: Colors.grey)),
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          final scheme = Theme.of(ctx).colorScheme;
+          final children = _grouped[active] ?? const <Tag>[];
+          // 附加板块（AI 生成）并进右侧列表，它也是「这个主分区下能挂的标签」。
+          final extras = <Tag>[
+            if (_aiTag != null && _aiTag!.id != active.id) _aiTag!,
+          ];
+          return SafeArea(
+            child: SizedBox(
+              height: MediaQuery.of(ctx).size.height * 0.62,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 18, 20, 10),
+                    child: Row(
+                      children: [
+                        const Text('选择板块',
+                            style: TextStyle(
+                                fontSize: 16, fontWeight: FontWeight.w600)),
+                        const SizedBox(width: 8),
+                        Text('必选',
+                            style: TextStyle(
+                                fontSize: 12, color: scheme.onSurfaceVariant)),
+                        const Spacer(),
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx, false),
+                          child: const Text('取消'),
+                        ),
+                        ElevatedButton(
+                          onPressed: () => Navigator.pop(ctx, true),
+                          child: const Text('确定'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  Expanded(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        // 左：主分区
+                        SizedBox(
+                          width: 132,
+                          child: Container(
+                            color: scheme.surfaceVariant.withOpacity(0.35),
+                            child: ListView(
+                              padding: const EdgeInsets.symmetric(vertical: 6),
+                              children: [
+                                for (final t in _parentTags)
+                                  _boardSideItem(
+                                    ctx,
+                                    t,
+                                    active: t.id == active.id,
+                                    onTap: () => setSheet(() => active = t),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        // 右：子分区 + 附加板块
+                        Expanded(
+                          child: ListView(
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            children: [
+                              if (children.isEmpty && extras.isEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.all(20),
+                                  child: Text(
+                                    '这个板块没有子分区，选定后在下方继续填写即可',
+                                    style: TextStyle(
+                                        fontSize: 13,
+                                        color: scheme.onSurfaceVariant),
+                                  ),
+                                ),
+                              for (final c in children)
+                                _childSideItem(
+                                  ctx,
+                                  c,
+                                  selected: _secondaryIds.contains(c.id),
+                                  onTap: () => setSheet(() {
+                                    if (_secondaryIds.contains(c.id)) {
+                                      _secondaryIds.remove(c.id);
+                                    } else if (_secondaryIds.length < 3) {
+                                      _secondaryIds.add(c.id);
+                                    }
+                                  }),
+                                ),
+                              for (final e in extras)
+                                _childSideItem(
+                                  ctx,
+                                  e,
+                                  selected: _aiSelected,
+                                  // 附加板块是单选开关，不是多选。
+                                  onTap: () => setSheet(() {
+                                    _aiSelected = !_aiSelected;
+                                  }),
+                                  trailing: '附加',
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             ),
-            for (final t in _parentTags)
-              ListTile(
-                // 版区图标代替原来的小圆点：与网页版一致，也更容易辨形。
-                leading: Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: Color(Tag.parseColor(t.color) ?? 0xFF26A03D)
-                        .withOpacity(0.12),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(
-                    TagIcons.of(t),
-                    size: 20,
-                    color: TagIcons.of(t).codePoint ==
-                            Icons.label_outline.codePoint
-                        ? Theme.of(ctx).colorScheme.onSurfaceVariant
-                        : Color(Tag.parseColor(t.color) ?? 0xFF26A03D),
-                  ),
+          );
+        },
+      ),
+    );
+    if (picked == true) {
+      setState(() {
+        // 换主分区就清掉旧子版：子版只对原主分区有效。
+        if (_primary?.id != active.id) {
+          _secondaryIds.clear();
+          if (_aiTag?.id == active.id) _aiSelected = false;
+        }
+        _primary = active;
+      });
+    }
+  }
+
+  /// 左栏的一项主分区。
+  Widget _boardSideItem(
+    BuildContext ctx,
+    Tag tag, {
+    required bool active,
+    required VoidCallback onTap,
+  }) {
+    final scheme = Theme.of(ctx).colorScheme;
+    final c = Color(Tag.parseColor(tag.color) ?? 0xFF26A03D);
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        decoration: BoxDecoration(
+          color: active ? scheme.surface : Colors.transparent,
+          border: Border(
+            left: BorderSide(
+              color: active ? c : Colors.transparent,
+              width: 3,
+            ),
+          ),
+        ),
+        padding: const EdgeInsets.fromLTRB(10, 12, 8, 12),
+        child: Row(
+          children: [
+            Icon(TagIcons.of(tag), size: 17,
+                color: active ? c : scheme.onSurfaceVariant),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                tag.name,
+                maxLines: 2,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                  color: active ? scheme.onSurface : scheme.onSurfaceVariant,
                 ),
-                title: Text(t.name),
-                subtitle: t.description.isNotEmpty
-                    ? Text(t.description,
-                        maxLines: 1, overflow: TextOverflow.ellipsis)
-                    : null,
-                onTap: () => Navigator.pop(ctx, t),
               ),
-            const SizedBox(height: 8),
+            ),
           ],
         ),
       ),
     );
-    if (selected != null) {
-      setState(() {
-        _primary = selected;
-        _secondaryIds.clear();
-        _aiSelected = false;
-      });
-    }
+  }
+
+  /// 右栏的一项子分区 / 附加板块。
+  Widget _childSideItem(
+    BuildContext ctx,
+    Tag tag, {
+    required bool selected,
+    required VoidCallback onTap,
+    String? trailing,
+  }) {
+    final scheme = Theme.of(ctx).colorScheme;
+    final c = Color(Tag.parseColor(tag.color) ?? 0xFF26A03D);
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 11, 14, 11),
+        child: Row(
+          children: [
+            Icon(TagIcons.of(tag), size: 17,
+                color: selected ? c : scheme.onSurfaceVariant),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Text(
+                tag.name,
+                maxLines: 2,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight:
+                      selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected ? scheme.onSurface : scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            if (trailing != null)
+              Padding(
+                padding: const EdgeInsets.only(left: 6),
+                child: Text(
+                  trailing,
+                  style: TextStyle(
+                      fontSize: 11, color: scheme.onSurfaceVariant),
+                ),
+              ),
+            const SizedBox(width: 6),
+            Icon(
+              selected
+                  ? Icons.check_circle_rounded
+                  : Icons.radio_button_unchecked,
+              size: 18,
+              color: selected ? c : scheme.onSurfaceVariant.withOpacity(0.5),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _submit() async {
@@ -328,10 +501,11 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
     }
   }
 
+  
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final children = _primary != null ? _grouped[_primary] ?? [] : <Tag>[];
 
     return Scaffold(
       appBar: AppBar(
@@ -367,88 +541,76 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
           const SizedBox(width: 12),
         ],
       ),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // 顶部信息区可滚动：标题自动换行后会变高，板块多时也会堆几行，
-          // 固定高度会被挤压甚至溢出。
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.of(context).size.height * 0.42,
-            ),
-            // 不再给整块内容加统一左右内边距：那样「分区」行的箭头会被
-            // 顶离屏幕边缘 16，中间空出一截。改为各行自己管理内边距，
-            // 需要贴边的行（分区）不留，文字块各自补 16 保持对齐。
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                _buildTargetRow(context, scheme),
-                const Divider(height: 1),
-                if (_primary != null && children.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  _buildSecondarySection(children, scheme),
-                ],
-                if (_aiTag != null &&
-                    _primary != null &&
-                    _primary!.id != _aiTag!.id) ...[
-                  const SizedBox(height: 12),
-                  _buildAiSection(scheme),
-                ],
-                const SizedBox(height: 8),
-                _buildTitleField(scheme),
-                const Divider(height: 1),
-                ],
+      // 正文高度按实际剩余空间算：LayoutBuilder 拿到 body 可用高度，
+      // 上方信息区最多吃 45%，剩下的全给正文。
+      body: LayoutBuilder(
+        builder: (context, viewport) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // 顶部信息区整块可滚：标题跟着一起滚，不再单独钉住。
+            // 子版选择已经收进分区弹层，这里只剩分区行和标题，通常很矮。
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: viewport.maxHeight * 0.45,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildTargetRow(context, scheme),
+                    const Divider(height: 1),
+                    const SizedBox(height: 8),
+                    _buildTitleField(scheme),
+                    const Divider(height: 1),
+                  ],
+                ),
               ),
             ),
-          ),
-          // 正文占满剩余高度，和截图的发帖页一样：上面只有几行信息，
-          // 下面整片都是写内容的地方。
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // 编辑与预览互斥，和网页版一样：预览时整块换成渲染结果，
-                  // 不再把预览挂在正文下面挤占空间。
-                  if (_previewing)
-                    ValueListenableBuilder<TextEditingValue>(
-                      valueListenable: _contentCtrl,
-                      builder: (context, value, _) {
-                        if (value.text.trim().isEmpty) {
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 24),
-                            child: Text(
-                              '还没有内容可预览',
-                              style: TextStyle(
-                                color: scheme.onSurfaceVariant,
-                                fontSize: 14,
+            // 正文吃剩下的全部高度，键盘弹起时自动跟着缩。
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (_previewing)
+                      ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: _contentCtrl,
+                        builder: (context, value, _) {
+                          if (value.text.trim().isEmpty) {
+                            return Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(vertical: 24),
+                              child: Text(
+                                '还没有内容可预览',
+                                style: TextStyle(
+                                  color: scheme.onSurfaceVariant,
+                                  fontSize: 14,
+                                ),
                               ),
-                            ),
-                          );
-                        }
-                        return MarkdownPreview(controller: _contentCtrl);
-                      },
-                    )
-                  else
-                    MarkdownEditor(
-                      key: _editorKey,
-                      controller: _contentCtrl,
-                      hint: '正文',
-                      // 默认只占 6 行：12 行时一进页面就顶掉大半屏，
-                      // 空正文却要上下滑才能看到底。内容变长仍会自然增高。
-                      minLines: 6,
-                      maxLines: 40,
-                      showToolbar: false,
-                      borderless: true,
-                    ),
-                ],
+                            );
+                          }
+                          return MarkdownPreview(controller: _contentCtrl);
+                        },
+                      )
+                    else
+                      MarkdownEditor(
+                        key: _editorKey,
+                        controller: _contentCtrl,
+                        hint: '正文',
+                        minLines: 6,
+                        maxLines: 40,
+                        showToolbar: false,
+                        borderless: true,
+                      ),
+                  ],
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
+
       // bottomNavigationBar 不随键盘上移：Scaffold 里 resizeToAvoidBottomInset
       // 只压缩 body，底栏坐标始终按 size.height 算，键盘会直接盖住工具栏。
       // 这里按键盘高度补足底部内边距，把工具栏顶到键盘上方。
@@ -475,51 +637,43 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
       borderRadius: BorderRadius.circular(12),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 14),
-        child: Row(
-          children: [
-            Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                color: tagColor.withOpacity(0.12),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Icon(
-                selected == null ? Icons.add : TagIcons.of(selected),
-                size: 22,
-                color: tagColor,
-              ),
-            ),
-            const SizedBox(width: 14),
-            Text(
-              '分区',
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w500,
-                color: scheme.onSurface,
-              ),
-            ),
-            const SizedBox(width: 12),
-            // 引导语紧跟在左，靠右的箭头单独占位，中段留白由 Expanded 吃掉。
-            Expanded(
-              child: Text(
-                selected?.name ??
-                    (_loadingTags ? '加载中…' : '选择合适的分区'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.right,
-                style: TextStyle(
-                  fontSize: 13,
-                  color: selected == null
-                      ? scheme.onSurfaceVariant
-                      : scheme.onSurface,
+        // 未选时整行就是「点击选择分区」，选中后换成板块名；
+        // 图标和文字并排居中，不再占满整行右对齐，也不留右侧箭头。
+        child: Center(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: tagColor.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  selected == null ? Icons.add : TagIcons.of(selected),
+                  size: 22,
+                  color: tagColor,
                 ),
               ),
-            ),
-            const SizedBox(width: 4),
-            Icon(Icons.chevron_right,
-                size: 20, color: scheme.onSurfaceVariant),
-          ],
+              const SizedBox(width: 12),
+              Flexible(
+                child: Text(
+                  selected?.name ??
+                      (_loadingTags ? '加载中…' : '点击选择分区'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: selected == null
+                        ? scheme.onSurface
+                        : scheme.onSurface,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -671,14 +825,36 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
   }
 
   Widget _toolItem(IconData icon, String label, VoidCallback onTap) {
+    // 图标下面的功能名。工具栏本来就是一排只有图标的方块，不熟悉的话
+    // 得长按看 tooltip 才能认出「黑幕」「剧透」这些站点特有按钮。
+    // 可由 设置 → 外观 里的开关关掉，关掉后回到纯图标。
+    final showLabels =
+        context.watch<SettingsState>().toolbarLabels;
     return Tooltip(
       message: label,
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(8),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          child: Icon(icon, size: 21),
+          padding: EdgeInsets.symmetric(
+            horizontal: showLabels ? 8 : 10,
+            vertical: showLabels ? 6 : 8,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 21),
+              if (showLabels) ...[
+                const SizedBox(height: 2),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 10, height: 1.1),
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );

@@ -120,6 +120,16 @@ class CardSettingsPage extends StatelessWidget {
             child: Column(
               children: [
                 SwitchListTile(
+                  secondary: const Icon(Icons.text_fields),
+                  title: const Text('工具栏显示功能名'),
+                  value: settings.toolbarLabels,
+                  onChanged: (v) {
+                    settings.setToolbarLabels(v);
+                    haptic();
+                  },
+                ),
+                const Divider(height: 1),
+                SwitchListTile(
                   secondary: const Icon(Icons.label_outline),
                   title: const Text('显示帖子板块'),
                   value: settings.showDiscussionTags,

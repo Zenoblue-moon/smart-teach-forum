@@ -361,22 +361,29 @@ class _TagGroup extends StatelessWidget {
             ),            // 子版白卡内嵌在主板色块内部，形成「包裹」归属。
             if (count > 0) ...[
               const SizedBox(height: 12),
-              GridView.count(
-                crossAxisCount: 2,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                mainAxisSpacing: 8,
-                crossAxisSpacing: 8,
-                childAspectRatio: 2.55,
-                children: [
-                  for (final c in children)
-                    _ChildTile(
-                      tag: c,
-                      accent: base,
-                      onTap: () => onTapTag(c),
-                      onSubscription: () => onSubscription(c),
-                    ),
-                ],
+              // 用 Wrap 而不是定高网格：名字要能折行，网格的
+              // childAspectRatio 是死高的，一折行就被裁掉半截。
+              LayoutBuilder(
+                builder: (context, box) {
+                  // 两列：减掉中间 8 的间距再对半。
+                  final tileWidth = (box.maxWidth - 8) / 2;
+                  return Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final c in children)
+                        SizedBox(
+                          width: tileWidth,
+                          child: _ChildTile(
+                            tag: c,
+                            accent: base,
+                            onTap: () => onTapTag(c),
+                            onSubscription: () => onSubscription(c),
+                          ),
+                        ),
+                    ],
+                  );
+                },
               ),
             ],
           ],
@@ -449,8 +456,8 @@ class _ChildTile extends StatelessWidget {
         : Color.lerp(Colors.white, accent, 0.32)!;
     final titleColor =
         isDark ? const Color(0xFFEAEFEA) : const Color(0xFF26332B);
-    // 图标沿用板块页胶囊那套：实心色圆 + 提亮图标，
-    // 不再走项目 logo（logo 和板块色容易撞在一起）。
+    // 图标用子版自己的颜色铺圆角矩形，不再走项目 logo
+    // （logo 和板块色容易撞在一起）。
     final dotColor = colorFromHex(tag.color, fallback: accent);
     final onDot =
         ThemeData.estimateBrightnessForColor(dotColor) == Brightness.dark
@@ -468,29 +475,33 @@ class _ChildTile extends StatelessWidget {
         onLongPress: onSubscription,
         borderRadius: BorderRadius.circular(11),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+          padding: const EdgeInsets.fromLTRB(9, 8, 9, 8),
           // 图标固定在最左一列，所有格子的文字起点一致；
-          // 名称跟在图标后面左对齐，长名字按剩余宽度省略。
+          // 文字跟在图标后面，放不下就折行。图标与文字整体居中，
+          // 折成两行时图标落在文字块的垂直中线上。
           child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Container(
-                width: 21,
-                height: 21,
+                width: 30,
+                height: 30,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: dotColor,
-                  shape: BoxShape.circle,
+                  borderRadius: BorderRadius.circular(9),
                 ),
-                child: Icon(TagIcons.of(tag), size: 12, color: onDot),
+                child: Icon(TagIcons.of(tag), size: 17, color: onDot),
               ),
-              const SizedBox(width: 7),
+              const SizedBox(width: 9),
               Expanded(
                 child: Text(
                   tag.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  // 折行而不是省略号：板块名是唯一用来辨认的信息，
+                  // 截成「InkCanvasForClass C…」反而认不出。
+                  softWrap: true,
                   style: TextStyle(
-                    fontSize: 12.5,
+                    fontSize: 14,
+                    height: 1.2,
                     fontWeight: FontWeight.w700,
                     color: titleColor,
                   ),
