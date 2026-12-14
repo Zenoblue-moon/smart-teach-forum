@@ -606,12 +606,19 @@ class _HtmlContentState extends State<HtmlContent> {
     );
   }
 
-  /// 段落里是否含需要 WidgetSpan 的元素（图片、表格、视频等）。
+  /// 段落里是否含需要 WidgetSpan 的元素（图片、表格、视频、楼层提及等）。
   ///
   /// 这些段落不能走可选中解析器：`StyledText.selectable` 只能用纯文字
   /// span，WidgetSpan 会被丢掉，图片就整块消失了。
+  ///
+  /// `PostMention` 也算：它的「回复图标 + 昵称」和点击弹窗都靠 WidgetSpan
+  /// 实现，一旦跟着可选中路线走就被丢成普通蓝色链接，点了没反应
+  /// （d/3969 里 `chuyue136` 那种就是）。
+  ///
+  /// 注意这里不能夹带控制字符：早先正则字符类里混进了一个退格符（0x08），
+  /// 匹配结果跟着坏掉，波及到所有走这条判断的段落。
   bool _hasRichElements(String segment) => RegExp(
-        r'<(img|table|video|audio|iframe|svg|details)',
+        r'<(img|table|video|audio|iframe|svg|details)|class="[^"]*PostMention',
         caseSensitive: false,
       ).hasMatch(segment);
 
