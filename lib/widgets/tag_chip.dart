@@ -74,7 +74,12 @@ class TagChip extends StatelessWidget {
             // 卡片底部那一行宽度有限（作者 + 板块 + 数据都在里面），
             // 宽度不够时省略号收尾，至少别把行撑破。
             maxLines: 1,
-            softWrap: false,
+            // 不能关 softWrap。关掉之后 Text 会按「单行无限宽」排版，
+            // 父级给的宽度上限对它不起作用，于是明明还有空间却提前
+            // 收成省略号——卡片底部那个子版胶囊右侧留一大块空就是这
+            // 么来的。配合 maxLines 1，softWrap 开着才能真正吃满可用
+            // 宽度再截断。
+            softWrap: true,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: fg,
