@@ -19,7 +19,6 @@ class ReplyPage extends StatefulWidget {
   const ReplyPage({
     Key? key,
     required this.discussionId,
-    this.discussionTitle = '',
     this.quoteContent,
     this.quoteAuthor,
     this.postId,
@@ -27,7 +26,6 @@ class ReplyPage extends StatefulWidget {
   }) : super(key: key);
 
   final String discussionId;
-  final String discussionTitle;
   final String? quoteContent;
   final String? quoteAuthor;
 
@@ -48,13 +46,16 @@ class _ReplyPageState extends State<ReplyPage> {
       GlobalKey<MarkdownEditorState>();
   bool _submitting = false;
   bool _keepQuote = true;
+
   /// 预览开关：打开后正文区换成渲染结果。
   bool _previewing = false;
+
   /// 是否已保存过草稿。存在时才显示「删除草稿」。
   bool _hasDraft = false;
   Timer? _draftTimer;
 
-  String get _draftKey => '${AppConfig.kDraftReplyPrefix}${widget.discussionId}';
+  String get _draftKey =>
+      '${AppConfig.kDraftReplyPrefix}${widget.discussionId}';
 
   bool get _isEditing => widget.editingPost != null;
 
@@ -296,16 +297,6 @@ class _ReplyPageState extends State<ReplyPage> {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (widget.discussionTitle.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Text(
-                widget.discussionTitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-              ),
-            ),
           Expanded(
             child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),

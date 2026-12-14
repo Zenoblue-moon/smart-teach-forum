@@ -863,7 +863,6 @@ class _DiscussionPageState extends State<DiscussionPage> {
         .push(MaterialPageRoute(
       builder: (_) => ReplyPage(
         discussionId: widget.discussionId,
-        discussionTitle: _title,
         quoteContent: quoteContent,
         quoteAuthor: quoteAuthor,
         postId: quotePostId,
@@ -906,7 +905,6 @@ class _DiscussionPageState extends State<DiscussionPage> {
       MaterialPageRoute<Post>(
         builder: (_) => ReplyPage(
           discussionId: widget.discussionId,
-          discussionTitle: _title,
           editingPost: post,
         ),
       ),
