@@ -383,7 +383,8 @@ class _ProfilePageState extends State<ProfilePage> {
     return Card(
       child: Column(
         children: [
-          // ── 外观 ──
+          _cardHeader('外观', Icons.palette_outlined),
+
           ListTile(
             leading: const Icon(Icons.brightness_6_outlined),
             title: const Text('深色模式'),
@@ -412,7 +413,7 @@ class _ProfilePageState extends State<ProfilePage> {
               haptic();
             },
           ),
-          // 配色预设：只在不用动态取色时才有意义，收起来不留空档。
+          // 配色预设：只在不用动态取色时才有意义，跟着开关一起收起。
           if (!settings.dynamicColor) ...[
             const Divider(height: 1),
             Padding(
@@ -428,8 +429,24 @@ class _ProfilePageState extends State<ProfilePage> {
               ),
             ),
           ],
+          const Divider(height: 1),
+          ListTile(
+            leading: const Icon(Icons.animation),
+            title: const Text('页面过渡动画'),
+            trailing: DropdownButton<PageTransitionType>(
+              value: settings.pageTransition,
+              isDense: true,
+              underline: const SizedBox.shrink(),
+              onChanged: (t) {
+                if (t != null) settings.setPageTransition(t);
+              },
+              items: [
+                for (final t in PageTransitionType.values)
+                  DropdownMenuItem(value: t, child: Text(t.label)),
+              ],
+            ),
+          ),
 
-          // ── 交互与反馈 ──
           const Divider(height: 1),
           SwitchListTile(
             secondary: const Icon(Icons.vibration),
@@ -463,26 +480,7 @@ class _ProfilePageState extends State<ProfilePage> {
               ),
             ),
           ],
-          const Divider(height: 1),
-          ListTile(
-            leading: const Icon(Icons.animation),
-            title: const Text('页面过渡动画'),
-            trailing: DropdownButton<PageTransitionType>(
-              value: settings.pageTransition,
-              isDense: true,
-              underline: const SizedBox.shrink(),
-              onChanged: (t) {
-                if (t != null) settings.setPageTransition(t);
-              },
-              items: [
-                for (final t in PageTransitionType.values)
-                  DropdownMenuItem(value: t, child: Text(t.label)),
-              ],
-            ),
-          ),
 
-          // ── 列表与卡片 ──
-          const Divider(height: 1),
           SwitchListTile(
             secondary: const Icon(Icons.text_fields),
             title: const Text('工具栏显示功能名'),
@@ -535,7 +533,31 @@ class _ProfilePageState extends State<ProfilePage> {
               haptic();
             },
           ),
+          const Divider(height: 1),
+          SwitchListTile(
+            secondary: const Icon(Icons.event_available_outlined),
+            title: const Text('首页横幅'),
+            value: settings.showCheckinBanner,
+            onChanged: (v) {
+              settings.setShowCheckinBanner(v);
+              haptic();
+            },
+          ),
         ],
+      ),
+    );
+  }
+
+  /// 设置卡片的大标题（每张卡一行）。
+  ///
+  /// 和「更新」那张卡的标题行同一套排版：图标 + 粗体文字，不加底色、
+  /// 不加描边，也不响应点击。
+  Widget _cardHeader(String title, IconData icon) {
+    return ListTile(
+      leading: Icon(icon),
+      title: Text(
+        title,
+        style: const TextStyle(fontWeight: FontWeight.bold),
       ),
     );
   }
@@ -547,16 +569,6 @@ class _ProfilePageState extends State<ProfilePage> {
     return Card(
       child: Column(
         children: [
-          SwitchListTile(
-            secondary: const Icon(Icons.event_available_outlined),
-            title: const Text('首页横幅'),
-            value: settings.showCheckinBanner,
-            onChanged: (v) {
-              settings.setShowCheckinBanner(v);
-              _haptic();
-            },
-          ),
-          const Divider(height: 1),
           ListTile(
             leading: const Icon(Icons.article_outlined),
             title: const Text('运行日志'),
