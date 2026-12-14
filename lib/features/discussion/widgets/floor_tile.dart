@@ -1,0 +1,395 @@
+// 楼层卡片：单条回复的完整渲染（作者、正文、投票、反应、菜单）。
+//
+// 这是 discussion_page 的 part：拆出来只为把这页缩短到能读的长度，
+// 私有符号仍与主文件共享同一作用域。
+part of '../discussion_page.dart';
+
+/// 单个楼层。
+class PostTile extends StatelessWidget {
+  const PostTile({
+    Key? key,
+    required this.post,
+    required this.isHighlighted,
+    required this.onImageTap,
+    required this.onFloorLink,
+    required this.onUserLink,
+    required this.onAuthorTap,
+    required this.onReply,
+    required this.onCopyLink,
+    required this.onVote,
+    required this.onReact,
+    this.onEdit,
+    this.onEditHistory,
+    this.onDelete,
+    this.onReport,
+    this.currentReactionEmoji,
+    this.reactionEmojis = const {},
+    this.isOwnPost = false,
+  }) : super(key: key);
+
+  final Post post;
+  final bool isHighlighted;
+  final void Function(List<String>, int) onImageTap;
+  final void Function(String, int) onFloorLink;
+  final void Function(String) onUserLink;
+  final VoidCallback? onAuthorTap;
+  final VoidCallback onReply;
+  final VoidCallback onCopyLink;
+  final void Function(bool upvote, bool downvote) onVote;
+  final VoidCallback onReact;
+
+  /// 编辑该回复（无权限时为 null）。
+  final VoidCallback? onEdit;
+
+  /// 查看编辑记录（无权限或编辑次数不足时为 null）。
+  final VoidCallback? onEditHistory;
+
+  /// 删除该回复（无权限时为 null）。
+  final VoidCallback? onDelete;
+
+  /// 举报该回复（无权限时为 null）。
+  final VoidCallback? onReport;
+
+  /// 当前用户所选表情的 Emoji（用于在按钮上显示）。
+  final String? currentReactionEmoji;
+
+  /// reaction id -> Emoji 映射，用于展示该楼层收到的全部表情。
+  final Map<String, String> reactionEmojis;
+
+  /// 是否为当前登录用户自己的楼层（自己的回复不显示表情按钮）。
+  final bool isOwnPost;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final number = post.number ?? 0;
+
+    return Container(
+      color: isHighlighted ? scheme.primary.withOpacity(0.10) : null,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      child: post.isEvent
+          ? _buildEventTile(context, scheme, number)
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    if (post.author != null) ...[
+                      InkWell(
+                        onTap: onAuthorTap,
+                        borderRadius: BorderRadius.circular(999),
+                        child: UserAvatar(user: post.author!, radius: 15),
+                      ),
+                      const SizedBox(width: 10),
+                    ],
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          InkWell(
+                            onTap: onAuthorTap,
+                            child: Text(
+                              post.author?.displayName ?? '未知用户',
+                              // 与楼主的作者块统一：头像 15、昵称 13.5、时间 11.5。
+                              style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                          Wrap(
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                formatDateTime(post.createdAt),
+                                style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: scheme.onSurfaceVariant),
+                              ),
+                              if (post.editedAt != null) ...[
+                                const Text(' · ',
+                                    style: TextStyle(
+                                        fontSize: 11.5, color: Colors.grey)),
+                                if (onEditHistory != null)
+                                  InkWell(
+                                    onTap: onEditHistory,
+                                    borderRadius: BorderRadius.circular(4),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 1, vertical: 2),
+                                      child: Text(
+                                        post.revisionCount > 1
+                                            ? '已编辑 ${post.revisionCount} 次'
+                                            : '已编辑',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          color: scheme.primary,
+                                          decoration:
+                                              TextDecoration.underline,
+                                          decorationColor:
+                                              scheme.primary.withOpacity(0.5),
+                                        ),
+                                      ),
+                                    ),
+                                  )
+                                else
+                                  const Text('已编辑',
+                                      style: TextStyle(
+                                          fontSize: 11.5, color: Colors.grey)),
+                              ],
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    Text(
+                      '#$number',
+                      style: TextStyle(
+                          fontSize: 13, color: scheme.onSurfaceVariant),
+                    ),
+                    if (onEdit != null ||
+                        onEditHistory != null ||
+                        onDelete != null ||
+                        onReport != null)
+                      _floorMenu(scheme),
+                  ],
+                ),
+                if (post.warnings.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  _WarningBanner(warnings: post.warnings),
+                ],
+                const SizedBox(height: 12),
+                HtmlContent(
+                  html: post.contentHtml,
+                  onImageTap: onImageTap,
+                  onFloorLink: onFloorLink,
+                  onUserLink: onUserLink,
+                  // 正文里的 `[#板块]` 胶囊点开就是该板块的帖子列表。
+                  onTagTap: (slug, name, color) {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => TagDiscussionsPage(
+                          tag: Tag.fromJson(<String, dynamic>{
+                            'id': '',
+                            'attributes': <String, dynamic>{
+                              'name': name,
+                              'slug': slug,
+                              'color': color,
+                            },
+                          }),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 2,
+                  runSpacing: 2,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    _voteButton(context, up: true),
+                    _voteButton(context, up: false),
+                    // 自己的回复不显示表情按钮（不能给自己加表情）。
+                    if (!isOwnPost) _reactButton(context),
+                    TextButton.icon(
+                      onPressed: onReply,
+                      icon: const Icon(Icons.reply, size: 16),
+                      label: const Text('回复'),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: onCopyLink,
+                      icon: const Icon(Icons.link, size: 16),
+                      label: const Text('复制'),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+    );
+  }
+
+  /// 系统事件帖子（改标签 / 置顶 / 锁定 / 改标题等）的可读卡片。
+  Widget _buildEventTile(BuildContext context, ColorScheme scheme, int number) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Container(
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: scheme.primary.withOpacity(0.12),
+          ),
+          child: Icon(_eventIcon(), size: 18, color: scheme.primary),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                post.eventDescription,
+                style: const TextStyle(fontSize: 14, height: 1.4),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                formatDateTime(post.createdAt),
+                style: const TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+            ],
+          ),
+        ),
+        Text(
+          '#$number',
+          style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+        ),
+      ],
+    );
+  }
+
+  IconData _eventIcon() {
+    switch (post.contentType) {
+      case 'discussionTagged':
+        return Icons.label_outline;
+      case 'discussionStickied':
+      case 'discussionSuperStickied':
+        return Icons.push_pin_outlined;
+      case 'discussionRenamed':
+        return Icons.edit_outlined;
+      case 'discussionLocked':
+        return Icons.lock_outline;
+      default:
+        return Icons.info_outline;
+    }
+  }
+
+  /// 楼层右上角的「更多」菜单：编辑 / 编辑记录 / 举报 / 删除。
+  Widget _floorMenu(ColorScheme scheme) {
+    return PopupMenuButton<String>(
+      icon: Icon(Icons.more_horiz, size: 18, color: scheme.onSurfaceVariant),
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+      tooltip: '楼层操作',
+      onSelected: (v) {
+        if (v == 'edit') onEdit?.call();
+        if (v == 'history') onEditHistory?.call();
+        if (v == 'delete') onDelete?.call();
+        if (v == 'report') onReport?.call();
+      },
+      itemBuilder: (_) => [
+        if (onEdit != null)
+          PopupMenuItem<String>(
+            value: 'edit',
+            child: Row(
+              children: const [
+                Icon(Icons.edit_outlined, size: 19),
+                SizedBox(width: 10),
+                Text('编辑'),
+              ],
+            ),
+          ),
+        if (onEditHistory != null)
+          PopupMenuItem<String>(
+            value: 'history',
+            child: Row(
+              children: const [
+                Icon(Icons.history, size: 19),
+                SizedBox(width: 10),
+                Text('编辑记录'),
+              ],
+            ),
+          ),
+        if (onReport != null)
+          PopupMenuItem<String>(
+            value: 'report',
+            child: Row(
+              children: const [
+                Icon(Icons.flag_outlined, size: 19),
+                SizedBox(width: 10),
+                Text('举报'),
+              ],
+            ),
+          ),
+        if (onDelete != null)
+          PopupMenuItem<String>(
+            value: 'delete',
+            child: Row(
+              children: [
+                Icon(Icons.delete_outline, size: 19, color: scheme.error),
+                const SizedBox(width: 10),
+                Text('删除回复', style: TextStyle(color: scheme.error)),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _voteButton(BuildContext context, {required bool up}) {
+    final scheme = Theme.of(context).colorScheme;
+    final selected = up ? post.hasUpvoted : post.hasDownvoted;
+    final color = up ? scheme.primary : Colors.redAccent;
+    final icon = up
+        ? (selected ? Icons.thumb_up_alt : Icons.thumb_up_alt_outlined)
+        : (selected ? Icons.thumb_down_alt : Icons.thumb_down_alt_outlined);
+    final label = up ? (post.votes > 0 ? '${post.votes}' : '赞') : '踩';
+    return TextButton.icon(
+      onPressed: post.canVote
+          ? () => up
+              ? onVote(!post.hasUpvoted, false)
+              : onVote(false, !post.hasDownvoted)
+          : null,
+      icon: Icon(icon, size: 16, color: selected ? color : null),
+      label: Text(label),
+      style: TextButton.styleFrom(
+        primary: selected ? color : scheme.onSurfaceVariant,
+        visualDensity: VisualDensity.compact,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+      ),
+    );
+  }
+
+  Widget _reactButton(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+
+    // 汇总该楼层收到的全部表情（含他人），按数量从多到少展示。
+    final entries = post.reactionCounts.entries
+        .where((e) => e.value > 0)
+        .toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final hasAny = entries.isNotEmpty;
+
+    // 自己的楼层且没有任何表情时不显示按钮（不能给自己加表情）。
+    if (isOwnPost && !hasAny) return const SizedBox.shrink();
+
+    final ownReacted = post.userReactionIdentifier != null;
+    final preview = entries.take(3).map((e) {
+      final emoji = reactionEmojis[e.key] ?? '😀';
+      return e.value > 1 ? '$emoji ${e.value}' : emoji;
+    }).join('  ');
+
+    return TextButton.icon(
+      // 自己的楼层只读展示别人给的表情，不能继续添加。
+      onPressed: (isOwnPost || !post.canReact) ? null : onReact,
+      icon: Icon(
+        ownReacted ? Icons.emoji_emotions : Icons.emoji_emotions_outlined,
+        size: 16,
+        color: (ownReacted || hasAny) ? scheme.primary : null,
+      ),
+      label: Text(hasAny ? preview : '表情'),
+      style: TextButton.styleFrom(
+        primary: (ownReacted || hasAny) ? scheme.primary : scheme.onSurfaceVariant,
+        visualDensity: VisualDensity.compact,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+      ),
+    );
+  }
+}
