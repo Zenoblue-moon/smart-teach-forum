@@ -313,6 +313,10 @@ class DiscussionCard extends StatelessWidget {
           Expanded(
             child: Wrap(
               alignment: WrapAlignment.end,
+              // Wrap 的交叉轴只会把子项对齐到行首，文字胶囊与只有图标的
+              // AI 胶囊高度差一点点就会顶对齐，看起来就是「AI 没居中」。
+              // 这里显式按中线对齐，并把每个胶囊包一层 Center 兜住。
+              crossAxisAlignment: WrapCrossAlignment.center,
               spacing: 6,
               runSpacing: 4,
               children: [
