@@ -2,20 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../core/card_prefs.dart';
 import '../../core/config.dart';
 import '../../core/haptics.dart';
 import '../../core/models.dart';
 import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
 import '../../core/services/update_checker.dart';
-import '../../core/theme_presets.dart';
 import '../../widgets/user_avatar.dart';
 import '../auth/web_login_page.dart';
 import 'about_page.dart';
 import 'account_security_page.dart';
+import 'appearance_settings_page.dart';
 import 'edit_profile_page.dart';
 import 'ignored_users_page.dart';
+import 'interaction_settings_page.dart';
 import 'logs_page.dart';
 import 'user_page.dart';
 import '../../core/logger.dart';
@@ -101,26 +101,14 @@ class _ProfilePageState extends State<ProfilePage> {
           children: [
             if (auth.isLoggedIn) ..._buildLoggedIn(auth) else ..._buildGuest(),
             const SizedBox(height: 8),
-            _buildAppearanceCard(),
+            _buildPreferencesCard(),
             const SizedBox(height: 8),
             _buildUpdateCard(),
             const SizedBox(height: 8),
-            _buildAboutCard(),
+            _buildOtherCard(),
             if (auth.isLoggedIn) ...[
               const SizedBox(height: 8),
               _buildAccountCard(auth),
-              const SizedBox(height: 8),
-              Card(
-                child: ListTile(
-                  leading: const Icon(Icons.logout, color: Colors.red),
-                  title:
-                      const Text('退出登录', style: TextStyle(color: Colors.red)),
-                  onTap: () async {
-                    await auth.logout();
-                    setState(() => _me = null);
-                  },
-                ),
-              ),
             ],
             const SizedBox(height: 16),
           ],
@@ -251,43 +239,6 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  Widget _buildAboutCard() {
-    return Card(
-      child: Column(
-        children: [
-          const ListTile(
-            leading: Icon(Icons.info_outline),
-            title: Text('关于', style: TextStyle(fontWeight: FontWeight.bold)),
-          ),
-          ListTile(
-            leading: const Icon(Icons.app_settings_alt_outlined),
-            title: const Text('关于本应用'),
-            trailing: const Icon(Icons.chevron_right, size: 20),
-            onTap: () => Navigator.of(context)
-                .push(MaterialPageRoute(builder: (_) => const AboutPage())),
-          ),
-          ListTile(
-            leading: const Icon(Icons.verified_outlined),
-            title: const Text('开源许可'),
-            trailing: const Icon(Icons.chevron_right, size: 20),
-            onTap: () => showLicensePage(
-              context: context,
-              applicationName: AppConfig.siteName,
-              applicationVersion: AppConfig.appVersion,
-            ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.article_outlined),
-            title: const Text('运行日志'),
-            trailing: const Icon(Icons.chevron_right, size: 20),
-            onTap: () => Navigator.of(context)
-                .push(MaterialPageRoute(builder: (_) => const LogsPage())),
-          ),
-        ],
-      ),
-    );
-  }
-
   Future<void> _checkUpdate() async {
     final messenger = ScaffoldMessenger.of(context);
     messenger
@@ -409,93 +360,45 @@ class _ProfilePageState extends State<ProfilePage> {
     ];
   }
 
-  Widget _buildAppearanceCard() {
-    final settings = context.watch<SettingsState>();
-    final scheme = Theme.of(context).colorScheme;
-
+  /// 偏好入口：外观与交互各自有独立页面，这里只挂入口。
+  Widget _buildPreferencesCard() {
     return Card(
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const ListTile(
-            leading: Icon(Icons.palette_outlined),
-            title: Text('外观', style: TextStyle(fontWeight: FontWeight.bold)),
-          ),
-          if (!settings.dynamicColor) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('应用主题',
-                      style: TextStyle(fontSize: 13, color: Colors.grey)),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 14,
-                    runSpacing: 14,
-                    children: [
-                      for (var i = 0; i < kThemePresets.length; i++)
-                        _presetItem(settings, scheme, i),
-                    ],
-                  ),
-                ],
-              ),
+          ListTile(
+            leading: const Icon(Icons.palette_outlined),
+            title: const Text('外观'),
+            subtitle: const Text('深色模式、配色预设、动态取色'),
+            trailing: const Icon(Icons.chevron_right, size: 20),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                  builder: (_) => const AppearanceSettingsPage()),
             ),
-            const Divider(height: 1),
-          ],
-          SwitchListTile(
-            secondary: const Icon(Icons.auto_awesome),
-            title: const Text('动态取色'),
-            value: settings.dynamicColor,
-            onChanged: (v) {
-              settings.setDynamicColor(v);
-              _haptic();
-            },
-          ),
-          const Divider(height: 1),
-          SwitchListTile(
-            secondary: const Icon(Icons.label_outline),
-            title: const Text('显示帖子板块'),
-            value: settings.showDiscussionTags,
-            onChanged: (v) {
-              settings.setShowDiscussionTags(v);
-              _haptic();
-            },
           ),
           const Divider(height: 1),
           ListTile(
-            enabled: settings.showDiscussionTags,
-            leading: const Icon(Icons.vertical_align_top),
-            title: const Text('板块显示位置'),
-            trailing: DropdownButton<CardTagPosition>(
-              value: settings.cardTagPosition,
-              isDense: true,
-              underline: const SizedBox.shrink(),
-              onChanged: settings.showDiscussionTags
-                  ? (p) {
-                      if (p != null) {
-                        settings.setCardTagPosition(p);
-                        _haptic();
-                      }
-                    }
-                  : null,
-              items: [
-                for (final p in CardTagPosition.values)
-                  DropdownMenuItem(value: p, child: Text(p.label)),
-              ],
+            leading: const Icon(Icons.touch_app_outlined),
+            title: const Text('交互与反馈'),
+            subtitle: const Text('震动、页面过渡动画'),
+            trailing: const Icon(Icons.chevron_right, size: 20),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                  builder: (_) => const InteractionSettingsPage()),
             ),
           ),
-          const Divider(height: 1),
-          SwitchListTile(
-            secondary: const Icon(Icons.notes),
-            title: const Text('显示帖子内容'),
-            value: settings.showCardExcerpt,
-            onChanged: (v) {
-              settings.setShowCardExcerpt(v);
-              _haptic();
-            },
-          ),
-          const Divider(height: 1),
+        ],
+      ),
+    );
+  }
+
+  /// 其他：签到横幅、运行日志、关于、开源许可，外加退出登录。
+  Widget _buildOtherCard() {
+    final settings = context.watch<SettingsState>();
+    final auth = context.watch<AuthState>();
+
+    return Card(
+      child: Column(
+        children: [
           SwitchListTile(
             secondary: const Icon(Icons.event_available_outlined),
             title: const Text('首页签到横幅'),
@@ -506,145 +409,44 @@ class _ProfilePageState extends State<ProfilePage> {
             },
           ),
           const Divider(height: 1),
-          SwitchListTile(
-            secondary: const Icon(Icons.science_outlined),
-            title: const Text('开发者模式'),
-            subtitle: const Text('签到横幅常驻展开态，便于对版式'),
-            value: settings.developerMode,
-            onChanged: (v) {
-              settings.setDeveloperMode(v);
-              _haptic();
-            },
+          ListTile(
+            leading: const Icon(Icons.article_outlined),
+            title: const Text('运行日志'),
+            trailing: const Icon(Icons.chevron_right, size: 20),
+            onTap: () => Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => const LogsPage())),
           ),
           const Divider(height: 1),
           ListTile(
-            leading: const Icon(Icons.animation),
-            title: const Text('页面过渡动画'),
-            trailing: DropdownButton<PageTransitionType>(
-              value: settings.pageTransition,
-              isDense: true,
-              underline: const SizedBox.shrink(),
-              onChanged: (t) {
-                if (t != null) settings.setPageTransition(t);
-              },
-              items: [
-                for (final t in PageTransitionType.values)
-                  DropdownMenuItem(value: t, child: Text(t.label)),
-              ],
-            ),
+            leading: const Icon(Icons.app_settings_alt_outlined),
+            title: const Text('关于本应用'),
+            trailing: const Icon(Icons.chevron_right, size: 20),
+            onTap: () => Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => const AboutPage())),
           ),
           const Divider(height: 1),
-          SwitchListTile(
-            secondary: const Icon(Icons.vibration),
-            title: const Text('震动反馈'),
-            value: settings.hapticsEnabled,
-            onChanged: (v) {
-              settings.setHaptics(v);
-              // 打开时就按当前档位震一下，顺手给了个预览。
-              Haptics.play(enabled: v, level: settings.hapticsLevel);
-            },
+          ListTile(
+            leading: const Icon(Icons.verified_outlined),
+            title: const Text('开源许可'),
+            trailing: const Icon(Icons.chevron_right, size: 20),
+            onTap: () => showLicensePage(
+              context: context,
+              applicationName: AppConfig.siteName,
+              applicationVersion: AppConfig.appVersion,
+            ),
           ),
-          // 关闭震动时这一行没有意义，直接收起，列表不留空档。
-          if (settings.hapticsEnabled) ...[
+          if (auth.isLoggedIn) ...[
             const Divider(height: 1),
             ListTile(
-              leading: const Icon(Icons.graphic_eq),
-              title: const Text('震动强度'),
-              trailing: DropdownButton<HapticsLevel>(
-                value: settings.hapticsLevel,
-                isDense: true,
-                underline: const SizedBox.shrink(),
-                onChanged: (l) {
-                  if (l == null) return;
-                  settings.setHapticsLevel(l);
-                  // 选中即试，三档的差别能马上感觉到。
-                  Haptics.play(enabled: true, level: l);
-                },
-                items: [
-                  for (final l in HapticsLevel.values)
-                    DropdownMenuItem(value: l, child: Text(l.label)),
-                ],
-              ),
-            ),
-          ],
-          const Divider(height: 1),
-          ListTile(
-            leading: const Icon(Icons.brightness_6_outlined),
-            title: const Text('深色模式'),
-            trailing: DropdownButton<ThemeMode>(
-              value: settings.themeMode,
-              isDense: true,
-              underline: const SizedBox.shrink(),
-              onChanged: (m) {
-                if (m != null) settings.setThemeMode(m);
+              leading: const Icon(Icons.logout, color: Colors.red),
+              title: const Text('退出登录', style: TextStyle(color: Colors.red)),
+              onTap: () async {
+                await auth.logout();
+                setState(() => _me = null);
               },
-              items: const [
-                DropdownMenuItem(value: ThemeMode.system, child: Text('跟随系统')),
-                DropdownMenuItem(value: ThemeMode.light, child: Text('浅色')),
-                DropdownMenuItem(value: ThemeMode.dark, child: Text('深色')),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _presetItem(SettingsState settings, ColorScheme scheme, int index) {
-    final preset = kThemePresets[index];
-    final selected = settings.themePresetIndex == index;
-    return InkWell(
-      onTap: () {
-        settings.setThemePreset(index);
-        _haptic();
-      },
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: selected ? scheme.primary : Colors.transparent,
-            width: 2,
-          ),
-          color:
-              selected ? scheme.primary.withOpacity(0.08) : Colors.transparent,
-        ),
-        child: Column(
-          children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _dot(preset.primary),
-                const SizedBox(width: 4),
-                _dot(preset.secondary),
-                const SizedBox(width: 4),
-                _dot(preset.tertiary),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              preset.name,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: selected ? FontWeight.bold : FontWeight.normal,
-                color: selected ? scheme.primary : scheme.onSurface,
-              ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-
-  Widget _dot(Color color) {
-    return Container(
-      width: 18,
-      height: 18,
-      decoration: BoxDecoration(
-        color: color,
-        shape: BoxShape.circle,
-        border: Border.all(color: Colors.black12, width: 0.5),
+        ],
       ),
     );
   }

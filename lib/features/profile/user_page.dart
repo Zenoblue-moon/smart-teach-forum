@@ -1,3 +1,4 @@
+import 'dart:ui' show ImageFilter;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -263,6 +264,10 @@ class _UserPageState extends State<UserPage>
         ? u.displayName
         : (username.isEmpty ? '用户' : username);
     final scheme = Theme.of(context).colorScheme;
+    // 顶栏文字/图标：收起后顶栏是中性表面色，用中性对比色最稳。
+    final onHeader = Theme.of(context).brightness == Brightness.dark
+        ? Colors.white
+        : const Color(0xFF1A1C1A);
     final ignored = auth.isIgnored(u.id);
     final isSelf = auth.isLoggedIn &&
         auth.userId != null &&
@@ -279,8 +284,11 @@ class _UserPageState extends State<UserPage>
                 pinned: true,
                 expandedHeight: 440,
                 elevation: innerBoxIsScrolled ? 4 : 0,
-                backgroundColor: scheme.primary,
-                foregroundColor: Colors.white,
+                // 收起后顶栏用中性表面色：标签文字/指示条要取主题色，
+                // 若底色也用 primary 就会和它糊成一色。
+                backgroundColor:
+                    innerBoxIsScrolled ? scheme.surface : scheme.primary,
+                foregroundColor: onHeader,
                 title: AnimatedOpacity(
                   opacity: innerBoxIsScrolled ? 1 : 0,
                   duration: const Duration(milliseconds: 200),
@@ -288,8 +296,10 @@ class _UserPageState extends State<UserPage>
                     title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        fontSize: 18, fontWeight: FontWeight.bold),
+                    style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        color: onHeader),
                   ),
                 ),
                 actions: [
@@ -306,7 +316,7 @@ class _UserPageState extends State<UserPage>
                     IconButton(
                       icon: Icon(
                         ignored ? Icons.person_add_alt_1 : Icons.block,
-                        color: Colors.white,
+                        color: onHeader,
                       ),
                       tooltip: ignored ? '取消屏蔽' : '屏蔽此用户',
                       onPressed: () => _toggleIgnore(u, ignored),
@@ -319,14 +329,31 @@ class _UserPageState extends State<UserPage>
                 ],
                 flexibleSpace: FlexibleSpaceBar(
                   collapseMode: CollapseMode.parallax,
-                  background: _buildHeaderBackground(u),
+                  background: _HeaderBlur(
+                    child: _buildHeaderBackground(u),
+                  ),
                 ),
                 bottom: TabBar(
                   controller: _tab,
                   isScrollable: true,
-                  labelColor: Colors.white,
-                  unselectedLabelColor: Colors.white70,
-                  indicatorColor: Colors.white,
+                  // 展开态压在封面黑色渐变上 → 白字；
+                  // 收起态顶栏换成中性底色 → 选中用主题色、未选中用次要色，
+                  // 两段状态各自都有对比度，又不会和折叠后的底色撞色。
+                  labelColor:
+                      innerBoxIsScrolled ? scheme.primary : Colors.white,
+                  unselectedLabelColor: innerBoxIsScrolled
+                      ? scheme.onSurfaceVariant
+                      : Colors.white70,
+                  // 必须用 indicator 而不是 indicatorColor：主题里的
+                  // TabBarTheme.indicator 优先级更高，会把它整个盖掉
+                  // （见 tabs.dart 的 _indicator：先取 widget.indicator，
+                  // 再取 tabBarTheme.indicator，最后才用 indicatorColor）。
+                  indicator: UnderlineTabIndicator(
+                    borderSide: BorderSide(
+                      color: innerBoxIsScrolled ? scheme.primary : Colors.white,
+                      width: 2,
+                    ),
+                  ),
                   tabs: const [
                     Tab(text: '回复'),
                     Tab(text: '主题'),
@@ -812,6 +839,60 @@ class _BadgeTile extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// 跟随折叠进度的模糊层：叠在封面之上，只模糊头部自身。
+///
+/// 折叠进度来自 [FlexibleSpaceBarSettings]：它由 FlexibleSpaceBar 每帧下发，
+/// 带 `currentExtent`（当前头部高度）、`minExtent`（收起后高度）、
+/// `maxExtent`（展开时高度）。进度 = 已收起高度 / 可收起高度，是连续值，
+/// 所以模糊强度也跟着连续变化，而不是到某个阈值才突然出现。
+class _HeaderBlur extends StatelessWidget {
+  const _HeaderBlur({required this.child});
+
+  final Widget child;
+
+  /// 完全收起时的最大模糊半径（逻辑像素）。取 18 是为了在深色封面上
+  /// 仍能透过标签栏看清底下内容，再大就会糊成一块色块。
+  static const double _maxSigma = 18;
+
+  @override
+  Widget build(BuildContext context) {
+    final settings =
+        context.dependOnInheritedWidgetOfExactType<FlexibleSpaceBarSettings>();
+
+    // 不在 FlexibleSpaceBar 里时没有折叠进度，直接原样返回。
+    if (settings == null) return child;
+
+    final range = settings.maxExtent - settings.minExtent;
+    if (range <= 0) return child;
+
+    final collapsed = ((settings.maxExtent - settings.currentExtent) / range)
+        .clamp(0.0, 1.0);
+
+    // 展开状态完全不糊，避免影响封面观感与首屏性能。
+    if (collapsed <= 0.001) return child;
+
+    final sigma = _maxSigma * collapsed;
+
+    // 必须自己裁剪：BackdropFilter 采样的是「父级已绘制内容」，
+    // 不裁剪会把头部下方的列表一起糊掉，也会让模糊溢出圆角之外。
+    // 外层 FlexibleSpaceBar 已用 Positioned 限高并做整体淡出，
+    // 这里再包一层 ClipRect 保证只在头部范围内生效。
+    return ClipRect(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          child,
+          // 只糊下层内容，不加色板，保持封面本身的颜色。
+          BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+            child: const SizedBox.expand(),
+          ),
+        ],
       ),
     );
   }

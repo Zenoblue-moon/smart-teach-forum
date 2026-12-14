@@ -30,6 +30,22 @@ class CheckinBanner extends StatefulWidget {
 }
 
 class _CheckinBannerState extends State<CheckinBanner> {
+  /// 右上角装饰圆环的直径与描边。
+  static const double _ringSize = 118;
+  static const double _ringStroke = 15;
+
+  /// 圆环圆心正对卡片右上角点。
+  ///
+  /// 这样环带（半径 44~59）大部分落在卡片之外，被卡片圆角裁掉，只在
+  /// 角上留下与两条边界自然相交的一段弧——贴边走，而不是浮在内部。
+  /// 若把圆心放进卡片内（例如对齐圆角圆心，距角 16px），环带会完整
+  /// 画在卡片内部，看上去就是一个悬空的大圆圈。
+  static const double _ringInset = -_ringSize / 2;
+
+  /// 关闭叉距右上角的内距。叉按钮整体 26px（图标 16 + 内边距 5×2），
+  /// 取 6 让图标视觉上落在角内一点点，不被边界切到。
+  static const double _closeInset = 6;
+
   ForumUser? _user;
   bool _loading = true;
   bool _checking = false;
@@ -40,6 +56,12 @@ class _CheckinBannerState extends State<CheckinBanner> {
 
   /// 上一次 build 看到的登录状态：用来发现「刚登录 / 刚退出」。
   bool? _lastLoggedIn;
+
+  /// 点击签到后紧凑态已展示，5 秒后自动收起的标志。
+  bool _autoDismissed = false;
+
+  /// 紧凑态自动关闭计时器。
+  Timer? _compactTimer;
 
   @override
   void initState() {
@@ -150,8 +172,6 @@ class _CheckinBannerState extends State<CheckinBanner> {
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthState>();
-    final settings = context.watch<SettingsState>();
-    final devMode = settings.developerMode;
     final user = _user;
     final canCheckin = user?.canCheckin ?? false;
 
@@ -178,16 +198,6 @@ class _CheckinBannerState extends State<CheckinBanner> {
     // 首页都会再弹一次那条紧凑条——既和本组件「今日已签到不占位」的
     // 设计相反，也确实是用户反馈的那个重复弹出。
     final checkedIn = _justCheckedIn;
-    // 开发者模式：不管签没签到都钉在展开态，方便对版式；叉掉也不生效。
-    // 未登录时用占位数据预览，否则没数据就没法看版式。
-    if (devMode) {
-      return AnimatedSize(
-        duration: const Duration(milliseconds: 450),
-        curve: Curves.easeOutCubic,
-        alignment: Alignment.topCenter,
-        child: _buildCard(context, auth, user ?? _previewUser, false),
-      );
-    }
     final visible = !_loading &&
         !_dismissed &&
         !_autoDismissed &&
@@ -205,62 +215,65 @@ class _CheckinBannerState extends State<CheckinBanner> {
     );
   }
 
-  /// 开发者模式下的占位用户：只为让展开态有内容可排版。
-  static final ForumUser _previewUser = ForumUser.fromJson(const {
-    'id': 'preview',
-    'attributes': {
-      'username': 'preview',
-      'displayName': '预览用户',
-      'totalContinuousCheckIn': 19,
-      'canCheckin': true,
-    },
-  });
-
   Widget _buildCard(
       BuildContext context, AuthState auth, ForumUser user, bool compact) {
     final scheme = Theme.of(context).colorScheme;
     final continuous = user.totalContinuousCheckIn;
 
-    return AnimatedContainer(
+    final radius = compact ? 12.0 : AppTokens.radiusLg;
+    final card = AnimatedContainer(
       duration: const Duration(milliseconds: 450),
       curve: Curves.easeOutCubic,
-      // 卡片整体略往右上收：左右留白比原先窄一点，上边距比原先小，
-      // 视觉上离标题栏更近，不再显得往下沉、往左偏。
       margin: EdgeInsets.fromLTRB(compact ? 16 : 12, compact ? 12 : 8,
           compact ? 16 : 12, 0),
-      padding: EdgeInsets.symmetric(
-        horizontal: compact ? 12 : 18,
-        // 展开态上内边距比下内边距小，内容重心略提起来。
-        vertical: compact ? 6 : 14,
-      ),
       decoration: BoxDecoration(
         color: compact
             ? AppTokens.soft(scheme.primary, 0.14)
             : scheme.primary,
-        borderRadius: BorderRadius.circular(compact ? 12 : AppTokens.radiusLg),
+        borderRadius: BorderRadius.circular(radius),
       ),
-      child: compact
-          ? Row(
-              children: [
-                Icon(Icons.check_circle, size: 18, color: scheme.primary),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    '今日已签到 · 连续 $continuous 天',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: scheme.primary,
+      // 圆环要溢出到卡片边界之外再被裁掉，才能与圆角严丝合缝。
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        // 卡片必须占满列表宽度（削弱 Stack 只按定位子元素收缩的可能）。
+        fit: StackFit.passthrough,
+        children: [
+          if (compact)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: Row(
+                children: [
+                  Icon(Icons.check_circle, size: 18, color: scheme.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '今日已签到 · 连续 $continuous 天',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.primary,
+                      ),
                     ),
                   ),
-                ),
-                _closeButton(scheme.primary),
-              ],
+                  const SizedBox(width: 26),
+                ],
+              ),
             )
-          : _buildExpanded(context, auth, scheme, continuous),
+          else
+            _buildExpanded(context, auth, scheme, continuous),
+          // 关闭叉与装饰圆环同心，都在右上角贴边。
+          Positioned(
+            right: _closeInset,
+            top: _closeInset,
+            child: _closeButton(
+                compact ? scheme.primary : scheme.onPrimary),
+          ),
+        ],
+      ),
     );
+    return card;
   }
 
   /// 右上角关闭按钮：横幅是可选的提示，得让用户能自己收起来。
@@ -290,31 +303,38 @@ class _CheckinBannerState extends State<CheckinBanner> {
         : (auth.username ?? '朋友');
 
     return Stack(
+      // 圆环保留溢出，交给外层卡片按圆角裁剪；这里若用默认的 hardEdge
+      // 会先被裁成直角方块缺口。
+      clipBehavior: Clip.none,
+      // 让内容铺满宽度，圆环的 right/top 才相对卡片边界定位。
+      fit: StackFit.passthrough,
       children: [
-        // 右上角装饰同心圆（提案视觉）
+        // 右上角装饰圆环：圆心落在卡片右上角以内 `_ringSize/2 -
+        // _ringInset` 处，外沿越过边界后被卡片的圆角裁剪，于是只在角上
+        // 留下一段与边界完全吻合的弧——而不是悬在卡片内部的一个整圆。
         Positioned(
-          right: -28,
-          top: -38,
+          right: _ringInset,
+          top: _ringInset,
           child: Container(
-            width: 130,
-            height: 130,
+            width: _ringSize,
+            height: _ringSize,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              border: Border.all(color: onPrimary.withOpacity(0.16), width: 16),
+              border: Border.all(
+                color: onPrimary.withOpacity(0.16),
+                width: _ringStroke,
+              ),
             ),
           ),
         ),
-        // 叉按钮固定在右上角，不随问候语文字流移动。
-        Positioned(
-          right: 4,
-          top: 4,
-          child: _closeButton(onPrimary),
-        ),
-        Column(
-          // 高度跟着内容走：放进 Column / Expanded 时也不会把整屏撑满。
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+        // 内容整体内缩，避开右上角的圆环与叉。
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+          child: Column(
+            // 高度跟着内容走：放进 Column / Expanded 时也不会把整屏撑满。
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
             Row(
               children: [
                 Text(
@@ -383,14 +403,10 @@ class _CheckinBannerState extends State<CheckinBanner> {
                 ),
               ),
             ),
-          ],
+            ],
+          ),
         ),
       ],
     );
   }
 }
-  /// 点击签到后紧凑态已展示，5 秒后自动收起的标志。
-  bool _autoDismissed = false;
-
-  /// 紧凑态自动关闭计时器。
-  Timer? _compactTimer;

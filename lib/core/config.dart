@@ -54,7 +54,6 @@ class AppConfig {
   /// 开发者模式：签到横幅强制常驻展开态，便于观察版式。
   ///
   /// 只影响自家调试，不改变正常用户看到的形态；关掉即恢复原行为。
-  static const String kDeveloperMode = 'developer_mode';
 
   static const String kCheckinDates = 'checkin_dates';
 
