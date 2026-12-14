@@ -334,6 +334,63 @@ class _HtmlContentState extends State<HtmlContent> {
             );
           }
 
+          // 用户提及（@某人）：class 是 UserMention，href 指到 /u/用户名。
+          // 必须在这里拦成独立 WidgetSpan，不能放给 flutter_html 默认渲染成
+          // 普通文字——外层是 SelectableText.rich，可选中文字上一点就弹
+          // 文本选择框，onLinkTap 根本收不到，用户就卡在选择框里了。
+          final isUserMention = tree.elementClasses.contains('UserMention') ||
+              (_userRe.hasMatch(href) &&
+                  tree.elementClasses.contains('Mention'));
+          if (isUserMention) {
+            final uname = _userRe.firstMatch(href)?.group(1) ?? '';
+            final label = (tree.element?.text ?? '').trim();
+            if (uname.isEmpty) return null;
+            return WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: GestureDetector(
+                onTap: () => onUserLink?.call(uname),
+                child: Text(
+                  label.isNotEmpty ? label : '@$uname',
+                  style: TextStyle(
+                    fontSize: widget.baseFontSize,
+                    color: scheme.primary,
+                  ),
+                ),
+              ),
+            );
+          }
+
+          // 板块提及（[#板块] / TagMention）：href 指到 /t/板块slug。
+          // 不拦的话会被当成站外链接丢进应用内浏览器，而它其实是站内跳转。
+          if (tree.elementClasses.contains('TagMention')) {
+            final slug = _tagRe.firstMatch(href)?.group(1) ?? '';
+            final label = (tree.element?.text ?? '').trim();
+            if (slug.isEmpty || label.isEmpty) return null;
+            // TagMention--colored 的内联色写在 style="--color:#xxx" 上。
+            final style = tree.attributes['style'] ?? '';
+            final colorHex = RegExp(r'--color:\s*(#[0-9a-fA-F]{3,8})')
+                    .firstMatch(style)
+                    ?.group(1) ??
+                '';
+            // 图标挂在里面的 <i class="icon fas fa-shower"> 上，
+            // 名称在 <span class="TagMention-text"> 里（label 已取到整体文本）。
+            // fromFaClass 自己会按 token 从后往前找 fa- 前缀，
+            // 直接传整串 class（如 "icon fa-solid fa-globe"）即可。
+            final iconEl = tree.element?.querySelector('i');
+            final faClass = (iconEl?.attributes['class'] ?? '').trim();
+            return WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: TagMentionChip(
+                name: label,
+                icon: TagIcons.fromFaClass(faClass),
+                color: colorFromHex(colorHex, fallback: scheme.primary),
+                onTap: onTagTap == null
+                    ? null
+                    : () => onTagTap!(slug, label, colorHex),
+              ),
+            );
+          }
+
           // 官网给的 class 有时会丢（不同 Flarum 扩展输出不一致），
           // 只要 href 指到 /d/x/y 且带 data-id，就当作楼层提及处理。
           final isMention = tree.elementClasses.contains('PostMention') ||

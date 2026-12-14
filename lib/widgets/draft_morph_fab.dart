@@ -46,6 +46,8 @@ class DraftMorphFab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+
     if (!hasDraft) {
       // 普通态：和原版一字不差。带文字的用扩展版，纯图标的用标准版。
       // key 固定成 normal，草稿态换成 draft，切换时框架才会跑过渡动画。
@@ -58,25 +60,46 @@ class DraftMorphFab extends StatelessWidget {
       );
     }
 
-    // 草稿态：超高条。圆角沿用 M3 FAB 的 16，只把高度和宽度拉长，
-    // 颜色仍是 FAB 默认的 primaryContainer / onPrimaryContainer。
-    return FloatingActionButton.extended(
+    // 草稿态：超高条 + 下方一行「长按删除」。
+    //
+    // 两点容易踩：
+    // 1. key 必须挂在**最外层**。`Scaffold` 判断「换没换 FAB」看的是
+    //    `widget.child?.key`，挂在里面那颗 FAB 上等于没换，过渡不跑。
+    // 2. 长按不能用一个 `HitTestBehavior.opaque` 的 GestureDetector 罩在
+    //    最外面——它会把命中测试整块吃掉，里面 FAB 的 `onPressed` 就再也
+    //    收不到点击，按钮直接点不动。改成 `deferToChild`，只有子组件
+    //    自己命中时才响应，点击照常落进 FAB。
+    return GestureDetector(
       key: const ValueKey('fab-draft'),
-      onPressed: busy ? null : onTap,
-      icon: Icon(draftIcon),
-      // 长按删草稿。FAB 本身没有 onLongPress，只能包一层 GestureDetector；
-      // 用 opaque 让整块都能接到长按，单击仍走 FAB 自己的 onPressed
-      // （GestureDetector 不声明 onTap，不会抢）。
-      label: GestureDetector(
-        onLongPress: busy ? null : onLongPressDraft,
-        behavior: HitTestBehavior.opaque,
-        child: Text(
-          draftLabel,
-          style: const TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
+      onLongPress: busy ? null : onLongPressDraft,
+      behavior: HitTestBehavior.deferToChild,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          FloatingActionButton.extended(
+            onPressed: busy ? null : onTap,
+            // 圆角沿用 M3 FAB 的 16，高度加宽成超高条，
+            // 颜色仍是 FAB 默认的 primaryContainer / onPrimaryContainer。
+            icon: Icon(draftIcon),
+            label: Text(
+              draftLabel,
+              style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
           ),
-        ),
+          const SizedBox(height: 4),
+          // 小字提示。不塞进 FAB 内部：FAB 高度固定，塞进去会压扁或溢出。
+          Text(
+            '长按删除',
+            style: TextStyle(
+              fontSize: 10.5,
+              height: 1.1,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        ],
       ),
     );
   }
