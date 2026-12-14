@@ -361,12 +361,11 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
           for (final c in _grouped[active] ?? const <Tag>[]) c.id,
         };
         _secondaryIds.removeWhere((id) => !allowed.contains(id));
-        // 只有主板块真的换了才清 AI 子版。原来写成拿 _aiTag.id 和 active
-        // 比，两者永远不同，于是每次打开弹层都把勾选抹掉。
-        final changed = _primary?.id != active.id;
-        if (changed && _aiTag != null && _aiTag!.id != active.id) {
-          _aiSelected = false;
-        }
+        // 不再按「主板块变了就清 AI」处理。首次进来 _primary 还是 null，
+        // 用户勾完 AI 又在左栏换一个主板块，就被这里顺手抹掉——这正是
+        // 「首次选择存不住 AI」的来源。AI 子版是独立开关，跟主板块无关，
+        // 只有明确不适用时才清（见 _aiTag 为空的兜底）。
+        if (_aiTag == null) _aiSelected = false;
         _primary = active;
       });
       // 选板块不会触发文本框监听，草稿得显式存一次，
@@ -688,44 +687,48 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
         ? scheme.primary
         : Color(Tag.parseColor(selected.color) ?? 0xFF26A03D);
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-      child: Wrap(
-        alignment: WrapAlignment.center,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 4,
-        runSpacing: 6,
-        children: [
-          // 主板整块可点，点开分区弹层。
-          InkWell(
-            onTap: _loadingTags ? null : _pickPrimary,
-            borderRadius: BorderRadius.circular(12),
-            child: Padding(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: _boardEntry(
-                scheme: scheme,
-                color: tagColor,
-                icon: selected == null ? Icons.add : TagIcons.of(selected),
-                label: selected?.name ??
-                    (_loadingTags ? '加载中…' : '点击选择分区'),
+    // 整行都可点。早先只给主板那块套 InkWell，选中子版后图标被挤到中间，
+    // 左右两侧看着像是这一行的一部分却点不动，用户只能去戳图标那一小块。
+    // 现在 InkWell 铺满整行，里面那排块只负责显示。
+    return InkWell(
+      onTap: _loadingTags ? null : _pickPrimary,
+      child: SizedBox(
+        width: double.infinity,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 4,
+            runSpacing: 6,
+            children: [
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: _boardEntry(
+                  scheme: scheme,
+                  color: tagColor,
+                  icon: selected == null ? Icons.add : TagIcons.of(selected),
+                  label: selected?.name ??
+                      (_loadingTags ? '加载中…' : '点击选择分区'),
+                ),
               ),
-            ),
+              // 子版只做展示，不挂 ×：要改还是点这一行重开弹层，
+              // 并排的一排里塞删除按钮太容易误触。
+              for (final t in _selectedChips)
+                Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  child: _boardEntry(
+                    scheme: scheme,
+                    color: Color(Tag.parseColor(t.color) ?? 0xFF26A03D),
+                    icon: TagIcons.of(t),
+                    label: t.name,
+                  ),
+                ),
+            ],
           ),
-          // 子版只做展示，不挂 ×：要改还是点主板重开弹层，
-          // 并排的一排里塞删除按钮太容易误触。
-          for (final t in _selectedChips)
-            Padding(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: _boardEntry(
-                scheme: scheme,
-                color: Color(Tag.parseColor(t.color) ?? 0xFF26A03D),
-                icon: TagIcons.of(t),
-                label: t.name,
-              ),
-            ),
-        ],
+        ),
       ),
     );
   }
