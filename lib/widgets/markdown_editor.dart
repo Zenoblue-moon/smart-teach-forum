@@ -57,6 +57,14 @@ class MarkdownEditorState extends State<MarkdownEditor> {
 
   void insertLinePrefix(String prefix) => _insertLine(prefix);
 
+  /// 块级前缀：给选中的每一行都加前缀（引用、无序列表、有序列表用）。
+  ///
+  /// 和 [insertLinePrefix] 的区别：那个只管光标所在的第一行，选区跨多行
+  /// 时也只加一道前缀。工具栏上这几个按钮本来该按整块处理，之前错接了
+  /// 单行版本，选中多行再点列表 / 引用就只动第一行，看着像「点了没反应」。
+  void insertBlockPrefix(String prefix, {bool numbered = false}) =>
+      _insertBlock(prefix, numbered: numbered);
+
   Future<void> pickAndUploadImage() => _pickAndUpload();
 
   Future<void> insertImageUrl() => _insertImageUrl();

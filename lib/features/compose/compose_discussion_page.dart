@@ -810,7 +810,7 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
               _toolItem(Icons.format_italic, '斜体', () => _wrap('_')),
               _toolItem(Icons.format_strikethrough, '删除线', () => _wrap('~~')),
               _toolItem(Icons.format_quote, '引用',
-                  () => _editorKey.currentState?.insertLinePrefix('> ')),
+                  () => _editorKey.currentState?.insertBlockPrefix('> ')),
               // 「黑幕」= 站点中文包里 spoiler_inline 的叫法，不是警告。
               _toolItem(Icons.visibility_off_outlined, '黑幕',
                   () => _editorKey.currentState?.insertSpoiler()),
@@ -820,9 +820,12 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
               _toolItem(Icons.image_outlined, '图片',
                   () => _editorKey.currentState?.pickAndUploadImage()),
               _toolItem(Icons.format_list_bulleted, '无序列表',
-                  () => _editorKey.currentState?.insertLinePrefix('- ')),
-              _toolItem(Icons.format_list_numbered, '有序列表',
-                  () => _editorKey.currentState?.insertLinePrefix('1. ')),
+                  () => _editorKey.currentState?.insertBlockPrefix('- ')),
+              _toolItem(
+                  Icons.format_list_numbered,
+                  '有序列表',
+                  () => _editorKey.currentState
+                      ?.insertBlockPrefix('', numbered: true)),
               _toolItem(Icons.alternate_email, '提及',
                   () => _editorKey.currentState?.insertLinePrefix('@')),
               _toolItem(Icons.emoji_emotions_outlined, '表情', _insertEmoji),
