@@ -19,14 +19,12 @@ class ReplyPage extends StatefulWidget {
   const ReplyPage({
     Key? key,
     required this.discussionId,
-    this.quoteContent,
     this.quoteAuthor,
     this.postId,
     this.editingPost,
   }) : super(key: key);
 
   final String discussionId;
-  final String? quoteContent;
   final String? quoteAuthor;
 
   /// 被回复楼层的帖子 id，用于生成帖子提及（@xxx#p{id}）。
@@ -45,7 +43,6 @@ class _ReplyPageState extends State<ReplyPage> {
   final GlobalKey<MarkdownEditorState> _editorKey =
       GlobalKey<MarkdownEditorState>();
   bool _submitting = false;
-  bool _keepQuote = true;
 
   /// 预览开关：打开后正文区换成渲染结果。
   bool _previewing = false;
@@ -82,7 +79,7 @@ class _ReplyPageState extends State<ReplyPage> {
     super.dispose();
   }
 
-  /// 恢复该讨论下未发送的回复草稿；无草稿则填入默认引用/提及。
+  /// 恢复该讨论下未发送的回复草稿；无草稿则填入默认的楼层提及。
   Future<void> _restoreDraft() async {
     String draft = '';
     try {
@@ -94,23 +91,23 @@ class _ReplyPageState extends State<ReplyPage> {
     }
     if (!mounted) return;
 
-    // 这次带进来的引用 / 提及（选中正文点「引用」时生成）。
-    final incoming = _buildContent(keepQuote: true);
+    // 这次带进来的楼层提及（选中楼层点「引用」时生成）。
+    final incoming = _buildContent();
     String text;
     if (draft.trim().isEmpty) {
       text = incoming;
     } else if (incoming.trim().isEmpty || draft.contains(incoming.trim())) {
-      // 没有新引用，或草稿里已经有这同一段，直接用草稿，避免重复贴。
+      // 没有新提及，或草稿里已经有这同一段，直接用草稿，避免重复贴。
       text = draft;
     } else {
-      // 已有草稿 + 这次又引用了别处：追加到末尾。
-      // 用户常常引用一段、返回、再引用一段，攒着一起发。
+      // 已有草稿 + 这次又 @ 了别的楼层：追加到末尾。
+      // 用户常常 @ 一层、返回、再 @ 另一层，攒着一起发。
       final tail = draft.endsWith('\n') ? '' : '\n\n';
       text = '$draft$tail$incoming';
     }
     setState(() {
       _contentCtrl.text = text;
-      // 只有真正读到草稿才算「已有草稿」；默认引用内容是自动生成的，不算。
+      // 只有真正读到草稿才算「已有草稿」；默认的提及是自动生成的，不算。
       _hasDraft = draft.trim().isNotEmpty;
     });
     _contentCtrl.selection = TextSelection.collapsed(offset: text.length);
@@ -152,7 +149,7 @@ class _ReplyPageState extends State<ReplyPage> {
     }
   }
 
-  /// 删除草稿前二次确认。确认后清空草稿并重置为默认引用内容。
+  /// 删除草稿前二次确认。确认后清空草稿并重置为默认的楼层提及。
   Future<void> _confirmClearDraft() async {
     final ok = await showDialog<bool>(
       context: context,
@@ -177,18 +174,15 @@ class _ReplyPageState extends State<ReplyPage> {
     if (ok != true || !mounted) return;
     await _clearDraft();
     if (!mounted) return;
-    // 回到默认的引用/提及模板，而不是留一个空输入框。
-    final text = _buildContent(keepQuote: _keepQuote);
+    // 回到默认的提及模板，而不是留一个空输入框。
+    final text = _buildContent();
     setState(() {
       _contentCtrl.text = text;
       _contentCtrl.selection = TextSelection.collapsed(offset: text.length);
     });
   }
 
-  bool get _hasQuote =>
-      widget.quoteContent != null && widget.quoteContent!.isNotEmpty;
-
-  /// 楼层提及（如 @"rsy"#p46054），与引用内容相互独立。
+  /// 楼层提及（如 @"rsy"#p46054）。
   String get _mention {
     final author = widget.quoteAuthor;
     if (widget.postId == null || widget.postId!.isEmpty) return '';
@@ -197,18 +191,14 @@ class _ReplyPageState extends State<ReplyPage> {
     return '@"${name.replaceAll('"', "'")}"#p${widget.postId}';
   }
 
-  /// 引用块（> 前缀的 Markdown 引用）。
-  String get _quote {
-    final q = widget.quoteContent;
-    if (q == null || q.isEmpty) return '';
-    return q.split('\n').map((l) => '> $l').join('\n');
-  }
-
-  String _buildContent({required bool keepQuote}) {
-    final parts = <String>[];
-    if (_mention.isNotEmpty) parts.add(_mention);
-    if (keepQuote && _quote.isNotEmpty) parts.add(_quote);
-    return parts.isEmpty ? '' : '${parts.join('\n\n')}\n\n';
+  /// 自动填进正文的内容：只有楼层提及。
+  ///
+  /// 以前还要带一段 `> 引用内容`，正文上方挂了「保留引用内容」开关让人
+  /// 自己选。现在默认就是只 @ 对方，不带引用块——回复框里已经显示了被
+  /// 回复的是哪一层，再贴一遍原文是重复信息，还把正文顶得很长。
+  String _buildContent() {
+    if (_mention.isEmpty) return '';
+    return '$_mention\n\n';
   }
 
   Future<void> _submit() async {
@@ -332,34 +322,6 @@ class _ReplyPageState extends State<ReplyPage> {
                       // 和发帖页一致：默认 6 行，内容变长自动增高。
                       minLines: 6,
                     ),
-                  if (!_isEditing && _hasQuote) ...[
-                    const SizedBox(height: 12),
-                    SwitchListTile(
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                      value: _keepQuote,
-                      onChanged: (v) {
-                        setState(() {
-                          _keepQuote = v;
-                          _contentCtrl.text = _buildContent(keepQuote: v);
-                          _contentCtrl.selection = TextSelection.collapsed(
-                              offset: _contentCtrl.text.length);
-                        });
-                      },
-                      title: const Text('保留引用内容',
-                          style: TextStyle(
-                              fontSize: 15, fontWeight: FontWeight.w600)),
-                      subtitle: Text(
-                        _keepQuote ? '保留 > 引用内容' : '已删除 > 引用，仅保留 @提及',
-                        style: TextStyle(
-                            fontSize: 12, color: scheme.onSurfaceVariant),
-                      ),
-                      secondary: Icon(
-                        _keepQuote
-                            ? Icons.format_quote
-                            : Icons.format_quote_outlined,
-                      ),
-                    ),
-                  ],
                 ],
               ),
             ),

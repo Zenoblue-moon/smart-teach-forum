@@ -769,9 +769,12 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
         ),
         border: InputBorder.none,
         counterText: '',
-        // 外层不再统一加左右内边距，这里补回来，标题才和上下文字块对齐。
-        contentPadding:
-            const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+        // 左右内边距统一由外层 Padding 给（16），这里必须归零。
+        //
+        // 以前这里也写了 horizontal: 16，加上外层那份等于是 32，而正文
+        // 只有外层那 16：两个输入框的提示字「标题」和「正文」左边差了
+        // 一整截。vertical 同理，原来是 12 对 0，提示字的顶边也错开。
+        contentPadding: EdgeInsets.zero,
       ),
     );
   }
