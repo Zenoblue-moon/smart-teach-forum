@@ -596,20 +596,6 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // 已选子版以小胶囊排在分区行上方：分区行只显示主板，
-                    // 选了哪些子版得能一眼看到，不用再点开弹层确认。
-                    if (_primary != null && _selectedChips.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                        child: Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: [
-                            for (final t in _selectedChips)
-                              _selectedChip(t, scheme),
-                          ],
-                        ),
-                      ),
                     _buildTargetRow(context, scheme),
                     const Divider(height: 1),
                     const SizedBox(height: 8),
@@ -678,7 +664,7 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
     );
   }
 
-  /// 已选子版 + 附加板块，用于分区行上方那排小胶囊。
+  /// 已选子版 + 附加板块，排在分区行里和主板并排。
   List<Tag> get _selectedChips {
     final out = <Tag>[];
     final parent = _primary;
@@ -692,92 +678,92 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
     return out;
   }
 
-  /// 已选标签的小胶囊，只做展示。
-  Widget _selectedChip(Tag tag, ColorScheme scheme) {
-    final c = Color(Tag.parseColor(tag.color) ?? 0xFF26A03D);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bg = Color.alphaBlend(
-      c.withOpacity(isDark ? 0.18 : 0.12),
-      scheme.surface,
-    );
-    // 只做展示，不带删除：去掉子版请点分区行重新选，
-    // 一排小胶囊上再挂 × 容易误触。
-    return Container(
-        padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(TagIcons.of(tag), size: 11, color: AppTokens.readableOn(c, bg)),
-            const SizedBox(width: 4),
-            Text(
-              tag.name,
-              style: TextStyle(
-                fontSize: 11.5,
-                height: 1.15,
-                fontWeight: FontWeight.w600,
-                color: AppTokens.readableOn(c, bg),
-              ),
-            ),
-          ],
-        ),
-    );
-  }
-
-  /// 「发布到」一行：左侧图标块 + 右侧板块名 / 引导语。
+  /// 分区行：主板 + 已选子版并排，同一档大小。
+  ///
+  /// 子版原来是排在上一行的小胶囊，和主板分成两套视觉，看着像两件事。
+  /// 改成并排之后，一眼就能看出「这个主板下选了哪几个子版」。
   Widget _buildTargetRow(BuildContext context, ColorScheme scheme) {
     final selected = _primary;
     final tagColor = selected == null
         ? scheme.primary
         : Color(Tag.parseColor(selected.color) ?? 0xFF26A03D);
 
-    return InkWell(
-      onTap: _loadingTags ? null : _pickPrimary,
-      borderRadius: BorderRadius.circular(12),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 14),
-        // 未选时整行就是「点击选择分区」，选中后换成板块名；
-        // 图标和文字并排居中，不再占满整行右对齐，也不留右侧箭头。
-        child: Center(
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: tagColor.withOpacity(0.12),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(
-                  selected == null ? Icons.add : TagIcons.of(selected),
-                  size: 22,
-                  color: tagColor,
-                ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 4,
+        runSpacing: 6,
+        children: [
+          // 主板整块可点，点开分区弹层。
+          InkWell(
+            onTap: _loadingTags ? null : _pickPrimary,
+            borderRadius: BorderRadius.circular(12),
+            child: Padding(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              child: _boardEntry(
+                scheme: scheme,
+                color: tagColor,
+                icon: selected == null ? Icons.add : TagIcons.of(selected),
+                label: selected?.name ??
+                    (_loadingTags ? '加载中…' : '点击选择分区'),
               ),
-              const SizedBox(width: 12),
-              Flexible(
-                child: Text(
-                  selected?.name ??
-                      (_loadingTags ? '加载中…' : '点击选择分区'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    color: selected == null
-                        ? scheme.onSurface
-                        : scheme.onSurface,
-                  ),
-                ),
+            ),
+          ),
+          // 子版只做展示，不挂 ×：要改还是点主板重开弹层，
+          // 并排的一排里塞删除按钮太容易误触。
+          for (final t in _selectedChips)
+            Padding(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              child: _boardEntry(
+                scheme: scheme,
+                color: Color(Tag.parseColor(t.color) ?? 0xFF26A03D),
+                icon: TagIcons.of(t),
+                label: t.name,
               ),
-            ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// 分区行里的一个条目：主板和子版共用，保证两者完全同档。
+  Widget _boardEntry({
+    required ColorScheme scheme,
+    required Color color,
+    required IconData icon,
+    required String label,
+  }) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            color: color.withOpacity(0.12),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Icon(icon, size: 22, color: color),
+        ),
+        const SizedBox(width: 10),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 110),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: scheme.onSurface,
+            ),
           ),
         ),
-      ),
+      ],
     );
   }
 

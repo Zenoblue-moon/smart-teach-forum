@@ -73,6 +73,7 @@ class DraftStore {
       await prefs.remove(AppConfig.kDraftComposeContent);
       await prefs.remove(AppConfig.kDraftComposeTagIds);
       await prefs.remove(AppConfig.kDraftComposeSecondaryIds);
+      await prefs.remove(AppConfig.kDraftComposeAiSelected);
     } catch (_) {
       // 删不掉就留着。
     }
