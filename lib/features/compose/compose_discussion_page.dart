@@ -34,6 +34,8 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
   Tag? _primary;
   Tag? _aiTag;
   bool _aiSelected = false;
+  /// 预览开关：打开后正文区换成渲染结果，工具栏按钮不再可点。
+  bool _previewing = false;
   final Set<String> _secondaryIds = {};
 
   bool _loadingTags = true;
@@ -288,13 +290,22 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
         ),
         title: const Text('发布图文'),
         actions: [
+          // 预览放在提交按钮左边：和网页版一样，先看效果再发。
+          IconButton(
+            icon: Icon(
+              _previewing ? Icons.edit_outlined : Icons.visibility_outlined,
+            ),
+            tooltip: _previewing ? '继续编辑' : '预览',
+            onPressed: () => setState(() => _previewing = !_previewing),
+          ),
           Padding(
             padding: const EdgeInsets.only(right: 12),
-            child: OutlinedButton(
+            child: ElevatedButton(
               onPressed: _submitting ? null : _submit,
-              style: OutlinedButton.styleFrom(
+              style: ElevatedButton.styleFrom(
                 primary: scheme.primary,
-                side: BorderSide(color: scheme.primary),
+                onPrimary: scheme.onPrimary,
+                elevation: 0,
                 padding: const EdgeInsets.symmetric(horizontal: 18),
                 minimumSize: const Size(0, 34),
                 shape: RoundedRectangleBorder(
@@ -347,30 +358,37 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  MarkdownEditor(
-                    key: _editorKey,
-                    controller: _contentCtrl,
-                    hint: '正文',
-                    minLines: 12,
-                    maxLines: 40,
-                    showToolbar: false,
-                    borderless: true,
-                  ),
-                  ValueListenableBuilder<TextEditingValue>(
-                    valueListenable: _contentCtrl,
-                    builder: (context, value, _) {
-                      if (value.text.trim().isEmpty) {
-                        return const SizedBox.shrink();
-                      }
-                      return Column(
-                        children: [
-                          const SizedBox(height: 8),
-                          const Divider(height: 1),
-                          MarkdownPreview(controller: _contentCtrl),
-                        ],
-                      );
-                    },
-                  ),
+                  // 编辑与预览互斥，和网页版一样：预览时整块换成渲染结果，
+                  // 不再把预览挂在正文下面挤占空间。
+                  if (_previewing)
+                    ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: _contentCtrl,
+                      builder: (context, value, _) {
+                        if (value.text.trim().isEmpty) {
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 24),
+                            child: Text(
+                              '还没有内容可预览',
+                              style: TextStyle(
+                                color: scheme.onSurfaceVariant,
+                                fontSize: 14,
+                              ),
+                            ),
+                          );
+                        }
+                        return MarkdownPreview(controller: _contentCtrl);
+                      },
+                    )
+                  else
+                    MarkdownEditor(
+                      key: _editorKey,
+                      controller: _contentCtrl,
+                      hint: '正文',
+                      minLines: 12,
+                      maxLines: 40,
+                      showToolbar: false,
+                      borderless: true,
+                    ),
                 ],
               ),
             ),

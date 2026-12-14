@@ -47,6 +47,8 @@ class _ReplyPageState extends State<ReplyPage> {
       GlobalKey<MarkdownEditorState>();
   bool _submitting = false;
   bool _keepQuote = true;
+  /// 预览开关：打开后正文区换成渲染结果。
+  bool _previewing = false;
   Timer? _draftTimer;
 
   String get _draftKey => '${AppConfig.kDraftReplyPrefix}${widget.discussionId}';
@@ -208,13 +210,21 @@ class _ReplyPageState extends State<ReplyPage> {
         ),
         title: Text(_isEditing ? '编辑回复' : '回复'),
         actions: [
+          IconButton(
+            icon: Icon(
+              _previewing ? Icons.edit_outlined : Icons.visibility_outlined,
+            ),
+            tooltip: _previewing ? '继续编辑' : '预览',
+            onPressed: () => setState(() => _previewing = !_previewing),
+          ),
           Padding(
             padding: const EdgeInsets.only(right: 12),
-            child: OutlinedButton(
+            child: ElevatedButton(
               onPressed: _submitting ? null : _submit,
-              style: OutlinedButton.styleFrom(
+              style: ElevatedButton.styleFrom(
                 primary: scheme.primary,
-                side: BorderSide(color: scheme.primary),
+                onPrimary: scheme.onPrimary,
+                elevation: 0,
                 padding: const EdgeInsets.symmetric(horizontal: 18),
                 minimumSize: const Size(0, 34),
                 shape: RoundedRectangleBorder(
@@ -222,10 +232,10 @@ class _ReplyPageState extends State<ReplyPage> {
                 ),
               ),
               child: _submitting
-                  ? const SizedBox(
+                  ? SizedBox(
                       width: 15,
                       height: 15,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+                      child: CircularProgressIndicator(strokeWidth: 2, color: scheme.onPrimary),
                     )
                   : Text(_isEditing ? '保存' : '回复',
                       style: const TextStyle(fontSize: 14)),
@@ -253,15 +263,34 @@ class _ReplyPageState extends State<ReplyPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  MarkdownEditor(
-                    key: _editorKey,
-                    controller: _contentCtrl,
-                    hint: _isEditing ? '修改回复内容…' : '输入回复内容…',
-                    showToolbar: false,
-                    borderless: true,
-                    minLines: 10,
-                  ),
-                  MarkdownPreview(controller: _contentCtrl),
+                  if (_previewing)
+                    ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: _contentCtrl,
+                      builder: (context, value, _) {
+                        if (value.text.trim().isEmpty) {
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 24),
+                            child: Text(
+                              '还没有内容可预览',
+                              style: TextStyle(
+                                color: scheme.onSurfaceVariant,
+                                fontSize: 14,
+                              ),
+                            ),
+                          );
+                        }
+                        return MarkdownPreview(controller: _contentCtrl);
+                      },
+                    )
+                  else
+                    MarkdownEditor(
+                      key: _editorKey,
+                      controller: _contentCtrl,
+                      hint: _isEditing ? '修改回复内容…' : '输入回复内容…',
+                      showToolbar: false,
+                      borderless: true,
+                      minLines: 10,
+                    ),
                   if (!_isEditing && _hasQuote) ...[
                     const SizedBox(height: 12),
                     SwitchListTile(
