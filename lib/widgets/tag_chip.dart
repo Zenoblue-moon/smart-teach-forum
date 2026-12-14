@@ -156,11 +156,17 @@ class _ChipText extends StatelessWidget {
           textDirection: Directionality.of(context),
           maxLines: 1,
           ellipsis: '...',
+          // 必须和 Text 用同一个缩放：Text 会读 MediaQuery 的
+          // textScaleFactor，而 TextPainter 默认是 1.0。系统字体调大时
+          // 两边算出来的字宽不一致，截断点就会偏，末尾留出一块空。
+          textScaleFactor: MediaQuery.of(context).textScaleFactor,
         );
         var fitted = text;
+        // 先按无限宽量一次自然宽度，才能知道到底放不放得下——
+        // layout(maxWidth) 之后 painter.width 会被压到 maxWidth 以内。
         painter.text = TextSpan(text: fitted, style: style);
-        painter.layout(maxWidth: cs.maxWidth);
-        if (painter.didExceedMaxLines) {
+        painter.layout();
+        if (painter.width > cs.maxWidth) {
           // 二分查找最长能放下的前缀。名字一般不超过几十个字符，
           // 二分比逐字符快，也不会有肉眼可见的抖动。
           var lo = 0;
@@ -169,8 +175,10 @@ class _ChipText extends StatelessWidget {
             final mid = (lo + hi + 1) ~/ 2;
             painter.text =
                 TextSpan(text: '${text.substring(0, mid)}...', style: style);
-            painter.layout(maxWidth: cs.maxWidth);
-            if (painter.didExceedMaxLines || painter.width > cs.maxWidth) {
+            // 同样按无限宽量自然宽度：限宽排版会把 width 压到上限，
+            // 那样永远比不大于 cs.maxWidth，二分就退化成一直取大。
+            painter.layout();
+            if (painter.width > cs.maxWidth) {
               hi = mid - 1;
             } else {
               lo = mid;
