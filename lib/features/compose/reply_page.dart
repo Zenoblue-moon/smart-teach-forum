@@ -43,6 +43,8 @@ class ReplyPage extends StatefulWidget {
 
 class _ReplyPageState extends State<ReplyPage> {
   late final TextEditingController _contentCtrl;
+  final GlobalKey<MarkdownEditorState> _editorKey =
+      GlobalKey<MarkdownEditorState>();
   bool _submitting = false;
   bool _keepQuote = true;
   Timer? _draftTimer;
@@ -195,69 +197,168 @@ class _ReplyPageState extends State<ReplyPage> {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+
     return Scaffold(
       appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.close),
+          tooltip: '关闭',
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
         title: Text(_isEditing ? '编辑回复' : '回复'),
         actions: [
           Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: ElevatedButton(
+            padding: const EdgeInsets.only(right: 12),
+            child: OutlinedButton(
               onPressed: _submitting ? null : _submit,
+              style: OutlinedButton.styleFrom(
+                primary: scheme.primary,
+                side: BorderSide(color: scheme.primary),
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                minimumSize: const Size(0, 34),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(17),
+                ),
+              ),
               child: _submitting
                   ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : Text(_isEditing ? '保存' : '回复'),
+                  : Text(_isEditing ? '保存' : '回复',
+                      style: const TextStyle(fontSize: 14)),
             ),
           ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+      // 与发帖页统一的版式：正文占满剩余高度，工具条贴底。
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (widget.discussionTitle.isNotEmpty) ...[
-            Text(
-              widget.discussionTitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12, color: Colors.grey),
+          if (widget.discussionTitle.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Text(
+                widget.discussionTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+              ),
             ),
-            const SizedBox(height: 12),
-          ],
-          MarkdownEditor(
-            controller: _contentCtrl,
-            hint: _isEditing ? '修改回复内容…' : '输入回复内容…',
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  MarkdownEditor(
+                    key: _editorKey,
+                    controller: _contentCtrl,
+                    hint: _isEditing ? '修改回复内容…' : '输入回复内容…',
+                    showToolbar: false,
+                    borderless: true,
+                    minLines: 10,
+                  ),
+                  MarkdownPreview(controller: _contentCtrl),
+                  if (!_isEditing && _hasQuote) ...[
+                    const SizedBox(height: 12),
+                    SwitchListTile(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                      value: _keepQuote,
+                      onChanged: (v) {
+                        setState(() {
+                          _keepQuote = v;
+                          _contentCtrl.text = _buildContent(keepQuote: v);
+                          _contentCtrl.selection = TextSelection.collapsed(
+                              offset: _contentCtrl.text.length);
+                        });
+                      },
+                      title: const Text('保留引用内容',
+                          style: TextStyle(
+                              fontSize: 15, fontWeight: FontWeight.w600)),
+                      subtitle: Text(
+                        _keepQuote ? '保留 > 引用内容' : '已删除 > 引用，仅保留 @提及',
+                        style: TextStyle(
+                            fontSize: 12, color: scheme.onSurfaceVariant),
+                      ),
+                      secondary: Icon(
+                        _keepQuote
+                            ? Icons.format_quote
+                            : Icons.format_quote_outlined,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
           ),
-          // 实时预览：输入内容后即时渲染成正文样式。
-          MarkdownPreview(controller: _contentCtrl),
-          if (!_isEditing && _hasQuote) ...[
-            const SizedBox(height: 12),
-            SwitchListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-              value: _keepQuote,
-              onChanged: (v) {
-                setState(() {
-                  _keepQuote = v;
-                  _contentCtrl.text = _buildContent(keepQuote: v);
-                  _contentCtrl.selection = TextSelection.collapsed(
-                      offset: _contentCtrl.text.length);
-                });
-              },
-              title: const Text('保留引用内容',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-              subtitle: Text(
-                _keepQuote ? '保留 > 引用内容' : '已删除 > 引用，仅保留 @提及',
-                style: const TextStyle(fontSize: 12, color: Colors.grey),
-              ),
-              secondary: Icon(
-                _keepQuote ? Icons.format_quote : Icons.format_quote_outlined,
-              ),
-            ),
-          ],
-          const SizedBox(height: 24),
         ],
+      ),
+      bottomNavigationBar: _buildToolbar(scheme),
+    );
+  }
+
+  /// 底部工具栏：与发帖页保持同一套按钮和顺序。
+  Widget _buildToolbar(ColorScheme scheme) {
+    return SafeArea(
+      top: false,
+      child: Container(
+        decoration: BoxDecoration(
+          color: scheme.surface,
+          border: Border(
+            top: BorderSide(color: scheme.onSurface.withOpacity(0.12)),
+          ),
+        ),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+          child: Row(
+            children: [
+              _toolItem(Icons.title, '标题',
+                  () => _editorKey.currentState?.insertLinePrefix('# ')),
+              _toolItem(Icons.format_bold, '粗体', () => _wrap('**')),
+              _toolItem(Icons.format_italic, '斜体', () => _wrap('_')),
+              _toolItem(Icons.format_strikethrough, '删除线', () => _wrap('~~')),
+              _toolItem(Icons.format_quote, '引用',
+                  () => _editorKey.currentState?.insertLinePrefix('> ')),
+              _toolItem(Icons.visibility_off_outlined, '黑幕', () => _wrap('||')),
+              _toolItem(Icons.code, '行内代码', () => _wrap('`')),
+              _toolItem(Icons.link, '链接', () {
+                _editorKey.currentState?.wrapSelection('[', '](https://)',
+                    placeholder: '链接文字');
+              }),
+              _toolItem(Icons.image_outlined, '图片',
+                  () => _editorKey.currentState?.pickAndUploadImage()),
+              _toolItem(Icons.format_list_bulleted, '无序列表',
+                  () => _editorKey.currentState?.insertLinePrefix('- ')),
+              _toolItem(Icons.format_list_numbered, '有序列表',
+                  () => _editorKey.currentState?.insertLinePrefix('1. ')),
+              _toolItem(Icons.alternate_email, '提及',
+                  () => _editorKey.currentState?.insertLinePrefix('@')),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _wrap(String marker, {String placeholder = '文字'}) {
+    _editorKey.currentState
+        ?.wrapSelection(marker, marker, placeholder: placeholder);
+  }
+
+  Widget _toolItem(IconData icon, String label, VoidCallback onTap) {
+    return Tooltip(
+      message: label,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: Icon(icon, size: 21),
+        ),
       ),
     );
   }
