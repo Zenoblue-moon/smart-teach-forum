@@ -205,14 +205,40 @@ class _TagsPageState extends State<TagsPage> {
 /// 官网色为空时的中性回退（墨绿灰，与品牌色同色系）。
 const Color _fallbackBoardColor = Color(0xFF4B5B52);
 
+/// 主题色盘：主板从这几个色位里轮着取，跟随 App 主题（含动态取色）变化。
+///
+/// 不用官网 tag.color：动态取色开着时，官网色和壁纸取出来的整套配色
+/// 完全不在一个色系里，一块块铺开很跳。改成从主题盘分配后，换主题
+/// 或换壁纸，板块色会跟着一起变。
+List<Color> _boardPalette(ColorScheme scheme) => <Color>[
+      scheme.primary,
+      scheme.tertiary,
+      scheme.secondary,
+      scheme.primaryContainer,
+      scheme.tertiaryContainer,
+      scheme.secondaryContainer,
+    ];
+
 /// 取主板色相，并把明度收敛到「白字对比度 ≥ 4.5:1」（WCAG AA）。
 ///
-/// 智教联盟官网部分主板色过浅（如 #00ffbf、#49e9e6）直接配白字会看不清，
-/// 近黑（如 #0b4c18、#000000）则糊成一片。这里保留原始色相，按真实的
-/// gamma 相对亮度逐步压暗/提亮，直到白字对比度达标；色相仍与官网一致。
-Color boardColor(Tag tag) {
-  final parsed = Tag.parseColor(tag.color);
-  final raw = parsed != null ? Color(parsed) : _fallbackBoardColor;
+/// 色盘里深浅都有（primary 通常很深，container 很浅），直接配白字会
+/// 看不清。这里保留色相，按真实的 gamma 相对亮度逐步压暗/提亮，直到
+/// 白字对比度达标。
+Color boardColor(Tag tag, [ColorScheme? scheme]) {
+  final palette = scheme == null ? null : _boardPalette(scheme);
+  // 按 slug 稳定散列：同一个板块每次进来都是同一个颜色，不会跳。
+  final Color raw;
+  if (palette != null && palette.isNotEmpty) {
+    final seed = tag.slug.isEmpty ? tag.name : tag.slug;
+    var h = 0;
+    for (final unit in seed.codeUnits) {
+      h = (h * 31 + unit) & 0x7fffffff;
+    }
+    raw = palette[h % palette.length];
+  } else {
+    final parsed = Tag.parseColor(tag.color);
+    raw = parsed != null ? Color(parsed) : _fallbackBoardColor;
+  }
 
   // sRGB 通道线性化 + WCAG 相对亮度。
   double relativeLuminance(Color c) {
@@ -256,23 +282,21 @@ class _TagGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 主板渐变：保留官网色相，末端再压暗一档制造体积感。
-    // 深色主题里整块再压暗三成：大面积亮色块在暗背景上非常刺眼，
+    // 主板用纯色，不做渐变：整块铺一个色相更干净。
+    // 深色主题里压暗三成：大面积亮色块在暗背景上非常刺眼，
     // 压暗后白字对比反而更高，色相仍然认得出是哪个板块。
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final scheme = Theme.of(context).colorScheme;
     final base = isDark
-        ? Color.lerp(boardColor(parent), Colors.black, 0.32)!
-        : boardColor(parent);
-    final deep = Color.lerp(base, Colors.black, 0.18)!;
+        ? Color.lerp(boardColor(parent, scheme), Colors.black, 0.32)!
+        : boardColor(parent, scheme);
+    // 透一点底，满不透明的色块占满整屏时太重。
+    final alpha = isDark ? 0.86 : 0.82;
     final count = children.length;
 
     return Container(
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [base, deep],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
+        color: base.withOpacity(alpha),
         borderRadius: BorderRadius.circular(AppTokens.radiusLg),
         boxShadow: [
           BoxShadow(
