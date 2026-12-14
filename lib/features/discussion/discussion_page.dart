@@ -121,6 +121,15 @@ class _DiscussionPageState extends State<DiscussionPage> {
     super.initState();
     _title = widget.initialTitle;
     _scroll.addListener(_onScroll);
+    // 记录页面实例的建立。配合 dispose 的日志，能直接看出「复位」到底是
+    // 滚动位置被改，还是整个页面被销毁重建——这两者现象相似但修法完全
+    // 不同，之前就是在这里分不清而绕了远路。
+    AppLogger.instance.i(
+      'discussion_page',
+      '页面创建 #$hashCode',
+      detail: 'discussion=${widget.discussionId} '
+          'initialPost=${widget.initialPostNumber ?? "-"}',
+    );
     _load();
     _loadReactions();
     _loadTags();
@@ -158,6 +167,12 @@ class _DiscussionPageState extends State<DiscussionPage> {
   void dispose() {
     // 记录最终阅读位置：本地强制写盘跳过节流，服务端再补一次，
     // 避免「刚看完就退出」的那一段进度丢掉。
+    AppLogger.instance.i(
+      'discussion_page',
+      '页面销毁 #$hashCode',
+      detail: 'maxRead=$_maxReadFloor floor=$_currentFloor '
+          'posts=${_posts.length}',
+    );
     _persistProgress(_maxReadFloor, force: true);
     _syncServerProgress(_maxReadFloor, force: true);
     _scroll.dispose();
@@ -224,14 +239,25 @@ class _DiscussionPageState extends State<DiscussionPage> {
     final activity = position.activity.runtimeType.toString();
     final userDriven =
         activity == 'DragScrollActivity' || activity == 'BallisticScrollActivity';
-    if (delta.abs() > 120 && !_expectingJump && !userDriven) {
+    // 诊断必须覆盖手势期间。
+    //
+    // 旧条件要求 !userDriven，而「向上滑一下被弹回」恰恰发生在
+    // BallisticScrollActivity 里——正是被排除的那一类，于是最该被
+    // 记录的现象一条日志都没留下。
+    //
+    // 手势期间无法从 ScrollActivity 基类拿到速度（velocity 只在子类上），
+    // 用固定阈值：正常 fling 一帧约 130px 以内，突跳会明显超过 200。
+    final threshold = userDriven ? 200.0 : 120.0;
+    if (delta.abs() > threshold && !_expectingJump) {
       AppLogger.instance.w(
         'scroll',
-        '空闲态位移 ${delta.toStringAsFixed(0)}px',
+        userDriven ? '手势期突跳 ${delta.toStringAsFixed(0)}px'
+                   : '空闲态位移 ${delta.toStringAsFixed(0)}px',
         detail: 'pixels=${pixels.toStringAsFixed(0)} '
             'max=${position.maxScrollExtent.toStringAsFixed(0)} '
             'posts=${_posts.length} '
             'first=${_posts.isNotEmpty ? _posts.first.number : "-"} '
+            'floor=$_currentFloor '
             'activity=$activity',
       );
     }
@@ -242,8 +268,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
     final maxExtent = position.maxScrollExtent;
     if (_lastMaxExtent > 0 &&
         maxExtent < _lastMaxExtent - 400 &&
-        _posts.length == _lastPostCount &&
-        !userDriven) {
+        _posts.length == _lastPostCount) {
       AppLogger.instance.w(
         'scroll',
         '列表总高度缩水 ${(_lastMaxExtent - maxExtent).toStringAsFixed(0)}px',
