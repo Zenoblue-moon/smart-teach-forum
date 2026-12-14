@@ -1734,7 +1734,8 @@ String _bbcodeToMarkdown(String text) {
     'AINFO': 'aainfo',
     'ASUCCESS': 'aasuccess',
     'AWARNING': 'aaerror',
-    'ABASIC': 'aabasic',
+    // 站点没有 aabasic 这个类，[ABASIC] 输出的是裸 aaalert（无颜色修饰）。
+    'ABASIC': '',
     'BERROR': 'bberror',
     'BINFO': 'bbinfo',
     'BNOTICE': 'bbnotice',
@@ -1749,8 +1750,8 @@ String _bbcodeToMarkdown(String text) {
       // aa 系列用 p.aainner，bb 系列用 span + p。
       final isAa = cls.startsWith('aa');
       if (isAa) {
-        // ABASIC 是裸的 aaalert，没有颜色类修饰。
-        final colorCls = cls == 'aabasic' ? '' : ' $cls';
+        // cls 为空就是 ABASIC（裸 aaalert，没有颜色类修饰）。
+        final colorCls = cls.isEmpty ? '' : ' $cls';
         return '<div id="aaalertbody"><div class="aaalert$colorCls">'
             '<p class="aainner">$body</p></div></div>';
       }

@@ -325,7 +325,8 @@ class _ReplyPageState extends State<ReplyPage> {
                       hint: _isEditing ? '修改回复内容…' : '输入回复内容…',
                       showToolbar: false,
                       borderless: true,
-                      minLines: 10,
+                      // 和发帖页一致：默认 6 行，内容变长自动增高。
+                      minLines: 6,
                     ),
                   if (!_isEditing && _hasQuote) ...[
                     const SizedBox(height: 12),
@@ -361,14 +362,28 @@ class _ReplyPageState extends State<ReplyPage> {
           ),
         ],
       ),
-      bottomNavigationBar: _buildToolbar(scheme),
+      // bottomNavigationBar 不随键盘上移：Scaffold 里 resizeToAvoidBottomInset
+      // 只压缩 body，底栏坐标始终按 size.height 算，键盘会直接盖住工具栏。
+      // 这里按键盘高度补足底部内边距，把工具栏顶到键盘上方。
+      bottomNavigationBar: AnimatedPadding(
+        duration: const Duration(milliseconds: 120),
+        curve: Curves.easeOut,
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.of(context).viewInsets.bottom,
+        ),
+        child: _buildToolbar(scheme),
+      ),
     );
   }
 
   /// 底部工具栏：与发帖页保持同一套按钮和顺序。
   Widget _buildToolbar(ColorScheme scheme) {
+    // 键盘弹起时底部空间已经由外层 AnimatedPadding 让出，这里再让 SafeArea
+    // 加一遍手势区就会多出一截空白。
+    final kb = MediaQuery.of(context).viewInsets.bottom;
     return SafeArea(
       top: false,
+      bottom: kb == 0,
       child: Container(
         decoration: BoxDecoration(
           color: scheme.surface,

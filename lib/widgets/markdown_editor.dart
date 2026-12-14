@@ -152,6 +152,7 @@ class MarkdownEditorState extends State<MarkdownEditor> {
     );
   }
 
+  /// 在行首插入单行前缀（标题 `### ` 这类）。
   void _insertLine(String prefix) {
     final text = _ctrl.text;
     final sel = _ctrl.selection;
@@ -162,6 +163,51 @@ class MarkdownEditorState extends State<MarkdownEditor> {
     _ctrl.value = TextEditingValue(
       text: newText,
       selection: TextSelection.collapsed(offset: start + prefix.length),
+    );
+  }
+
+  /// 块级前缀：给选中的每一行都加前缀，并在整块前后各补一个空行。
+  ///
+  /// 对齐站点工具栏的 `multiline` + `surroundWithNewlines`：引用、无序列表、
+  /// 有序列表都走这套。前后留空行是必须的——Markdown 里块级语法紧贴上一段
+  /// 文字时，会被当成上一段的续行，渲染不出列表或引用块。
+  void _insertBlock(String prefix, {bool numbered = false}) {
+    final text = _ctrl.text;
+    final sel = _ctrl.selection;
+    final start = sel.isValid ? sel.start : text.length;
+    final end = sel.isValid ? sel.end : text.length;
+    final selected = text.substring(start, end);
+
+    // 选区按行拆，空行跳过（否则会插出 `> ` 这种空引用行）。
+    final srcLines = selected.isEmpty
+        ? <String>['']
+        : selected.split('\n');
+    final prefixed = <String>[];
+    var n = 1;
+    for (final l in srcLines) {
+      if (l.trim().isEmpty) continue;
+      prefixed.add('$prefix${numbered ? '$n. ' : ''}$l');
+      if (numbered) n++;
+    }
+    if (prefixed.isEmpty) prefixed.add(numbered ? '1. ' : prefix);
+    final body = prefixed.join('\n');
+
+    // 前后各留一个空行，但要避免已经有空行时重复叠加。
+    final needBefore = start > 0 && !text.substring(0, start).endsWith('\n\n');
+    final needAfter =
+        end < text.length && !text.substring(end).startsWith('\n\n');
+    final head = needBefore ? (text[start - 1] == '\n' ? '\n' : '\n\n') : '';
+    final tail = needAfter
+        ? (text[end] == '\n' ? '\n' : '\n\n')
+        : (end >= text.length ? '\n' : '');
+
+    final replacement = '$head$body$tail';
+    final newText = text.replaceRange(start, end, replacement);
+    _ctrl.value = TextEditingValue(
+      text: newText,
+      selection: TextSelection.collapsed(
+        offset: start + replacement.length,
+      ),
     );
   }
 
@@ -265,10 +311,17 @@ class MarkdownEditorState extends State<MarkdownEditor> {
       child: Row(
         children: [
           _toolButton(Icons.format_bold, '粗体', () => _wrap('**', '**')),
-          _toolButton(Icons.format_italic, '斜体', () => _wrap('*', '*')),
+          // 站点官方用 `_` 作斜体定界符（P.italic.suffix），跟排行星号会
+          // 和粗体 `**` 撞车，所以这里也用下划线。
+          _toolButton(Icons.format_italic, '斜体', () => _wrap('_', '_')),
           _toolButton(Icons.strikethrough_s, '删除线', () => _wrap('~~', '~~')),
           _toolButton(Icons.code, '代码', () => _wrap('`', '`', placeholder: '代码')),
-          _toolButton(Icons.format_quote, '引用', () => _insertLine('> ')),
+          _toolButton(Icons.format_quote, '引用', () => _insertBlock('> ')),
+          _toolButton(Icons.format_list_bulleted, '无序列表',
+              () => _insertBlock('- ')),
+          _toolButton(Icons.format_list_numbered, '有序列表',
+              () => _insertBlock('', numbered: true)),
+          _toolButton(Icons.title, '标题', () => _insertLine('### ')),
           _toolButton(Icons.link, '链接', () => _wrap('[', '](https://)', placeholder: '文字')),
           _toolButton(Icons.image_outlined, '上传图片', _pickAndUpload),
           _toolButton(Icons.add_link, '图片外链', _insertImageUrl),

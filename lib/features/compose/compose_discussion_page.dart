@@ -449,7 +449,17 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
           ),
         ],
       ),
-      bottomNavigationBar: _buildToolbar(scheme),
+      // bottomNavigationBar 不随键盘上移：Scaffold 里 resizeToAvoidBottomInset
+      // 只压缩 body，底栏坐标始终按 size.height 算，键盘会直接盖住工具栏。
+      // 这里按键盘高度补足底部内边距，把工具栏顶到键盘上方。
+      bottomNavigationBar: AnimatedPadding(
+        duration: const Duration(milliseconds: 120),
+        curve: Curves.easeOut,
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.of(context).viewInsets.bottom,
+        ),
+        child: _buildToolbar(scheme),
+      ),
     );
   }
 
@@ -606,8 +616,12 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
   /// 标题 H、B、I、代码、引用、链接、图片、无序列表、有序列表，再加「＋」。
   /// 「＋」里收起的部分是删除线、上下标、剧透、代码块等低频项。
   Widget _buildToolbar(ColorScheme scheme) {
+    // 键盘弹起时底部空间已经由外层 AnimatedPadding 让出，这里再让 SafeArea
+    // 加一遍手势区就会多出一截空白。
+    final kb = MediaQuery.of(context).viewInsets.bottom;
     return SafeArea(
       top: false,
+      bottom: kb == 0,
       child: Container(
         decoration: BoxDecoration(
           color: scheme.surface,
