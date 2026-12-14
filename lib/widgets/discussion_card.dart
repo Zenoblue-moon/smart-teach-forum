@@ -133,16 +133,17 @@ class DiscussionCard extends StatelessWidget {
                 message: _pinLabel,
                 child: Semantics(
                   label: _pinLabel,
-                  // 第二枚错开叠在右下，总宽度只比单枚多 4，不会压到正文。
+                  // 两枚钉子并排显示，不再斜着串成一串：
+                  // 并排一眼能数清是两枚，斜叠会看成一根歪钉子。
                   child: SizedBox(
-                    width: 13 + (_pinCount - 1) * 4,
-                    height: 13 + (_pinCount - 1) * 4,
+                    width: 13 + (_pinCount - 1) * 11,
+                    height: 13,
                     child: Stack(
                       children: [
                         for (var i = 0; i < _pinCount; i++)
                           Positioned(
-                            left: i * 4,
-                            top: i * 4,
+                            left: i * 11,
+                            top: 0,
                             child: Transform.rotate(
                               angle: -0.7854, // 45°，针尖朝向卡片角落
                               child: Icon(

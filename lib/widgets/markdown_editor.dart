@@ -174,8 +174,17 @@ class MarkdownEditorState extends State<MarkdownEditor> {
   void _insertBlock(String prefix, {bool numbered = false}) {
     final text = _ctrl.text;
     final sel = _ctrl.selection;
-    final start = sel.isValid ? sel.start : text.length;
-    final end = sel.isValid ? sel.end : text.length;
+    var start = sel.isValid ? sel.start : text.length;
+    var end = sel.isValid ? sel.end : text.length;
+
+    // 选区先扩到整行：从行中间拖到行中间时，直接把选区首尾那一行
+    // 拦腰截断会拼出「aa\n- a」这种半截内容，用户看到的就是「点了没反应」。
+    while (start > 0 && text[start - 1] != '\n') {
+      start--;
+    }
+    while (end < text.length && text[end] != '\n') {
+      end++;
+    }
     final selected = text.substring(start, end);
 
     // 选区按行拆，空行跳过（否则会插出 `> ` 这种空引用行）。

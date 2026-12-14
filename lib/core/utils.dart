@@ -1657,6 +1657,17 @@ String _bbcodeToMarkdown(String text) {
     },
   );
 
+  // 上下标：站点是 [sub]…[/sub] / [sup]…[/sup]，直出 <sub>/<sup>。
+  // 必须在行内代码保护之后做，免得把代码里的方括号当语法。
+  out = out.replaceAllMapped(
+    RegExp(r'\[sub\]([\s\S]*?)\[/sub\]', caseSensitive: false),
+    (m) => '<sub>${m.group(1)}</sub>',
+  );
+  out = out.replaceAllMapped(
+    RegExp(r'\[sup\]([\s\S]*?)\[/sup\]', caseSensitive: false),
+    (m) => '<sup>${m.group(1)}</sup>',
+  );
+
   // 简单成对标签 → Markdown 标记。
   const simple = <String, List<String>>{
     'b': ['**', '**'],
@@ -1904,7 +1915,8 @@ String markdownToHtml(String text) {
     // 先做 BBcode → Markdown，再把黑幕 `>!…!<` 换成站点同款的行内
     // `<span class="spoiler">`。标准 Markdown 不认识这对定界符，不换掉的话
     // 预览里会原样露出 `>!` 和 `!<`。
-    final prepared = _spoilerToDetails(_bbcodeToMarkdown(text));
+    final prepared =
+        _spoilerToDetails(_italicToEm(_bbcodeToMarkdown(text)));
     // 用 GitHub 风格扩展集，额外支持删除线 / 表格 / 自动链接，更贴近论坛
     // s9e TextFormatter 的实际渲染。
     final html = md.markdownToHtml(
@@ -1925,6 +1937,53 @@ String markdownToHtml(String text) {
         .replaceAll('>', '&gt;');
     return '<p>${esc.replaceAll('\n', '<br>')}</p>';
   }
+}
+
+/// 把紧贴文字的 `_斜体_` 换成 `<em>斜体</em>`。
+///
+/// GFM 对 `_` 有额外限制：两侧必须是空白或行边界，否则不算强调
+/// （CommonMark「intraword emphasis」规则）。所以「前面_斜体_后面」
+/// 在站点上会渲染成斜体，在我们这里却是原样下划线——用户在正文中间
+/// 选中一段点斜体，正好就是这个形态。
+///
+/// 只在内容含中日韩文字时兜底：中文紧贴是常见写法，而英文下划线
+/// 多半是 `a_b_c` 这类标识符，误伤代价更大。
+String _italicToEm(String text) {
+  // 先保护代码块和行内代码，里面的下划线不能动。
+  final guards = <String>[];
+  String stash(String s) {
+    guards.add(s);
+    return '\u0000${guards.length - 1}\u0000';
+  }
+
+  var out = text.replaceAllMapped(
+    RegExp(r'```[\s\S]*?```'),
+    (m) => stash(m.group(0)!),
+  );
+  out = out.replaceAllMapped(
+    RegExp(r'`[^`\n]+`'),
+    (m) => stash(m.group(0)!),
+  );
+
+  // 只在内容含中日韩文字时兜底：`_斜体_` 前后紧贴文字，GFM 的
+  // intraword 规则不认，但站点 s9e 是认的。英文的 a_b_c、my_file_name
+  // 这类标识符必须原样保留，所以只对中日韩内容生效。
+  out = out.replaceAllMapped(
+    RegExp(r'_([^_\n]{1,80}?)_'),
+    (m) {
+      final body = m.group(1) ?? '';
+      if (body.trim().isEmpty) return m.group(0)!;
+      final hasCjk = RegExp(r'[\u4e00-\u9fff\u3040-\u30ff]').hasMatch(body);
+      if (!hasCjk) return m.group(0)!;
+      return '<em>$body</em>';
+    },
+  );
+
+  out = out.replaceAllMapped(
+    RegExp(r'\u0000(\d+)\u0000'),
+    (m) => guards[int.parse(m.group(1)!)],
+  );
+  return out;
 }
 
 /// 把黑幕块语法改写成 `<details>`，好让标准 Markdown 也能渲染。

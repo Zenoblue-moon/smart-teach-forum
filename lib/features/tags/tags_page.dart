@@ -456,13 +456,12 @@ class _ChildTile extends StatelessWidget {
         : Color.lerp(Colors.white, accent, 0.32)!;
     final titleColor =
         isDark ? const Color(0xFFEAEFEA) : const Color(0xFF26332B);
-    // 图标用子版自己的颜色铺圆角矩形，不再走项目 logo
-    // （logo 和板块色容易撞在一起）。
-    final dotColor = colorFromHex(tag.color, fallback: accent);
-    final onDot =
-        ThemeData.estimateBrightnessForColor(dotColor) == Brightness.dark
-            ? Colors.white
-            : Colors.black87;
+    // 图标用子版自己的颜色，不再走项目 logo（logo 和板块色容易撞）。
+    // 深色主题下卡底是深色，官网那些偏暗的子版色会糊掉，提亮一档。
+    final raw = colorFromHex(tag.color, fallback: accent);
+    final dotColor = isDark
+        ? Color.lerp(raw, Colors.white, 0.35)!
+        : Color.lerp(raw, Colors.black, 0.12)!;
     return Material(
       color: cardTint,
       // 不描边：卡片底色已经和主板色块拉开，细边只会显脏。
@@ -482,15 +481,18 @@ class _ChildTile extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
+              // 底色和主板图标一致：白色半透明方块。
+              // 主板压在 saturated 板色上，子版卡压在板色混白的浅卡上，
+              // 同一档白色能同时成立；深色主题下卡片混的是深色，白底
+              // 也会自然变亮，不需要另配一套。
               Container(
                 width: 30,
                 height: 30,
-                alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: dotColor,
+                  color: Colors.white.withOpacity(0.18),
                   borderRadius: BorderRadius.circular(9),
                 ),
-                child: Icon(TagIcons.of(tag), size: 17, color: onDot),
+                child: Icon(TagIcons.of(tag), size: 17, color: dotColor),
               ),
               const SizedBox(width: 9),
               Expanded(

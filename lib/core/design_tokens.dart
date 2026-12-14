@@ -25,8 +25,8 @@ class AppTokens {
   static const Color solved = Color(0xFF26A03D); // 已解决 · 智教绿
   // 三种置顶是三层层级，颜色必须各不相同，否则列表里分不出谁更高：
   // 超级置顶（全站）最重，用洋红；普通置顶用热红；板块置顶用橙。
-  static const Color stickiest = Color(0xFFD81B60); // 超级置顶 · 洋红
-  static const Color sticky = Color(0xFFE53935); // 置顶 · 热红
+  static const Color stickiest = Color(0xFFE53935); // 超级置顶 · 热红
+  static const Color sticky = Color(0xFFD81B60); // 置顶 · 洋红
   static const Color tagSticky = Color(0xFFFB8C00); // 板块置顶 · 橙
   static const Color locked = Color(0xFF757575); // 锁定 · 中性灰
   static const Color info = Color(0xFF1068AF); // 信息 · 海洋蓝

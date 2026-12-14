@@ -296,6 +296,19 @@ class _HtmlContentState extends State<HtmlContent> {
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final customRender = <String, CustomRender>{
+        // 分隔线：flutter_html 对自闭合 <hr /> 只套 Style 时常常画不出来
+        // （高度 1 的空容器被压成 0）。这里自己出一根，边框也不用，
+        // 直接给一个确定高度的色块，深色浅色都看得见。
+        'hr': (RenderContext context, Widget parsedChild) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Container(
+              height: 1,
+              width: double.infinity,
+              color: scheme.onSurface.withOpacity(0.22),
+            ),
+          );
+        },
         // 楼层引用：回复图标 + 昵称，点击跳转到对应楼层。
         'a': (RenderContext context, Widget parsedChild) {
           final tree = context.tree;
@@ -512,6 +525,16 @@ class _HtmlContentState extends State<HtmlContent> {
         ),
         // 项目符号放在首行内，避免列表项含卡片/多段内容时外侧符号垂直居中。
         'li': Style(listStylePosition: ListStylePosition.INSIDE),
+        // 上下标：flutter_html 默认不下移基线，只缩字号，看着像缩小正文。
+        // 这里用 verticalAlign 把下标压低、上标抬高，和网页一致。
+        'sub': Style(
+          fontSize: FontSize(0.78, units: "em"),
+          verticalAlign: VerticalAlign.SUB,
+        ),
+        'sup': Style(
+          fontSize: FontSize(0.78, units: "em"),
+          verticalAlign: VerticalAlign.SUPER,
+        ),
         // 分隔线：flutter_html 默认画 1px 纯黑，深色主题下完全看不见。
         // d/27 里就有 25 条，统一改成跟主题走的中性色。
         'hr': Style(

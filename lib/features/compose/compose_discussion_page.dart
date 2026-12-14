@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/config.dart';
+import '../../core/design_tokens.dart';
 import '../../core/tag_icons.dart';
 import '../../core/models.dart';
 import '../../core/services/app_state.dart';
@@ -26,6 +27,8 @@ class ComposeDiscussionPage extends StatefulWidget {
 
 class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
   final _titleCtrl = TextEditingController();
+  /// 标题框焦点：聚焦时优先保证标题完整可见，正文不许把它挤走。
+  final _titleFocus = FocusNode();
   /// 底部工具栏要通过它调用编辑器的插入/上传能力。
   final GlobalKey<MarkdownEditorState> _editorKey = GlobalKey<MarkdownEditorState>();
   final _contentCtrl = TextEditingController();
@@ -53,6 +56,7 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
 
   @override
   void initState() {
+    _titleFocus.addListener(_onTitleFocusChanged);
     super.initState();
     _loadTags();
     _restoreDraft();
@@ -64,6 +68,7 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
   void dispose() {
     _draftTimer?.cancel();
     _titleCtrl.dispose();
+    _titleFocus.dispose();
     _contentCtrl.dispose();
     super.dispose();
   }
@@ -105,6 +110,11 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
       }
     }
     _pendingPrimaryTagId = null;
+  }
+
+  /// 标题框聚焦/失焦时重算顶部区高度。
+  void _onTitleFocusChanged() {
+    if (mounted) setState(() {});
   }
 
   void _scheduleDraftSave() {
@@ -240,10 +250,6 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
                         const Text('选择板块',
                             style: TextStyle(
                                 fontSize: 16, fontWeight: FontWeight.w600)),
-                        const SizedBox(width: 8),
-                        Text('必选',
-                            style: TextStyle(
-                                fontSize: 12, color: scheme.onSurfaceVariant)),
                         const Spacer(),
                         TextButton(
                           onPressed: () => Navigator.pop(ctx, false),
@@ -285,6 +291,14 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
                           child: ListView(
                             padding: const EdgeInsets.symmetric(vertical: 6),
                             children: [
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                    14, 2, 14, 8),
+                                child: Text('可选',
+                                    style: TextStyle(
+                                        fontSize: 11.5,
+                                        color: scheme.onSurfaceVariant)),
+                              ),
                               if (children.isEmpty && extras.isEmpty)
                                 Padding(
                                   padding: const EdgeInsets.all(20),
@@ -544,19 +558,46 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
       // 正文高度按实际剩余空间算：LayoutBuilder 拿到 body 可用高度，
       // 上方信息区最多吃 45%，剩下的全给正文。
       body: LayoutBuilder(
-        builder: (context, viewport) => Column(
+        builder: (context, viewport) {
+          final kb = MediaQuery.of(context).viewInsets.bottom;
+          // 顶部区的高度上限。三个档：
+          // 1) 正在标题框打字：让标题完整露出来，但至少给正文留 56，
+          //    免得正文整个塌成 0（想切回正文点一下就跳回来了）。
+          // 2) 键盘弹起（在正文里打字）：保住分区行 + 标题，正文滚动。
+          // 3) 平时：顶部区最多吃 45%。
+          final focusCap = (viewport.maxHeight - 56).clamp(140.0, 400.0);
+          final upperCap = _titleFocus.hasFocus
+              ? focusCap
+              : kb > 0
+                  ? (viewport.maxHeight - 120).clamp(140.0, viewport.maxHeight)
+                  : viewport.maxHeight * 0.45;
+          return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             // 顶部信息区整块可滚：标题跟着一起滚，不再单独钉住。
             // 子版选择已经收进分区弹层，这里只剩分区行和标题，通常很矮。
             ConstrainedBox(
               constraints: BoxConstraints(
-                maxHeight: viewport.maxHeight * 0.45,
+                maxHeight: upperCap,
               ),
               child: SingleChildScrollView(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // 已选子版以小胶囊排在分区行上方：分区行只显示主板，
+                    // 选了哪些子版得能一眼看到，不用再点开弹层确认。
+                    if (_primary != null && _selectedChips.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            for (final t in _selectedChips)
+                              _selectedChip(t, scheme),
+                          ],
+                        ),
+                      ),
                     _buildTargetRow(context, scheme),
                     const Divider(height: 1),
                     const SizedBox(height: 8),
@@ -608,9 +649,9 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
               ),
             ),
           ],
-        ),
+          );
+        },
       ),
-
       // bottomNavigationBar 不随键盘上移：Scaffold 里 resizeToAvoidBottomInset
       // 只压缩 body，底栏坐标始终按 size.height 算，键盘会直接盖住工具栏。
       // 这里按键盘高度补足底部内边距，把工具栏顶到键盘上方。
@@ -622,6 +663,55 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
         ),
         child: _buildToolbar(scheme),
       ),
+    );
+  }
+
+  /// 已选子版 + 附加板块，用于分区行上方那排小胶囊。
+  List<Tag> get _selectedChips {
+    final out = <Tag>[];
+    final parent = _primary;
+    if (parent == null) return out;
+    for (final c in _grouped[parent] ?? const <Tag>[]) {
+      if (_secondaryIds.contains(c.id)) out.add(c);
+    }
+    if (_aiSelected && _aiTag != null && _aiTag!.id != parent.id) {
+      out.add(_aiTag!);
+    }
+    return out;
+  }
+
+  /// 已选标签的小胶囊，只做展示。
+  Widget _selectedChip(Tag tag, ColorScheme scheme) {
+    final c = Color(Tag.parseColor(tag.color) ?? 0xFF26A03D);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = Color.alphaBlend(
+      c.withOpacity(isDark ? 0.18 : 0.12),
+      scheme.surface,
+    );
+    // 只做展示，不带删除：去掉子版请点分区行重新选，
+    // 一排小胶囊上再挂 × 容易误触。
+    return Container(
+        padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(TagIcons.of(tag), size: 11, color: AppTokens.readableOn(c, bg)),
+            const SizedBox(width: 4),
+            Text(
+              tag.name,
+              style: TextStyle(
+                fontSize: 11.5,
+                height: 1.15,
+                fontWeight: FontWeight.w600,
+                color: AppTokens.readableOn(c, bg),
+              ),
+            ),
+          ],
+        ),
     );
   }
 
@@ -683,6 +773,7 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
   Widget _buildTitleField(ColorScheme scheme) {
     return TextField(
       controller: _titleCtrl,
+      focusNode: _titleFocus,
       maxLength: 100,
       // 标题不设固定高度：长标题自动折行，输入框跟着长高。
       // 单行 TextField 会把长标题横向滚动，看不到全貌。
@@ -701,65 +792,6 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
         counterText: '',
         // 外层不再统一加左右内边距，这里补回来，标题才和上下文字块对齐。
         contentPadding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
-      ),
-    );
-  }
-
-  /// 子板块：胶囊多选。
-  Widget _buildSecondarySection(List<Tag> children, ColorScheme scheme) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('子板块（可选，最多 3 个）',
-            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-              for (final c in children)
-                TagChip(
-                  tag: c,
-                  selected: _secondaryIds.contains(c.id),
-                  onTap: () => setState(() {
-                    if (_secondaryIds.contains(c.id)) {
-                      _secondaryIds.remove(c.id);
-                    } else if (_secondaryIds.length < 3) {
-                      _secondaryIds.add(c.id);
-                    }
-                  }),
-                ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 附加板块（AI 生成）。
-  Widget _buildAiSection(ColorScheme scheme) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('附加板块（可选）',
-            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-            children: [
-              TagChip(
-                tag: _aiTag!,
-                selected: _aiSelected,
-                onTap: () => setState(() => _aiSelected = !_aiSelected),
-              ),
-            ],
-          ),
-        ],
       ),
     );
   }
@@ -820,8 +852,9 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
   }
 
   /// 用成对标记包住选区（或插入占位文字）。
-  void _wrap(String marker, {String placeholder = '文字'}) {
-    _editorKey.currentState?.wrapSelection(marker, marker, placeholder: placeholder);
+  void _wrap(String marker, {String? suffix, String placeholder = '文字'}) {
+    _editorKey.currentState?.wrapSelection(marker, suffix ?? marker,
+        placeholder: placeholder);
   }
 
   Widget _toolItem(IconData icon, String label, VoidCallback onTap) {
@@ -869,7 +902,8 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
     _MoreTool('折叠文本', Icons.expand_more, 'details'),
     _MoreTool('代码块', Icons.terminal, '```'),
     _MoreTool('分割线', Icons.horizontal_rule, '---'),
-    _MoreTool('下标', Icons.subscript, '~'),
+    // 站点语法是 [sub]…[/sub]；`~` 在 Markdown 里是删除线，会撞车。
+    _MoreTool('下标', Icons.subscript, 'sub'),
   ];
 
   /// 「＋」：网页版把它收起的那几个低频格式放这里。
@@ -892,6 +926,11 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
     );
     if (action == null || !mounted) return;
     // 代码块和分隔线要独占行，先换行再插入。
+    // 下标是 BBcode 成对标签，得连方括号一起插。
+    if (action == 'sub') {
+      _wrap('[sub]', suffix: '[/sub]', placeholder: '文字');
+      return;
+    }
     if (action == '```' || action == '---') {
       final editor = _editorKey.currentState;
       if (editor == null) return;

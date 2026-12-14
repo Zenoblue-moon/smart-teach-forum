@@ -187,7 +187,7 @@ class AuthState extends ChangeNotifier {
 class SettingsState extends ChangeNotifier {
   ThemeMode _themeMode = ThemeMode.system;
   int _themePresetIndex = 0;
-  bool _dynamicColor = false;
+  bool _dynamicColor = true;
   bool _toolbarLabels = true;
   PageTransitionType _pageTransition = PageTransitionType.fadeUpwards;
   bool _haptics = true;
@@ -230,12 +230,12 @@ class SettingsState extends ChangeNotifier {
       _themeMode = ThemeMode.system;
     }
     _themePresetIndex = prefs.getInt(AppConfig.kThemePreset) ?? 0;
-    _dynamicColor = prefs.getBool(AppConfig.kDynamicColor) ?? false;
+    _dynamicColor = prefs.getBool(AppConfig.kDynamicColor) ?? true;
     _toolbarLabels = prefs.getBool(AppConfig.kToolbarLabels) ?? true;
     final pt = prefs.getString(AppConfig.kPageTransition);
     _pageTransition = PageTransitionType.values.firstWhere(
       (e) => e.name == pt,
-      orElse: () => PageTransitionType.fadeUpwards,
+      orElse: () => PageTransitionType.slide,
     );
     _haptics = prefs.getBool(AppConfig.kHaptics) ?? true;
     final hapticsLevel = prefs.getString(AppConfig.kHapticsLevel);
