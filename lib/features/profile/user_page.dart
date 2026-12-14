@@ -463,7 +463,7 @@ class _UserPageState extends State<UserPage>
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    UserAvatar(user: u, radius: 26),
+                    UserAvatar(user: u, radius: 26, showGroupRing: true),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(

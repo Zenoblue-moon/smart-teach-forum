@@ -30,6 +30,7 @@ class HtmlContent extends StatefulWidget {
     this.onFloorLink,
     this.onUserLink,
     this.onTagTap,
+    this.onQuoteText,
     this.baseFontSize = 15,
   }) : super(key: key);
 
@@ -40,6 +41,10 @@ class HtmlContent extends StatefulWidget {
 
   /// 点正文里的板块胶囊：slug、显示名、官网色（可能为空）。
   final void Function(String slug, String name, String color)? onTagTap;
+
+  /// 选中一段正文后点「引用」：把选中的纯文本交出去，由外层带着帖子
+  /// 信息跳转回复页。为空时不显示引用入口。
+  final void Function(String selected)? onQuoteText;
 
   /// 正文基础字号。紧凑场景（如楼层上的站务警告条）可以调小。
   final double baseFontSize;
@@ -496,56 +501,80 @@ class _HtmlContentState extends State<HtmlContent> {
       isScrollControlled: true,
       builder: (ctx) {
         final scheme = Theme.of(ctx).colorScheme;
-        return SafeArea(
-          child: Padding(
+        // 被选中的文字。放在 builder 外面，否则每次 setSheetState
+        // 重建都会重置成空串，引用按钮永远不出现。
+        String selected = '';
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            return SafeArea(
+              child: Padding(
             padding: EdgeInsets.only(
               left: 16,
               right: 16,
               top: 12,
               bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('选择文字',
-                        style: TextStyle(fontWeight: FontWeight.bold)),
-                    const Spacer(),
-                    TextButton.icon(
-                      onPressed: () {
-                        Clipboard.setData(ClipboardData(text: plain));
-                        Navigator.pop(ctx);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('已复制全部文字'),
-                            duration: Duration(seconds: 1),
+                    Row(
+                      children: [
+                        const Text('选择文字',
+                            style: TextStyle(fontWeight: FontWeight.bold)),
+                        const Spacer(),
+                        // 有选区才给「引用」，避免引用到空字符串。
+                        if (widget.onQuoteText != null && selected.isNotEmpty)
+                          TextButton.icon(
+                            onPressed: () {
+                              Navigator.pop(ctx);
+                              widget.onQuoteText!(selected);
+                            },
+                            icon: const Icon(Icons.format_quote, size: 18),
+                            label: const Text('引用'),
                           ),
-                        );
-                      },
-                      icon: const Icon(Icons.copy_all, size: 18),
-                      label: const Text('复制全部'),
+                        TextButton.icon(
+                          onPressed: () {
+                            Clipboard.setData(ClipboardData(text: plain));
+                            Navigator.pop(ctx);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('已复制全部文字'),
+                                duration: Duration(seconds: 1),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.copy_all, size: 18),
+                          label: const Text('复制全部'),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 1),
+                    const SizedBox(height: 8),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        // 直接可选中：长按即可拖选，不用先弹面板再选。
+                        child: SelectableText(
+                          plain,
+                          onSelectionChanged: (sel, _) {
+                            final t = sel.textInside(plain).trim();
+                            if (t != selected) {
+                              setSheetState(() => selected = t);
+                            }
+                          },
+                          style: TextStyle(
+                            fontSize: 15,
+                            height: 1.6,
+                            color: scheme.onSurface,
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                 ),
-                const Divider(height: 1),
-                const SizedBox(height: 8),
-                Flexible(
-                  child: SingleChildScrollView(
-                    child: SelectableText(
-                      plain,
-                      style: TextStyle(
-                        fontSize: 15,
-                        height: 1.6,
-                        color: scheme.onSurface,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+              ),
+            );
+          },
         );
       },
     );

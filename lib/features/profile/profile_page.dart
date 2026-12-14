@@ -133,7 +133,7 @@ class _ProfilePageState extends State<ProfilePage> {
               Row(
                 children: [
                   if (_me != null)
-                    UserAvatar(user: _me!, radius: 28)
+                    UserAvatar(user: _me!, radius: 28, showGroupRing: true)
                   else
                     CircleAvatar(
                       radius: 28,
@@ -401,7 +401,7 @@ class _ProfilePageState extends State<ProfilePage> {
         children: [
           SwitchListTile(
             secondary: const Icon(Icons.event_available_outlined),
-            title: const Text('首页签到横幅'),
+            title: const Text('首页横幅'),
             value: settings.showCheckinBanner,
             onChanged: (v) {
               settings.setShowCheckinBanner(v);

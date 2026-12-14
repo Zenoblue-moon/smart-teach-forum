@@ -15,6 +15,7 @@ class PostTile extends StatelessWidget {
     required this.onUserLink,
     required this.onAuthorTap,
     required this.onReply,
+    required this.onQuote,
     required this.onCopyLink,
     required this.onVote,
     required this.onReact,
@@ -34,6 +35,9 @@ class PostTile extends StatelessWidget {
   final void Function(String) onUserLink;
   final VoidCallback? onAuthorTap;
   final VoidCallback onReply;
+
+  /// 选中正文的一段文字后点「引用」：带着这段文字进入回复页。
+  final void Function(String selected) onQuote;
   final VoidCallback onCopyLink;
   final void Function(bool upvote, bool downvote) onVote;
   final VoidCallback onReact;
@@ -78,7 +82,7 @@ class PostTile extends StatelessWidget {
                       InkWell(
                         onTap: onAuthorTap,
                         borderRadius: BorderRadius.circular(999),
-                        child: UserAvatar(user: post.author!, radius: 15),
+                        child: UserAvatar(user: post.author!, radius: 15, showGroupRing: true),
                       ),
                       const SizedBox(width: 10),
                     ],
@@ -164,6 +168,7 @@ class PostTile extends StatelessWidget {
                 HtmlContent(
                   html: post.contentHtml,
                   onImageTap: onImageTap,
+                  onQuoteText: onQuote,
                   onFloorLink: onFloorLink,
                   onUserLink: onUserLink,
                   // 正文里的 `[#板块]` 胶囊点开就是该板块的帖子列表。

@@ -772,12 +772,13 @@ class _DiscussionPageState extends State<DiscussionPage> {
     }
   }
 
-  void _openReply({Post? quote}) {
+  void _openReply({Post? quote, String? overrideQuoteContent}) {
     String? quoteContent;
     String? quoteAuthor;
     String? quotePostId;
     if (quote != null) {
-      quoteContent = stripHtml(quote.contentHtml);
+      // 长按选中一段文字后引用，只带选中的那部分，而不是整楼内容。
+      quoteContent = overrideQuoteContent ?? stripHtml(quote.contentHtml);
       // 提及必须用显示名：`@"显示名"#p{id}`。
       final author = quote.author;
       quoteAuthor = (author == null || author.displayName.isEmpty)
@@ -1363,6 +1364,11 @@ class _DiscussionPageState extends State<DiscussionPage> {
                   MaterialPageRoute(builder: (_) => UserPage(user: author)),
                 ),
         onReply: () => _openReply(quote: post),
+        // 选中一段正文后点「引用」：把选中文字作为引用内容带进回复页。
+        onQuote: (selected) => _openReply(
+          quote: post,
+          overrideQuoteContent: selected,
+        ),
         onCopyLink: () => _copyLink(postNumber: number),
         // 编辑记录：只按「是否编辑过」判断，与登录状态无关。
         //

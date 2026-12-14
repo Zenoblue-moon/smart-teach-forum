@@ -11,6 +11,7 @@ import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
 import '../../widgets/markdown_editor.dart';
 import '../../widgets/markdown_preview.dart';
+import '../../widgets/compose_actions.dart';
 import '../../widgets/tag_chip.dart';
 import '../auth/web_login_page.dart';
 import '../../core/logger.dart';
@@ -44,6 +45,12 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
   Timer? _draftTimer;
   String? _pendingPrimaryTagId;
 
+  /// 是否已存在已保存的草稿。存在时顶栏才显示「删除草稿」。
+  ///
+  /// 不能用输入框是否为空来判断：草稿是异步写盘的，用户输入后 600ms
+  /// 才落盘，中间这段时间不算「已有草稿」。
+  bool _hasDraft = false;
+
   @override
   void initState() {
     super.initState();
@@ -75,6 +82,10 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
         if (title.isNotEmpty) _titleCtrl.text = title;
         if (content.isNotEmpty) _contentCtrl.text = content;
         _pendingPrimaryTagId = tagId;
+        // 读出任意一项即视为已有草稿，顶栏显示删除入口。
+        _hasDraft = title.isNotEmpty ||
+            content.isNotEmpty ||
+            (tagId != null && tagId.isNotEmpty);
       });
       _tryApplyPendingPrimary();
     } catch (e, s) {
@@ -111,6 +122,13 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
       } else {
         await prefs.remove(AppConfig.kDraftComposeTagIds);
       }
+      // 有任何内容才显示删除入口；全空时草稿等于不存在。
+      final has = _titleCtrl.text.trim().isNotEmpty ||
+          _contentCtrl.text.trim().isNotEmpty ||
+          _primary != null;
+      if (mounted && has != _hasDraft) {
+        setState(() => _hasDraft = has);
+      }
     } catch (e, s) {
       AppLogger.instance.swallow('compose_discussion_page', '_saveDraft', e, s);
       // 忽略。
@@ -124,10 +142,44 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
       await prefs.remove(AppConfig.kDraftComposeTitle);
       await prefs.remove(AppConfig.kDraftComposeContent);
       await prefs.remove(AppConfig.kDraftComposeTagIds);
+      if (mounted) setState(() => _hasDraft = false);
     } catch (e, s) {
       AppLogger.instance.swallow('compose_discussion_page', '_clearDraft', e, s);
       // 忽略。
     }
+  }
+
+  /// 删除草稿前的二次确认。删掉后输入内容也一并清空，
+  /// 否则用户以为已丢弃，实际还留在输入框里。
+  Future<void> _confirmClearDraft() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除草稿？'),
+        content: const Text('已自动保存的标题、正文和板块选择都会被清空，且无法恢复。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: TextButton.styleFrom(
+              primary: Theme.of(ctx).colorScheme.error,
+            ),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await _clearDraft();
+    if (!mounted) return;
+    setState(() {
+      _titleCtrl.clear();
+      _contentCtrl.clear();
+      _primary = null;
+    });
   }
 
   Future<void> _loadTags() async {
@@ -290,48 +342,45 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
         ),
         title: const Text('发布图文'),
         actions: [
-          // 预览放在提交按钮左边：和网页版一样，先看效果再发。
-          IconButton(
-            icon: Icon(
-              _previewing ? Icons.edit_outlined : Icons.visibility_outlined,
+          // 有草稿时在提交按钮左边多一个删除草稿的叉。
+          if (_hasDraft) ...[
+            ComposeBarButton(
+              label: '删除草稿',
+              icon: Icons.close,
+              danger: true,
+              onPressed: _confirmClearDraft,
             ),
-            tooltip: _previewing ? '继续编辑' : '预览',
+            const SizedBox(width: 8),
+          ],
+          // 预览用文字方框按钮，和提交按钮同一高度。
+          ComposeBarButton(
+            label: _previewing ? '继续编辑' : '预览',
             onPressed: () => setState(() => _previewing = !_previewing),
           ),
-          Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: ElevatedButton(
-              onPressed: _submitting ? null : _submit,
-              style: ElevatedButton.styleFrom(
-                primary: scheme.primary,
-                onPrimary: scheme.onPrimary,
-                elevation: 0,
-                padding: const EdgeInsets.symmetric(horizontal: 18),
-                minimumSize: const Size(0, 34),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(17),
-                ),
-              ),
-              child: _submitting
-                  ? SizedBox(
-                      width: 15,
-                      height: 15,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2, color: scheme.primary),
-                    )
-                  : const Text('发布', style: TextStyle(fontSize: 14)),
-            ),
+          const SizedBox(width: 8),
+          ComposeBarButton(
+            label: '发布',
+            filled: true,
+            busy: _submitting,
+            onPressed: _submitting ? null : _submit,
           ),
+          const SizedBox(width: 12),
         ],
       ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+          // 顶部信息区可滚动：标题自动换行后会变高，板块多时也会堆几行，
+          // 固定高度会被挤压甚至溢出。
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(context).size.height * 0.42,
+            ),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                 _buildTargetRow(context, scheme),
                 const Divider(height: 1),
                 if (_primary != null && children.isNotEmpty) ...[
@@ -347,7 +396,8 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
                 const SizedBox(height: 8),
                 _buildTitleField(scheme),
                 const Divider(height: 1),
-              ],
+                ],
+              ),
             ),
           ),
           // 正文占满剩余高度，和截图的发帖页一样：上面只有几行信息，
@@ -462,6 +512,11 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
     return TextField(
       controller: _titleCtrl,
       maxLength: 100,
+      // 标题不设固定高度：长标题自动折行，输入框跟着长高。
+      // 单行 TextField 会把长标题横向滚动，看不到全貌。
+      minLines: 1,
+      maxLines: null,
+      keyboardType: TextInputType.text,
       style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
       decoration: InputDecoration(
         hintText: '标题',

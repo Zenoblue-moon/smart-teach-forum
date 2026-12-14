@@ -10,6 +10,7 @@ import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
 import '../../widgets/markdown_editor.dart';
 import '../../widgets/markdown_preview.dart';
+import '../../widgets/compose_actions.dart';
 import '../auth/web_login_page.dart';
 import '../../core/logger.dart';
 
@@ -49,6 +50,8 @@ class _ReplyPageState extends State<ReplyPage> {
   bool _keepQuote = true;
   /// 预览开关：打开后正文区换成渲染结果。
   bool _previewing = false;
+  /// 是否已保存过草稿。存在时才显示「删除草稿」。
+  bool _hasDraft = false;
   Timer? _draftTimer;
 
   String get _draftKey => '${AppConfig.kDraftReplyPrefix}${widget.discussionId}';
@@ -91,7 +94,11 @@ class _ReplyPageState extends State<ReplyPage> {
     if (!mounted) return;
     final text =
         draft.trim().isNotEmpty ? draft : _buildContent(keepQuote: true);
-    _contentCtrl.text = text;
+    setState(() {
+      _contentCtrl.text = text;
+      // 只有真正读到草稿才算「已有草稿」；默认引用内容是自动生成的，不算。
+      _hasDraft = draft.trim().isNotEmpty;
+    });
     _contentCtrl.selection = TextSelection.collapsed(offset: text.length);
   }
 
@@ -109,6 +116,10 @@ class _ReplyPageState extends State<ReplyPage> {
       } else {
         await prefs.setString(_draftKey, text);
       }
+      final has = text.trim().isNotEmpty;
+      if (mounted && has != _hasDraft) {
+        setState(() => _hasDraft = has);
+      }
     } catch (e, s) {
       AppLogger.instance.swallow('reply_page', '_saveDraft', e, s);
       // 忽略。
@@ -120,10 +131,44 @@ class _ReplyPageState extends State<ReplyPage> {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_draftKey);
+      if (mounted) setState(() => _hasDraft = false);
     } catch (e, s) {
       AppLogger.instance.swallow('reply_page', '_clearDraft', e, s);
       // 忽略。
     }
+  }
+
+  /// 删除草稿前二次确认。确认后清空草稿并重置为默认引用内容。
+  Future<void> _confirmClearDraft() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除草稿？'),
+        content: const Text('已自动保存的回复内容会被清空，且无法恢复。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: TextButton.styleFrom(
+              primary: Theme.of(ctx).colorScheme.error,
+            ),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await _clearDraft();
+    if (!mounted) return;
+    // 回到默认的引用/提及模板，而不是留一个空输入框。
+    final text = _buildContent(keepQuote: _keepQuote);
+    setState(() {
+      _contentCtrl.text = text;
+      _contentCtrl.selection = TextSelection.collapsed(offset: text.length);
+    });
   }
 
   bool get _hasQuote =>
@@ -210,37 +255,28 @@ class _ReplyPageState extends State<ReplyPage> {
         ),
         title: Text(_isEditing ? '编辑回复' : '回复'),
         actions: [
-          IconButton(
-            icon: Icon(
-              _previewing ? Icons.edit_outlined : Icons.visibility_outlined,
+          // 编辑模式没草稿（直接读原文），不显示删除入口。
+          if (_hasDraft && !_isEditing) ...[
+            ComposeBarButton(
+              label: '删除草稿',
+              icon: Icons.close,
+              danger: true,
+              onPressed: _confirmClearDraft,
             ),
-            tooltip: _previewing ? '继续编辑' : '预览',
+            const SizedBox(width: 8),
+          ],
+          ComposeBarButton(
+            label: _previewing ? '继续编辑' : '预览',
             onPressed: () => setState(() => _previewing = !_previewing),
           ),
-          Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: ElevatedButton(
-              onPressed: _submitting ? null : _submit,
-              style: ElevatedButton.styleFrom(
-                primary: scheme.primary,
-                onPrimary: scheme.onPrimary,
-                elevation: 0,
-                padding: const EdgeInsets.symmetric(horizontal: 18),
-                minimumSize: const Size(0, 34),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(17),
-                ),
-              ),
-              child: _submitting
-                  ? SizedBox(
-                      width: 15,
-                      height: 15,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: scheme.onPrimary),
-                    )
-                  : Text(_isEditing ? '保存' : '回复',
-                      style: const TextStyle(fontSize: 14)),
-            ),
+          const SizedBox(width: 8),
+          ComposeBarButton(
+            label: _isEditing ? '保存' : '回复',
+            filled: true,
+            busy: _submitting,
+            onPressed: _submitting ? null : _submit,
           ),
+          const SizedBox(width: 12),
         ],
       ),
       // 与发帖页统一的版式：正文占满剩余高度，工具条贴底。

@@ -53,8 +53,11 @@ class _MarkdownPreviewState extends State<MarkdownPreview> {
       margin: const EdgeInsets.only(top: 12),
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
       decoration: BoxDecoration(
-        color: scheme.surface,
-        border: Border.all(color: scheme.outline),
+        // 不用描边：靠一层很淡的底色把预览和正文区分开就够了，
+        // 描边在小屏上显得很重。深色主题用白色低透明度，浅色用黑色。
+        color: scheme.brightness == Brightness.dark
+            ? Colors.white.withOpacity(0.04)
+            : Colors.black.withOpacity(0.03),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Column(
