@@ -543,7 +543,8 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
               // 「黑幕」= 站点中文包里 spoiler_inline 的叫法，不是警告。
               _toolItem(Icons.visibility_off_outlined, '黑幕', () => _wrap('||')),
               _toolItem(Icons.code, '行内代码', () => _wrap('`')),
-              _toolItem(Icons.link, '链接', () => _wrapLink()),
+              _toolItem(Icons.link, '链接',
+                  () => _editorKey.currentState?.insertLink()),
               _toolItem(Icons.image_outlined, '图片',
                   () => _editorKey.currentState?.pickAndUploadImage()),
               _toolItem(Icons.format_list_bulleted, '无序列表',
@@ -564,11 +565,6 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
   /// 用成对标记包住选区（或插入占位文字）。
   void _wrap(String marker, {String placeholder = '文字'}) {
     _editorKey.currentState?.wrapSelection(marker, marker, placeholder: placeholder);
-  }
-
-  void _wrapLink() {
-    _editorKey.currentState
-        ?.wrapSelection('[', '](https://)', placeholder: '链接文字');
   }
 
   Widget _toolItem(IconData icon, String label, VoidCallback onTap) {

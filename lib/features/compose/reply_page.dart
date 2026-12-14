@@ -325,10 +325,8 @@ class _ReplyPageState extends State<ReplyPage> {
                   () => _editorKey.currentState?.insertLinePrefix('> ')),
               _toolItem(Icons.visibility_off_outlined, '黑幕', () => _wrap('||')),
               _toolItem(Icons.code, '行内代码', () => _wrap('`')),
-              _toolItem(Icons.link, '链接', () {
-                _editorKey.currentState?.wrapSelection('[', '](https://)',
-                    placeholder: '链接文字');
-              }),
+              _toolItem(Icons.link, '链接',
+                  () => _editorKey.currentState?.insertLink()),
               _toolItem(Icons.image_outlined, '图片',
                   () => _editorKey.currentState?.pickAndUploadImage()),
               _toolItem(Icons.format_list_bulleted, '无序列表',

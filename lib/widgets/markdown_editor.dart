@@ -56,6 +56,34 @@ class MarkdownEditorState extends State<MarkdownEditor> {
 
   Future<void> insertImageUrl() => _insertImageUrl();
 
+  /// 插入链接语法，并把 `https://` 选中，用户直接输入地址即可替换。
+  ///
+  /// 普通 wrapSelection 会把光标停在整段末尾，插完还得自己挪回括号里，
+  /// 这里单独处理一次。
+  void insertLink() {
+    final text = _ctrl.text;
+    final sel = _ctrl.selection;
+    final start = sel.isValid ? sel.start : text.length;
+    final end = sel.isValid ? sel.end : text.length;
+    final selected = text.substring(start, end);
+
+    // 选中了文字就把它当链接文字，否则放个占位。
+    final label = selected.isEmpty ? '链接文字' : selected;
+    const urlPlaceholder = 'https://';
+    final replacement = '[$label]($urlPlaceholder)';
+
+    final newText = text.replaceRange(start, end, replacement);
+    // 地址在 "[label](" 之后，长度就是 1 + 标签长 + 2。
+    final urlStart = start + 1 + label.length + 2;
+    _ctrl.value = TextEditingValue(
+      text: newText,
+      selection: TextSelection(
+        baseOffset: urlStart,
+        extentOffset: urlStart + urlPlaceholder.length,
+      ),
+    );
+  }
+
   void _wrap(String prefix, String suffix, {String placeholder = '文字'}) {
     final text = _ctrl.text;
     final sel = _ctrl.selection;
