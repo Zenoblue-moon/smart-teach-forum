@@ -5,7 +5,6 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/config.dart';
-import '../../core/design_tokens.dart';
 import '../../core/tag_icons.dart';
 import '../../core/models.dart';
 import '../../core/services/app_state.dart';
@@ -13,7 +12,6 @@ import '../../core/services/forum_service.dart';
 import '../../widgets/markdown_editor.dart';
 import '../../widgets/markdown_preview.dart';
 import '../../widgets/compose_actions.dart';
-import '../../widgets/tag_chip.dart';
 import '../auth/web_login_page.dart';
 import '../../core/logger.dart';
 
@@ -27,10 +25,13 @@ class ComposeDiscussionPage extends StatefulWidget {
 
 class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
   final _titleCtrl = TextEditingController();
+
   /// 标题框焦点：聚焦时优先保证标题完整可见，正文不许把它挤走。
   final _titleFocus = FocusNode();
+
   /// 底部工具栏要通过它调用编辑器的插入/上传能力。
-  final GlobalKey<MarkdownEditorState> _editorKey = GlobalKey<MarkdownEditorState>();
+  final GlobalKey<MarkdownEditorState> _editorKey =
+      GlobalKey<MarkdownEditorState>();
   final _contentCtrl = TextEditingController();
 
   List<Tag> _parentTags = [];
@@ -38,6 +39,7 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
   Tag? _primary;
   Tag? _aiTag;
   bool _aiSelected = false;
+
   /// 预览开关：打开后正文区换成渲染结果，工具栏按钮不再可点。
   bool _previewing = false;
   final Set<String> _secondaryIds = {};
@@ -106,7 +108,8 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
       });
       _tryApplyPendingPrimary();
     } catch (e, s) {
-      AppLogger.instance.swallow('compose_discussion_page', '_restoreDraft', e, s);
+      AppLogger.instance
+          .swallow('compose_discussion_page', '_restoreDraft', e, s);
       // 忽略草稿读取失败。
     }
   }
@@ -192,7 +195,8 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
       await prefs.remove(AppConfig.kDraftComposeAiSelected);
       if (mounted) setState(() => _hasDraft = false);
     } catch (e, s) {
-      AppLogger.instance.swallow('compose_discussion_page', '_clearDraft', e, s);
+      AppLogger.instance
+          .swallow('compose_discussion_page', '_clearDraft', e, s);
       // 忽略。
     }
   }
@@ -298,8 +302,8 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
                             padding: const EdgeInsets.symmetric(vertical: 6),
                             children: [
                               Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                    14, 2, 14, 8),
+                                padding:
+                                    const EdgeInsets.fromLTRB(14, 2, 14, 8),
                                 child: Text('可选',
                                     style: TextStyle(
                                         fontSize: 11.5,
@@ -399,7 +403,8 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
         padding: const EdgeInsets.fromLTRB(10, 12, 8, 12),
         child: Row(
           children: [
-            Icon(TagIcons.of(tag), size: 17,
+            Icon(TagIcons.of(tag),
+                size: 17,
                 color: active ? scheme.primary : scheme.onSurfaceVariant),
             const SizedBox(width: 6),
             Expanded(
@@ -435,7 +440,8 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
         padding: const EdgeInsets.fromLTRB(14, 11, 14, 11),
         child: Row(
           children: [
-            Icon(TagIcons.of(tag), size: 17,
+            Icon(TagIcons.of(tag),
+                size: 17,
                 color: selected ? scheme.primary : scheme.onSurfaceVariant),
             const SizedBox(width: 9),
             Expanded(
@@ -444,8 +450,7 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
                 maxLines: 2,
                 style: TextStyle(
                   fontSize: 13.5,
-                  fontWeight:
-                      selected ? FontWeight.w700 : FontWeight.w500,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                   color: selected ? scheme.onSurface : scheme.onSurfaceVariant,
                 ),
               ),
@@ -455,8 +460,8 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
                 padding: const EdgeInsets.only(left: 6),
                 child: Text(
                   trailing,
-                  style: TextStyle(
-                      fontSize: 11, color: scheme.onSurfaceVariant),
+                  style:
+                      TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
                 ),
               ),
             const SizedBox(width: 6),
@@ -534,8 +539,6 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
     }
   }
 
-  
-
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -566,85 +569,65 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
           const SizedBox(width: 12),
         ],
       ),
-      // 正文高度按实际剩余空间算：LayoutBuilder 拿到 body 可用高度，
-      // 上方信息区最多吃 45%，剩下的全给正文。
-      body: LayoutBuilder(
-        builder: (context, viewport) {
-          // 顶部区（分区行 + 标题）不能被正文挡住，任何时候都要完整可见。
-          //
-          // 以前是按 45% / 键盘高度分档给一个上限，上限一收紧标题就被裁掉
-          // 半截——正文一长，标题直接看不见了。现在反过来算：正文至少留
-          // [_minBodyHeight]，剩下的全给顶部区；顶部区再按自身内容的固有
-          // 高度收缩，长标题折行也不会把正文挤成 0。
-          const minBodyHeight = 120.0;
-          final upperCap =
-              (viewport.maxHeight - minBodyHeight).clamp(96.0, viewport.maxHeight);
-          return Column(
+      // 标题和正文是同一张表单，放在**同一个**滚动容器里。
+      //
+      // 以前是两个独立的 SingleChildScrollView：上面那个装分区行和标题，
+      // 下面那个装正文。滑正文时标题纹丝不动，看起来像两个不相干的东西，
+      // 正文一长还会在框内自己滚一层，滑到底是滚正文还是滚页面说不清。
+      //
+      // 现在整页只有一层滚动。正文编辑器传 maxLines: null，高度随内容
+      // 增长，内部不再滚；标题自然会被一起带着滚上去。
+      //
+      // 顶部区不能再限高：限高等于给它套一层裁剪，滚动时标题会被切掉
+      // 半截。改成让内容撑开，靠外层滚动解决「标题挡住正文」。
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // 顶部信息区整块可滚：标题跟着一起滚，不再单独钉住。
-            // 子版选择已经收进分区弹层，这里只剩分区行和标题，通常很矮。
-            ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: upperCap,
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildTargetRow(context, scheme),
-                    const Divider(height: 1),
-                    const SizedBox(height: 8),
-                    _buildTitleField(scheme),
-                    const Divider(height: 1),
-                  ],
-                ),
-              ),
+            _buildTargetRow(context, scheme),
+            const Divider(height: 1),
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: _buildTitleField(scheme),
             ),
-            // 正文吃剩下的全部高度，键盘弹起时自动跟着缩。
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (_previewing)
-                      ValueListenableBuilder<TextEditingValue>(
-                        valueListenable: _contentCtrl,
-                        builder: (context, value, _) {
-                          if (value.text.trim().isEmpty) {
-                            return Padding(
-                              padding:
-                                  const EdgeInsets.symmetric(vertical: 24),
-                              child: Text(
-                                '还没有内容可预览',
-                                style: TextStyle(
-                                  color: scheme.onSurfaceVariant,
-                                  fontSize: 14,
-                                ),
+            const Divider(height: 1),
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: _previewing
+                  ? ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: _contentCtrl,
+                      builder: (context, value, _) {
+                        if (value.text.trim().isEmpty) {
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 24),
+                            child: Text(
+                              '还没有内容可预览',
+                              style: TextStyle(
+                                color: scheme.onSurfaceVariant,
+                                fontSize: 14,
                               ),
-                            );
-                          }
-                          return MarkdownPreview(controller: _contentCtrl);
-                        },
-                      )
-                    else
-                      MarkdownEditor(
-                        key: _editorKey,
-                        controller: _contentCtrl,
-                        hint: '正文',
-                        minLines: 6,
-                        maxLines: 40,
-                        showToolbar: false,
-                        borderless: true,
-                      ),
-                  ],
-                ),
-              ),
+                            ),
+                          );
+                        }
+                        return MarkdownPreview(controller: _contentCtrl);
+                      },
+                    )
+                  : MarkdownEditor(
+                      key: _editorKey,
+                      controller: _contentCtrl,
+                      hint: '正文',
+                      minLines: 6,
+                      // 不限行：高度跟着内容长，由外层这一个滚动容器负责滚。
+                      maxLines: null,
+                      showToolbar: false,
+                      borderless: true,
+                    ),
             ),
           ],
-          );
-        },
+        ),
       ),
       // bottomNavigationBar 不随键盘上移：Scaffold 里 resizeToAvoidBottomInset
       // 只压缩 body，底栏坐标始终按 size.height 算，键盘会直接盖住工具栏。
@@ -700,14 +683,12 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
             runSpacing: 6,
             children: [
               Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 child: _boardEntry(
                   scheme: scheme,
                   color: tagColor,
                   icon: selected == null ? Icons.add : TagIcons.of(selected),
-                  label: selected?.name ??
-                      (_loadingTags ? '加载中…' : '点击选择分区'),
+                  label: selected?.name ?? (_loadingTags ? '加载中…' : '点击选择分区'),
                 ),
               ),
               // 子版只做展示，不挂 ×：要改还是点这一行重开弹层，
@@ -789,7 +770,8 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
         border: InputBorder.none,
         counterText: '',
         // 外层不再统一加左右内边距，这里补回来，标题才和上下文字块对齐。
-        contentPadding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+        contentPadding:
+            const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
       ),
     );
   }
@@ -851,16 +833,15 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
 
   /// 用成对标记包住选区（或插入占位文字）。
   void _wrap(String marker, {String? suffix, String placeholder = '文字'}) {
-    _editorKey.currentState?.wrapSelection(marker, suffix ?? marker,
-        placeholder: placeholder);
+    _editorKey.currentState
+        ?.wrapSelection(marker, suffix ?? marker, placeholder: placeholder);
   }
 
   Widget _toolItem(IconData icon, String label, VoidCallback onTap) {
     // 图标下面的功能名。工具栏本来就是一排只有图标的方块，不熟悉的话
     // 得长按看 tooltip 才能认出「黑幕」「剧透」这些站点特有按钮。
     // 可由 设置 → 外观 里的开关关掉，关掉后回到纯图标。
-    final showLabels =
-        context.watch<SettingsState>().toolbarLabels;
+    final showLabels = context.watch<SettingsState>().toolbarLabels;
     return Tooltip(
       message: label,
       child: InkWell(
@@ -932,7 +913,8 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
     if (action == '```' || action == '---') {
       final editor = _editorKey.currentState;
       if (editor == null) return;
-      editor.wrapSelection('\n$action\n', '\n', placeholder: action == '```' ? '代码' : '');
+      editor.wrapSelection('\n$action\n', '\n',
+          placeholder: action == '```' ? '代码' : '');
       return;
     }
     _wrap(action);
@@ -941,23 +923,139 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
   /// 常用表情：取自站点 flarum-emoji 扩展内置的 shortcode 表，
   /// 按「笑脸 / 手势 / 心与符号 / 物品与庆祝」排布，点一下插到光标处。
   static const List<String> _emojis = [
-    '😄', '😂', '😆', '🤣', '🙂', '🙃', '😉', '😊',
-    '😇', '😍', '🤩', '😘', '😗', '☺️', '😋', '😛',
-    '😜', '😝', '🤑', '🤭', '🤫', '🤔', '🤐', '🤨',
-    '😐️', '😑', '😶', '😏', '😒', '😬', '🤥', '😌',
-    '😔', '😪', '🤤', '😴', '😷', '🤒', '🤕', '🤢',
-    '🤧', '🥵', '🥶', '🥴', '😵', '🤯', '🥳', '😈',
-    '👿', '👹', '💀', '👻', '👽️', '🤖', '👋', '🤚',
-    '👌', '🤌', '✌️', '🤟', '🤘', '🤙', '👈️', '👉️',
-    '👆️', '👇️', '👍️', '👎️', '✊', '👊', '🤛', '👏',
-    '🙌', '👐', '🤝', '🙏', '✍️', '💅', '💪', '👂️',
-    '👃', '👀', '👁️', '🧠', '🦵', '❤️', '💔', '💕',
-    '💖', '💗', '💙', '💚', '💛', '💜', '🖤', '💯',
-    '💢', '💥', '💫', '💦', '💨', '🕳️', '💣️', '💬',
-    '💭', '💤', '🔥', '✨', '⭐️', '🌟', '🎉', '🎊',
-    '🎈', '🎁', '👑', '🏆️', '🔔', '📝', '📌', '🔒️',
-    '🔑', '🔍️', '🔗', '🚀', '💡', '⚠️', '❌', '❓️',
-    '❗️', '☕️', '🍺', '🍰', '🎂',
+    '😄',
+    '😂',
+    '😆',
+    '🤣',
+    '🙂',
+    '🙃',
+    '😉',
+    '😊',
+    '😇',
+    '😍',
+    '🤩',
+    '😘',
+    '😗',
+    '☺️',
+    '😋',
+    '😛',
+    '😜',
+    '😝',
+    '🤑',
+    '🤭',
+    '🤫',
+    '🤔',
+    '🤐',
+    '🤨',
+    '😐️',
+    '😑',
+    '😶',
+    '😏',
+    '😒',
+    '😬',
+    '🤥',
+    '😌',
+    '😔',
+    '😪',
+    '🤤',
+    '😴',
+    '😷',
+    '🤒',
+    '🤕',
+    '🤢',
+    '🤧',
+    '🥵',
+    '🥶',
+    '🥴',
+    '😵',
+    '🤯',
+    '🥳',
+    '😈',
+    '👿',
+    '👹',
+    '💀',
+    '👻',
+    '👽️',
+    '🤖',
+    '👋',
+    '🤚',
+    '👌',
+    '🤌',
+    '✌️',
+    '🤟',
+    '🤘',
+    '🤙',
+    '👈️',
+    '👉️',
+    '👆️',
+    '👇️',
+    '👍️',
+    '👎️',
+    '✊',
+    '👊',
+    '🤛',
+    '👏',
+    '🙌',
+    '👐',
+    '🤝',
+    '🙏',
+    '✍️',
+    '💅',
+    '💪',
+    '👂️',
+    '👃',
+    '👀',
+    '👁️',
+    '🧠',
+    '🦵',
+    '❤️',
+    '💔',
+    '💕',
+    '💖',
+    '💗',
+    '💙',
+    '💚',
+    '💛',
+    '💜',
+    '🖤',
+    '💯',
+    '💢',
+    '💥',
+    '💫',
+    '💦',
+    '💨',
+    '🕳️',
+    '💣️',
+    '💬',
+    '💭',
+    '💤',
+    '🔥',
+    '✨',
+    '⭐️',
+    '🌟',
+    '🎉',
+    '🎊',
+    '🎈',
+    '🎁',
+    '👑',
+    '🏆️',
+    '🔔',
+    '📝',
+    '📌',
+    '🔒️',
+    '🔑',
+    '🔍️',
+    '🔗',
+    '🚀',
+    '💡',
+    '⚠️',
+    '❌',
+    '❓️',
+    '❗️',
+    '☕️',
+    '🍺',
+    '🍰',
+    '🎂',
   ];
 
   Future<void> _insertEmoji() async {
@@ -988,8 +1086,7 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
               Expanded(
                 child: GridView.builder(
                   padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                  gridDelegate:
-                      const SliverGridDelegateWithFixedCrossAxisCount(
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: 8,
                     mainAxisSpacing: 2,
                     crossAxisSpacing: 2,
@@ -1016,7 +1113,6 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
     // 借编辑器已有的插入逻辑：前后缀为空就等同于在光标处插入文本。
     editor.wrapSelection('', '', placeholder: picked);
   }
-
 }
 
 /// 工具栏「＋」菜单里的一项。

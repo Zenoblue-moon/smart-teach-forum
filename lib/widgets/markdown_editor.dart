@@ -20,7 +20,12 @@ class MarkdownEditor extends StatefulWidget {
   final TextEditingController controller;
   final String hint;
   final int minLines;
-  final int maxLines;
+
+  /// 最多显示几行。传 null 表示随内容无限增高，由外层滚动容器负责滚动。
+  ///
+  /// 发帖页把标题和正文并进同一个滚动区后就是这种用法：编辑器自己不能再
+  /// 滚，否则会出现「里外两层滚动」，滑一下只动正文、标题不动。
+  final int? maxLines;
 
   /// 是否在输入框上方渲染工具栏。
   ///
@@ -147,7 +152,9 @@ class MarkdownEditorState extends State<MarkdownEditor> {
     _ctrl.value = TextEditingValue(
       text: newText,
       selection: TextSelection.collapsed(
-        offset: selected.isEmpty ? start + prefix.length : start + replacement.length,
+        offset: selected.isEmpty
+            ? start + prefix.length
+            : start + replacement.length,
       ),
     );
   }
@@ -188,9 +195,7 @@ class MarkdownEditorState extends State<MarkdownEditor> {
     final selected = text.substring(start, end);
 
     // 选区按行拆，空行跳过（否则会插出 `> ` 这种空引用行）。
-    final srcLines = selected.isEmpty
-        ? <String>['']
-        : selected.split('\n');
+    final srcLines = selected.isEmpty ? <String>[''] : selected.split('\n');
     final prefixed = <String>[];
     var n = 1;
     for (final l in srcLines) {
@@ -273,7 +278,8 @@ class MarkdownEditorState extends State<MarkdownEditor> {
           decoration: const InputDecoration(hintText: 'https://…'),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, urlCtrl.text.trim()),
             child: const Text('插入'),
@@ -305,9 +311,8 @@ class MarkdownEditorState extends State<MarkdownEditor> {
             border: widget.borderless
                 ? InputBorder.none
                 : const OutlineInputBorder(),
-            contentPadding: widget.borderless
-                ? EdgeInsets.zero
-                : const EdgeInsets.all(12),
+            contentPadding:
+                widget.borderless ? EdgeInsets.zero : const EdgeInsets.all(12),
           ),
         ),
       ],
@@ -324,14 +329,16 @@ class MarkdownEditorState extends State<MarkdownEditor> {
           // 和粗体 `**` 撞车，所以这里也用下划线。
           _toolButton(Icons.format_italic, '斜体', () => _wrap('_', '_')),
           _toolButton(Icons.strikethrough_s, '删除线', () => _wrap('~~', '~~')),
-          _toolButton(Icons.code, '代码', () => _wrap('`', '`', placeholder: '代码')),
+          _toolButton(
+              Icons.code, '代码', () => _wrap('`', '`', placeholder: '代码')),
           _toolButton(Icons.format_quote, '引用', () => _insertBlock('> ')),
-          _toolButton(Icons.format_list_bulleted, '无序列表',
-              () => _insertBlock('- ')),
+          _toolButton(
+              Icons.format_list_bulleted, '无序列表', () => _insertBlock('- ')),
           _toolButton(Icons.format_list_numbered, '有序列表',
               () => _insertBlock('', numbered: true)),
           _toolButton(Icons.title, '标题', () => _insertLine('### ')),
-          _toolButton(Icons.link, '链接', () => _wrap('[', '](https://)', placeholder: '文字')),
+          _toolButton(Icons.link, '链接',
+              () => _wrap('[', '](https://)', placeholder: '文字')),
           _toolButton(Icons.image_outlined, '上传图片', _pickAndUpload),
           _toolButton(Icons.add_link, '图片外链', _insertImageUrl),
           if (_uploading)

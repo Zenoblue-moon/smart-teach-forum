@@ -48,6 +48,14 @@ class _TagsPageState extends State<TagsPage> {
   }
 
   void _openTag(Tag tag) {
+    // login-only 对游客是 404，进去只会是一页空白 + 报错。
+    // 与其让它跳进去失败，不如在这里说明白：登录后才看得到。
+    if (tag.slug == 'login-only' && !context.read<AuthState>().isLoggedIn) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('该板块仅登录可见，请先登录')),
+      );
+      return;
+    }
     Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => TagDiscussionsPage(tag: tag)),
     );
@@ -96,8 +104,7 @@ class _TagsPageState extends State<TagsPage> {
       appBar: AppBar(title: const Text('板块')),
       body: tags == null
           ? (_error == null
-              ? const Center(
-                  child: CircularProgressIndicator(strokeWidth: 2.5))
+              ? const Center(child: CircularProgressIndicator(strokeWidth: 2.5))
               : _errorView(scheme))
           : _listView(tags),
     );
@@ -145,6 +152,18 @@ class _TagsPageState extends State<TagsPage> {
       for (final t in tags)
         if (footerSlugs.contains(t.slug)) t,
     ];
+    // login-only 板块对游客不返回：`/api/tags` 里根本没有它，
+    // 直接访问 `/t/login-only` 也是 404。可它确实存在，只是要登录才看得到。
+    // 不补一枚占位胶囊，游客就完全不知道有这么一个板块。
+    if (!footer.any((t) => t.slug == 'login-only')) {
+      footer.add(Tag.fromJson(const {
+        'id': 'login-only',
+        'attributes': {
+          'name': '仅登录可见',
+          'slug': 'login-only',
+        },
+      }));
+    }
     final grouped = ForumService.groupTags(
       tags.where((t) => !footerSlugs.contains(t.slug)).toList(),
     );
@@ -191,7 +210,8 @@ class _TagsPageState extends State<TagsPage> {
             TagMentionChip(
               name: t.name,
               icon: TagIcons.of(t),
-              color: colorFromHex(t.color, fallback: Theme.of(context).colorScheme.primary),
+              color: colorFromHex(t.color,
+                  fallback: Theme.of(context).colorScheme.primary),
               padding: EdgeInsets.zero,
               dense: false,
               onTap: () => _openTag(t),
@@ -350,15 +370,14 @@ class _TagGroup extends StatelessWidget {
                   ),
                   // 关注设置入口：图标直接反映当前状态，点开是五档选择。
                   _SubscriptionButton(
-                    subscription:
-                        TagSubscription.fromApi(parent.subscription),
+                    subscription: TagSubscription.fromApi(parent.subscription),
                     onPressed: () => onSubscription(parent),
                   ),
                   const Icon(Icons.chevron_right,
                       size: 18, color: Colors.white),
                 ],
               ),
-            ),            // 子版白卡内嵌在主板色块内部，形成「包裹」归属。
+            ), // 子版白卡内嵌在主板色块内部，形成「包裹」归属。
             if (count > 0) ...[
               const SizedBox(height: 12),
               // 用 Wrap 而不是定高网格：名字要能折行，网格的

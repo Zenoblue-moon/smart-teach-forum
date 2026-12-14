@@ -396,8 +396,7 @@ class _ProfilePageState extends State<ProfilePage> {
                 if (m != null) settings.setThemeMode(m);
               },
               items: const [
-                DropdownMenuItem(
-                    value: ThemeMode.system, child: Text('跟随系统')),
+                DropdownMenuItem(value: ThemeMode.system, child: Text('跟随系统')),
                 DropdownMenuItem(value: ThemeMode.light, child: Text('浅色')),
                 DropdownMenuItem(value: ThemeMode.dark, child: Text('深色')),
               ],

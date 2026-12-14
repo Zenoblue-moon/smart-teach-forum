@@ -60,7 +60,7 @@ class DraftMorphFab extends StatelessWidget {
       );
     }
 
-    // 草稿态：超高条 + 下方一行「长按删除」。
+    // 草稿态：按钮本体里「草稿名 + 长按删除」上下两行。
     //
     // 两点容易踩：
     // 1. key 必须挂在**最外层**。`Scaffold` 判断「换没换 FAB」看的是
@@ -73,33 +73,38 @@ class DraftMorphFab extends StatelessWidget {
       key: const ValueKey('fab-draft'),
       onLongPress: busy ? null : onLongPressDraft,
       behavior: HitTestBehavior.deferToChild,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          FloatingActionButton.extended(
-            onPressed: busy ? null : onTap,
-            // 圆角沿用 M3 FAB 的 16，高度加宽成超高条，
-            // 颜色仍是 FAB 默认的 primaryContainer / onPrimaryContainer。
-            icon: Icon(draftIcon),
-            label: Text(
+      child: FloatingActionButton.extended(
+        onPressed: busy ? null : onTap,
+        // 圆角沿用 M3 FAB 的 16，颜色仍是 FAB 默认的
+        // primaryContainer / onPrimaryContainer。
+        icon: Icon(draftIcon),
+        // 提示放进按钮内部，跟着按钮一起走。
+        // FAB 的高度由内容撑开，两行文字不会溢出。
+        label: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
               draftLabel,
               style: const TextStyle(
                 fontSize: 14,
                 fontWeight: FontWeight.w600,
+                height: 1.15,
               ),
             ),
-          ),
-          const SizedBox(height: 4),
-          // 小字提示。不塞进 FAB 内部：FAB 高度固定，塞进去会压扁或溢出。
-          Text(
-            '长按删除',
-            style: TextStyle(
-              fontSize: 10.5,
-              height: 1.1,
-              color: scheme.onSurfaceVariant,
+            const SizedBox(height: 1),
+            Text(
+              '长按删除',
+              style: TextStyle(
+                fontSize: 10,
+                height: 1.1,
+                // FAB 前景色是 onPrimaryContainer，这里降一点透明度，
+                // 不另取一个颜色，深色浅色都不用单独调。
+                color: scheme.onPrimaryContainer.withOpacity(0.62),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

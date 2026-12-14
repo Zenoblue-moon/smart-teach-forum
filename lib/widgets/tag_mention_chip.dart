@@ -35,9 +35,9 @@ class TagMentionChip extends StatelessWidget {
   double get _dot => dense ? 18 : 21;
   double get _iconSize => dense ? 10.5 : 12;
   double get _gap => dense ? 5 : 6;
-  EdgeInsets get _inner =>
-      dense ? const EdgeInsets.fromLTRB(3, 3, 9, 3)
-            : const EdgeInsets.fromLTRB(4, 4, 11, 4);
+  EdgeInsets get _inner => dense
+      ? const EdgeInsets.fromLTRB(3, 3, 9, 3)
+      : const EdgeInsets.fromLTRB(4, 4, 11, 4);
 
   // 正文行内必须单行（跟着段落走，两行会把行高顶开）；
   // 板块页是独立单元，长名字（InkCanvasForClass Community Edition）
@@ -69,10 +69,13 @@ class TagMentionChip extends StatelessWidget {
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
-          // 折成两行时图标仍贴文字首行，不要浮在两行中间。
-          crossAxisAlignment: dense
-              ? CrossAxisAlignment.center
-              : CrossAxisAlignment.start,
+          // 图标和文字一律按中线对齐。
+          //
+          // 以前非紧凑档用的是 start：图标容器 21×21，文字行高只有
+          // 13×1.15≈15，顶部一对齐，文字就贴在胶囊上半部，图标下沿
+          // 悬在文字底下 6px——看起来就是「板块页胶囊的字没居中」。
+          // 折成两行时图标居中略低于首行，比顶着上沿更好看。
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Container(
               width: _dot,

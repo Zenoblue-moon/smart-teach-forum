@@ -271,8 +271,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
             'hasMoreBefore=$_hasMoreBefore hasMoreAfter=$_hasMoreAfter',
       );
     } catch (e, s) {
-      AppLogger.instance.e('discussion_page', '帖子加载失败',
-          error: e, stack: s);
+      AppLogger.instance.e('discussion_page', '帖子加载失败', error: e, stack: s);
       if (!mounted) return;
       setState(() {
         _error = e.toString();
@@ -307,16 +306,36 @@ class _DiscussionPageState extends State<DiscussionPage> {
     if (mounted) setState(() {});
   }
 
-  /// 把滚动偏移归零，让锚点楼层贴住视口顶部。
+  /// 重新锚定后的落位。
   ///
   /// 重新锚定（跳转、换段）后旧的偏移指向的是上一段内容，必须清掉，
   /// 否则会落在新段的随机位置。
+  ///
+  /// [showHeader] 为真时把列表推到最顶端，让页头露出来（落在第 1 楼）。
+  ///
+  /// 其余情况以前一律 `jumpTo(0)`，也就是让锚点楼层贴住视口上沿。这对
+  /// 中间楼层没问题，但锚点是最后一楼时就有问题：它顶在最上面，下方
+  /// 只剩一条留白，看不出这是列表末尾，用户以为没跳对位置。
+  ///
+  /// 现在分两种：锚点是最后一楼就滚到内容底端（贴底），否则仍然贴顶。
   Future<void> _resetScrollToAnchor({bool showHeader = false}) async {
     if (!mounted) return;
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted || !_scroll.hasClients) return;
     final pos = _scroll.position;
-    final want = showHeader ? pos.minScrollExtent : 0.0;
+    final bool atTail = !showHeader &&
+        _maxNumber > 0 &&
+        _anchor >= _maxNumber &&
+        !_hasMoreAfter;
+    final double want;
+    if (showHeader) {
+      want = pos.minScrollExtent;
+    } else if (atTail) {
+      // 贴底：最后一楼完整落在视口里，下面那条留白正好被吃掉。
+      want = pos.maxScrollExtent;
+    } else {
+      want = 0.0;
+    }
     final target = want.clamp(pos.minScrollExtent, pos.maxScrollExtent);
     if (pos.pixels != target) {
       pos.jumpTo(target);
@@ -842,14 +861,14 @@ class _DiscussionPageState extends State<DiscussionPage> {
     }
     Navigator.of(context)
         .push(MaterialPageRoute(
-          builder: (_) => ReplyPage(
-            discussionId: widget.discussionId,
-            discussionTitle: _title,
-            quoteContent: quoteContent,
-            quoteAuthor: quoteAuthor,
-            postId: quotePostId,
-          ),
-        ))
+      builder: (_) => ReplyPage(
+        discussionId: widget.discussionId,
+        discussionTitle: _title,
+        quoteContent: quoteContent,
+        quoteAuthor: quoteAuthor,
+        postId: quotePostId,
+      ),
+    ))
         .then((_) {
       _refresh();
       // 回来时草稿可能已经被发出去或又改过，草稿条要跟着变。
@@ -1420,53 +1439,52 @@ class _DiscussionPageState extends State<DiscussionPage> {
             Divider(
               height: 1,
               thickness: 1,
-              color: Theme.of(context)
-                  .colorScheme
-                  .onSurface
-                  .withOpacity(0.12),
+              color: Theme.of(context).colorScheme.onSurface.withOpacity(0.12),
             ),
           PostTile(
-        key: key,
-        post: post,
-        isHighlighted: _highlightFloor == number,
-        onImageTap: (urls, index) => Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => ImageViewerPage(urls: urls, initialIndex: index),
-          ),
-        ),
-        onFloorLink: _jumpToFloor,
-        onUserLink: _openUser,
-        onAuthorTap: author == null
-            ? null
-            : () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => UserPage(user: author)),
-                ),
-        onReply: () => _openReply(quote: post),
-        // 选中一段正文后点「引用」：把选中文字作为引用内容带进回复页。
-        onQuote: (selected) => _openReply(
-          quote: post,
-          overrideQuoteContent: selected,
-        ),
-        onCopyLink: () => _copyLink(postNumber: number),
-        // 编辑记录：只按「是否编辑过」判断，与登录状态无关。
-        //
-        // 站点在未登录时会把 canViewEditHistory 恒下发为 false，用它当门槛
-        // 游客就永远看不到入口；而实测「编辑过一次」的楼层 revisionCount
-        // 就是 1（首个版本也占一条），旧口径 `> 1` 同样几乎不成立。
-        // 因此只要有编辑时间或存在版本记录就给出入口，权限交给页面内判定。
-        onEditHistory: (post.editedAt != null ||
-                post.revisionCount > 0 ||
-                post.canViewEditHistory)
-            ? () => _openEditHistory(post)
-            : null,
-        onEdit: post.canEdit == true ? () => _openEdit(post) : null,
-        onDelete: post.canDelete == true ? () => _confirmDelete(post) : null,
-        onReport: post.canFlag ? () => _reportPost(post) : null,
-        onVote: (up, down) => _onVote(post, upvote: up, downvote: down),
-        onReact: () => _showReactions(post),
-        currentReactionEmoji: _reactionEmoji(post.userReactionIdentifier),
-        reactionEmojis: _reactionEmojiMap,
-        isOwnPost: _isOwnPost(post),
+            key: key,
+            post: post,
+            isHighlighted: _highlightFloor == number,
+            onImageTap: (urls, index) => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) =>
+                    ImageViewerPage(urls: urls, initialIndex: index),
+              ),
+            ),
+            onFloorLink: _jumpToFloor,
+            onUserLink: _openUser,
+            onAuthorTap: author == null
+                ? null
+                : () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => UserPage(user: author)),
+                    ),
+            onReply: () => _openReply(quote: post),
+            // 选中一段正文后点「引用」：把选中文字作为引用内容带进回复页。
+            onQuote: (selected) => _openReply(
+              quote: post,
+              overrideQuoteContent: selected,
+            ),
+            onCopyLink: () => _copyLink(postNumber: number),
+            // 编辑记录：只按「是否编辑过」判断，与登录状态无关。
+            //
+            // 站点在未登录时会把 canViewEditHistory 恒下发为 false，用它当门槛
+            // 游客就永远看不到入口；而实测「编辑过一次」的楼层 revisionCount
+            // 就是 1（首个版本也占一条），旧口径 `> 1` 同样几乎不成立。
+            // 因此只要有编辑时间或存在版本记录就给出入口，权限交给页面内判定。
+            onEditHistory: (post.editedAt != null ||
+                    post.revisionCount > 0 ||
+                    post.canViewEditHistory)
+                ? () => _openEditHistory(post)
+                : null,
+            onEdit: post.canEdit == true ? () => _openEdit(post) : null,
+            onDelete:
+                post.canDelete == true ? () => _confirmDelete(post) : null,
+            onReport: post.canFlag ? () => _reportPost(post) : null,
+            onVote: (up, down) => _onVote(post, upvote: up, downvote: down),
+            onReact: () => _showReactions(post),
+            currentReactionEmoji: _reactionEmoji(post.userReactionIdentifier),
+            reactionEmojis: _reactionEmojiMap,
+            isOwnPost: _isOwnPost(post),
           ),
         ],
       ),
@@ -1509,8 +1527,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(Icons.keyboard_double_arrow_up,
-                        size: 18,
-                        color: Theme.of(context).colorScheme.primary),
+                        size: 18, color: Theme.of(context).colorScheme.primary),
                     const SizedBox(width: 6),
                     Text('继续上滑加载更早回复',
                         style: TextStyle(
@@ -1552,13 +1569,13 @@ class _DiscussionPageState extends State<DiscussionPage> {
     if (d != null) {
       // 三种置顶是三个层级，分别给徽标，不能合并成两种。
       if (d.isStickiest) {
-        badges.add(
-            const _DetailBadge(text: '超级置顶', color: AppTokens.stickiest));
+        badges
+            .add(const _DetailBadge(text: '超级置顶', color: AppTokens.stickiest));
       } else if (d.isSticky) {
         badges.add(const _DetailBadge(text: '置顶', color: AppTokens.sticky));
       } else if (d.isTagSticky) {
-        badges.add(
-            const _DetailBadge(text: '板块置顶', color: AppTokens.tagSticky));
+        badges
+            .add(const _DetailBadge(text: '板块置顶', color: AppTokens.tagSticky));
       }
       if (d.hasBestAnswer) {
         badges.add(const _DetailBadge(text: '✓ 已解决', color: AppTokens.solved));
@@ -1568,99 +1585,112 @@ class _DiscussionPageState extends State<DiscussionPage> {
       }
     }
 
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 18, 16, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (badges.isNotEmpty || tags.isNotEmpty)
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                ...badges,
-                for (final t in tags.take(2))
-                  TagChip(
-                    tag: t,
-                    compact: true,
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => TagDiscussionsPage(tag: t),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          const SizedBox(height: 12),
-          Text(
-            _title,
-            style: TextStyle(
-              fontSize: 22,
-              fontWeight: FontWeight.w700,
-              height: 1.35,
-              letterSpacing: -0.4,
-              color: scheme.onSurface,
-            ),
-          ),
-          if (firstPost != null) ...[
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                if (firstPost.author != null)
-                  UserAvatar(user: firstPost.author!, radius: 15),
-                const SizedBox(width: 9),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              firstPost.author?.displayName ?? '',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w600,
-                                color: scheme.onSurface,
-                              ),
-                            ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.fromLTRB(16, 18, 16, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (badges.isNotEmpty || tags.isNotEmpty)
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    ...badges,
+                    for (final t in tags.take(2))
+                      TagChip(
+                        tag: t,
+                        compact: true,
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => TagDiscussionsPage(tag: t),
                           ),
-                          if (firstPost.author?.isAdmin ?? false) ...[
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 5, vertical: 1),
-                              decoration: BoxDecoration(
-                                color: AppTokens.orange.withOpacity(0.14),
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: const Text('LV. ADMIN',
+                        ),
+                      ),
+                  ],
+                ),
+              const SizedBox(height: 12),
+              Text(
+                _title,
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                  height: 1.35,
+                  letterSpacing: -0.4,
+                  color: scheme.onSurface,
+                ),
+              ),
+              if (firstPost != null) ...[
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    if (firstPost.author != null)
+                      UserAvatar(user: firstPost.author!, radius: 15),
+                    const SizedBox(width: 9),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  firstPost.author?.displayName ?? '',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                      fontSize: 8.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: AppTokens.orange)),
-                            ),
-                          ],
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: scheme.onSurface,
+                                  ),
+                                ),
+                              ),
+                              if (firstPost.author?.isAdmin ?? false) ...[
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 5, vertical: 1),
+                                  decoration: BoxDecoration(
+                                    color: AppTokens.orange.withOpacity(0.14),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: const Text('LV. ADMIN',
+                                      style: TextStyle(
+                                          fontSize: 8.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppTokens.orange)),
+                                ),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            formatDateTime(firstPost.createdAt),
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                color:
+                                    scheme.onSurfaceVariant.withOpacity(0.75)),
+                          ),
                         ],
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        formatDateTime(firstPost.createdAt),
-                        style: TextStyle(
-                            fontSize: 11.5,
-                            color: scheme.onSurfaceVariant.withOpacity(0.75)),
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ],
-            ),
-          ],
-        ],
-      ),
+            ],
+          ),
+        ),
+        // 页头和第 1 楼之间也要有分隔线：楼层之间的线从第 2 楼起，
+        // 没有这一条的话标题区会直接贴着首条回复。
+        Divider(
+          height: 1,
+          thickness: 1,
+          color: scheme.onSurface.withOpacity(0.12),
+        ),
+      ],
     );
   }
 }
