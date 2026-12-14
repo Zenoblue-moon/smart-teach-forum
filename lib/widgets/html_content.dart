@@ -16,6 +16,7 @@ import '../core/services/webview_tuning.dart';
 import '../core/design_tokens.dart';
 import '../core/tag_icons.dart';
 import '../core/utils.dart';
+import 'quote_selection_controls.dart';
 
 /// 帖子正文 HTML 渲染。
 ///
@@ -183,6 +184,11 @@ class _HtmlContentState extends State<HtmlContent> {
               info: block.alert!,
               width: width,
             ));
+          } else if (block.isCode) {
+            children.add(_CodeBlock(
+              key: ValueKey('code:$i:${block.code!.text.hashCode}'),
+              info: block.code!,
+            ));
           } else if (block.isDetails) {
             children.add(_DetailsBlock(
               key: ValueKey('details:$i:${block.details!.title}'),
@@ -211,14 +217,11 @@ class _HtmlContentState extends State<HtmlContent> {
           }
         }
 
-        return GestureDetector(
-          // 长按正文弹出可选中文本面板（Flutter 3.0 无 SelectionArea，
-          // 直接给 Html 加选择会牺牲图片/表格渲染，故采用面板方式）。
-          onLongPress: () => _showTextSelection(context),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: children,
-          ),
+        // 不再拦长按：正文本身已可选中（Html.selectable），长按直接拖选，
+        // 选中后由 QuoteSelectionControls 浮出「复制 / 引用」。
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: children,
         );
       },
     );
@@ -237,15 +240,18 @@ class _HtmlContentState extends State<HtmlContent> {
   ) {
     final chunks = splitLongHtml(segment);
     if (chunks.length == 1) {
-      return [_htmlWidget(context, chunks.first, imageUrls)];
+      return [
+        _htmlWidget(context, chunks.first, imageUrls, selectable: true),
+      ];
     }
     return [
-      _htmlWidget(context, chunks.first, imageUrls),
+      _htmlWidget(context, chunks.first, imageUrls, selectable: true),
       for (var i = 1; i < chunks.length; i++)
         _LazyMount(
           key: ValueKey('lazy-text:${segment.hashCode}:$i'),
           estimatedHeight: _estimateTextHeight(chunks[i], width),
-          child: _htmlWidget(context, chunks[i], imageUrls),
+          child:
+              _htmlWidget(context, chunks[i], imageUrls, selectable: true),
         ),
     ];
   }
@@ -253,11 +259,14 @@ class _HtmlContentState extends State<HtmlContent> {
   Widget _htmlWidget(
     BuildContext context,
     String segment,
-    List<String> imageUrls,
-  ) {
+    List<String> imageUrls, {
+    bool selectable = false,
+  }) {
+    // 缓存键要带上可选标志：同一段文字在两种模式下渲染结果不同。
+    final key = selectable ? 'sel:$segment' : segment;
     return _htmlCache.putIfAbsent(
-      segment,
-      () => _buildHtml(context, segment, imageUrls),
+      key,
+      () => _buildHtml(context, segment, imageUrls, selectable: selectable),
     );
   }
 
@@ -277,15 +286,14 @@ class _HtmlContentState extends State<HtmlContent> {
   /// 的返回值一律包成 WidgetSpan，所以播放器 / 网盘卡这类需要原生控件或
   /// 整块布局的节点已经在 [splitHtmlBlocks] 阶段切出去了。
   Widget _buildHtml(
-      BuildContext context, String segment, List<String> imageUrls) {
+    BuildContext context,
+    String segment,
+    List<String> imageUrls, {
+    bool selectable = false,
+  }) {
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Html(
-      data: localizeHtmlLabels(segment),
-      onLinkTap: (url, ctx, attributes, element) {
-        _handleLink(context, url, imageUrls);
-      },
-      customRender: {
+    final customRender = <String, CustomRender>{
         // 楼层引用：回复图标 + 昵称，点击跳转到对应楼层。
         'a': (RenderContext context, Widget parsedChild) {
           final tree = context.tree;
@@ -408,8 +416,8 @@ class _HtmlContentState extends State<HtmlContent> {
             ),
           );
         },
-      },
-      style: {
+    };
+    final styles = <String, Style>{
         'body': Style(
           margin: EdgeInsets.zero,
           padding: EdgeInsets.zero,
@@ -488,97 +496,54 @@ class _HtmlContentState extends State<HtmlContent> {
         'h1': Style(fontSize: const FontSize(22), fontWeight: FontWeight.bold),
         'h2': Style(fontSize: const FontSize(20), fontWeight: FontWeight.bold),
         'h3': Style(fontSize: const FontSize(18), fontWeight: FontWeight.bold),
+    };
+
+    // 纯文字段（不含图片/表格等 WidgetSpan）走可选中解析器，让正文能直接
+    // 拖动选中；含富元素的段仍用 Html，避免破坏图片与表格布局。
+    if (selectable && !_hasRichElements(segment)) {
+      return HtmlParser(
+        key: null,
+        htmlData: HtmlParser.parseHTML(localizeHtmlLabels(segment)),
+        onLinkTap: (url, ctx, attributes, element) {
+          _handleLink(context, url, imageUrls);
+        },
+        onAnchorTap: null,
+        onImageTap: null,
+        onCssParseError: null,
+        onImageError: null,
+        onMathError: null,
+        shrinkWrap: false,
+        selectable: true,
+        style: styles,
+        customRender: customRender,
+        imageRenders: defaultImageRenders,
+        tagsList: Html.tags,
+        navigationDelegateForIframe: null,
+        selectionControls: widget.onQuoteText == null
+            ? null
+            : QuoteSelectionControls(onQuote: widget.onQuoteText!),
+      );
+    }
+
+    return Html(
+      data: localizeHtmlLabels(segment),
+      onLinkTap: (url, ctx, attributes, element) {
+        _handleLink(context, url, imageUrls);
       },
+      customRender: customRender,
+      style: styles,
     );
   }
 
-  /// 长按正文弹出「选择文字」面板，把纯文本放进 SelectableText 供选中复制。
-  void _showTextSelection(BuildContext context) {
-    final plain = stripHtml(html);
-    if (plain.trim().isEmpty) return;
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) {
-        final scheme = Theme.of(ctx).colorScheme;
-        // 被选中的文字。放在 builder 外面，否则每次 setSheetState
-        // 重建都会重置成空串，引用按钮永远不出现。
-        String selected = '';
-        return StatefulBuilder(
-          builder: (ctx, setSheetState) {
-            return SafeArea(
-              child: Padding(
-            padding: EdgeInsets.only(
-              left: 16,
-              right: 16,
-              top: 12,
-              bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
-            ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const Text('选择文字',
-                            style: TextStyle(fontWeight: FontWeight.bold)),
-                        const Spacer(),
-                        // 有选区才给「引用」，避免引用到空字符串。
-                        if (widget.onQuoteText != null && selected.isNotEmpty)
-                          TextButton.icon(
-                            onPressed: () {
-                              Navigator.pop(ctx);
-                              widget.onQuoteText!(selected);
-                            },
-                            icon: const Icon(Icons.format_quote, size: 18),
-                            label: const Text('引用'),
-                          ),
-                        TextButton.icon(
-                          onPressed: () {
-                            Clipboard.setData(ClipboardData(text: plain));
-                            Navigator.pop(ctx);
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('已复制全部文字'),
-                                duration: Duration(seconds: 1),
-                              ),
-                            );
-                          },
-                          icon: const Icon(Icons.copy_all, size: 18),
-                          label: const Text('复制全部'),
-                        ),
-                      ],
-                    ),
-                    const Divider(height: 1),
-                    const SizedBox(height: 8),
-                    Flexible(
-                      child: SingleChildScrollView(
-                        // 直接可选中：长按即可拖选，不用先弹面板再选。
-                        child: SelectableText(
-                          plain,
-                          onSelectionChanged: (sel, _) {
-                            final t = sel.textInside(plain).trim();
-                            if (t != selected) {
-                              setSheetState(() => selected = t);
-                            }
-                          },
-                          style: TextStyle(
-                            fontSize: 15,
-                            height: 1.6,
-                            color: scheme.onSurface,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
+  /// 段落里是否含需要 WidgetSpan 的元素（图片、表格、视频等）。
+  ///
+  /// 这些段落不能走可选中解析器：`StyledText.selectable` 只能用纯文字
+  /// span，WidgetSpan 会被丢掉，图片就整块消失了。
+  bool _hasRichElements(String segment) => RegExp(
+        r'<(img|table|video|audio|iframe|svg|details)',
+        caseSensitive: false,
+      ).hasMatch(segment);
+
 
   void _handleLink(
       BuildContext context, String? url, List<String> imageUrls) async {
@@ -1122,6 +1087,109 @@ class _AlertCard extends StatelessWidget {
 ///
 /// 内容可能含图片、楼层引用、链接等，直接交给 [HtmlContent] 递归渲染，
 /// 与正文走同一套处理链路。
+/// 代码块：等宽字体、可横向滚动，右上角一个「复制」按钮。
+///
+/// 用独立的卡片而不是 `<pre>` 样式：这样复制按钮才有地方放，长代码也
+/// 不会撑破楼层宽度（横向滚动即可）。
+class _CodeBlock extends StatefulWidget {
+  const _CodeBlock({Key? key, required this.info}) : super(key: key);
+
+  final CodeInfo info;
+
+  @override
+  State<_CodeBlock> createState() => _CodeBlockState();
+}
+
+class _CodeBlockState extends State<_CodeBlock> {
+  bool _copied = false;
+
+  Future<void> _copy() async {
+    await Clipboard.setData(ClipboardData(text: widget.info.text));
+    if (!mounted) return;
+    setState(() => _copied = true);
+    // 1.2 秒后复原，避免一直显示「已复制」。
+    Future<void>.delayed(const Duration(milliseconds: 1200), () {
+      if (mounted) setState(() => _copied = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      decoration: BoxDecoration(
+        color: isDark
+            ? const Color(0xFF1C1F1C)
+            : scheme.onSurface.withOpacity(0.86),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 头：语言标记 + 复制按钮。
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 6, 0),
+            child: Row(
+              children: [
+                if (widget.info.language.isNotEmpty)
+                  Text(
+                    widget.info.language,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: Colors.white.withOpacity(0.55),
+                    ),
+                  ),
+                const Spacer(),
+                TextButton.icon(
+                  onPressed: _copy,
+                  style: TextButton.styleFrom(
+                    minimumSize: Size.zero,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  icon: Icon(
+                    _copied ? Icons.check_rounded : Icons.copy_rounded,
+                    size: 14,
+                    color: Colors.white.withOpacity(0.7),
+                  ),
+                  label: Text(
+                    _copied ? '已复制' : '复制',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Colors.white.withOpacity(0.7),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+            child: Text(
+              widget.info.text,
+              style: TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 13,
+                height: 1.5,
+                color: isDark
+                    ? const Color(0xFFE6E9E6)
+                    : scheme.surface,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _DetailsBlock extends StatefulWidget {
   const _DetailsBlock({
     Key? key,

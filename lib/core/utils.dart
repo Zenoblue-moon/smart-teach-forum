@@ -77,7 +77,7 @@ final RegExp _reTagMentionText = RegExp(
 // 触摸事件，表现为「B站窗口态点不动、网易云不出声」。所以这些节点在渲染层
 // 要按块切开，作为 Column 的兄弟节点参与正常布局。
 final RegExp _reBlockNode = RegExp(
-  r'<span class="st-(embed|cloud|img|github|alert|details)"([^>]*)></span>',
+  r'<span class="st-(embed|cloud|img|github|alert|details|code)"([^>]*)></span>',
   caseSensitive: false,
 );
 
@@ -155,7 +155,8 @@ class HtmlBlock {
         images = null,
         github = null,
         alert = null,
-        details = null;
+        details = null,
+        code = null;
 
   const HtmlBlock.embed(this.embed)
       : html = '',
@@ -165,7 +166,8 @@ class HtmlBlock {
         images = null,
         github = null,
         alert = null,
-        details = null;
+        details = null,
+        code = null;
 
   const HtmlBlock.cloud(this.cloud)
       : html = '',
@@ -175,7 +177,8 @@ class HtmlBlock {
         images = null,
         github = null,
         alert = null,
-        details = null;
+        details = null,
+        code = null;
 
   const HtmlBlock.link(this.link)
       : html = '',
@@ -185,7 +188,8 @@ class HtmlBlock {
         images = null,
         github = null,
         alert = null,
-        details = null;
+        details = null,
+        code = null;
 
   const HtmlBlock.image(this.image)
       : html = '',
@@ -195,7 +199,8 @@ class HtmlBlock {
         images = null,
         github = null,
         alert = null,
-        details = null;
+        details = null,
+        code = null;
 
   const HtmlBlock.github(this.github)
       : html = '',
@@ -205,7 +210,8 @@ class HtmlBlock {
         image = null,
         images = null,
         alert = null,
-        details = null;
+        details = null,
+        code = null;
 
   /// 连续多张图（中间没有文字）合并成一组，用来画横向滑动。
   const HtmlBlock.imageGroup(this.images)
@@ -216,7 +222,8 @@ class HtmlBlock {
         image = null,
         github = null,
         alert = null,
-        details = null;
+        details = null,
+        code = null;
 
   /// 论坛警告框（`[CSUCCESS]` 这类 BBCode 的输出）。
   const HtmlBlock.alert(this.alert)
@@ -227,6 +234,19 @@ class HtmlBlock {
         image = null,
         images = null,
         github = null,
+        details = null,
+        code = null;
+
+  /// 独立成块的代码（`<pre><code>`）。
+  const HtmlBlock.code(this.code)
+      : html = '',
+        embed = null,
+        cloud = null,
+        link = null,
+        image = null,
+        images = null,
+        github = null,
+        alert = null,
         details = null;
 
   /// 折叠块（`[details]` BBCode 的输出），内容默认收起。
@@ -238,7 +258,8 @@ class HtmlBlock {
         image = null,
         images = null,
         github = null,
-        alert = null;
+        alert = null,
+        code = null;
 
   final String html;
   final EmbedInfo? embed;
@@ -249,6 +270,7 @@ class HtmlBlock {
   final GithubInfo? github;
   final AlertInfo? alert;
   final DetailsInfo? details;
+  final CodeInfo? code;
 
   bool get isEmbed => embed != null;
   bool get isCloud => cloud != null;
@@ -258,6 +280,7 @@ class HtmlBlock {
   bool get isGithub => github != null;
   bool get isAlert => alert != null;
   bool get isDetails => details != null;
+  bool get isCode => code != null;
   bool get isHtml =>
       embed == null &&
       cloud == null &&
@@ -266,7 +289,8 @@ class HtmlBlock {
       images == null &&
       github == null &&
       alert == null &&
-      details == null;
+      details == null &&
+      code == null;
 }
 
 /// GitHub 仓库链接（`fof/github-embed` 扩展的输出）。
@@ -390,6 +414,17 @@ class DetailsInfo {
 
   /// 折叠内容 HTML（去掉 `<summary>` 后的剩余部分）。
   final String html;
+}
+
+/// 一段独立成块的代码。
+class CodeInfo {
+  const CodeInfo({required this.text, this.language = ''});
+
+  /// 代码原文（已还原 HTML 实体，保留原始缩进与换行）。
+  final String text;
+
+  /// 语言标记（`<code class="language-dart">` 里的 dart），没有时为空。
+  final String language;
 }
 
 /// CSS 颜色值 → Color。支持 `#rgb`、`#rrggbb`、`rgb(...)` 与常见颜色名。
@@ -754,6 +789,49 @@ String _detailsPlaceholder(String whole) {
       ' data-html="${_attrEscape(inner)}"></span>';
 }
 
+/// 代码块 `<pre><code>` → 块级占位节点。
+///
+/// 代码块内部不能按 Markdown 解析（会吃掉缩进和特殊字符），也不适合塞进
+/// 行内 span，所以整块换成占位节点，由渲染层画成带「复制」按钮的卡片。
+final RegExp _rePreBlock = RegExp(
+  r'<pre\b[^>]*>\s*<code\b([^>]*)>([\s\S]*?)</code>\s*</pre>',
+  caseSensitive: false,
+);
+// 没有 <code> 包裹的裸 <pre>。
+final RegExp _rePreBare = RegExp(
+  r'<pre\b[^>]*>([\s\S]*?)</pre>',
+  caseSensitive: false,
+);
+
+String _codePlaceholder(String attributes, String inner) {
+  final cls = RegExp(r'class="([^"]*)"', caseSensitive: false)
+          .firstMatch(attributes)
+          ?.group(1) ??
+      '';
+  final lang =
+      RegExp(r'language-([\w+#-]+)', caseSensitive: false).firstMatch(cls)?.group(1) ??
+          '';
+  // 还原实体并去掉首尾空行；内部缩进原样保留。
+  final text = _decodeEntities(inner.replaceAll(RegExp(r'<[^>]*>'), ''))
+      .replaceAll(RegExp(r'^\n+|\n+$'), '');
+  return '<span class="st-code"'
+      ' data-lang="${_attrEscape(lang)}"'
+      ' data-code="${_attrEscape(text)}"></span>';
+}
+
+/// 把 `<pre>` 块换成占位节点。必须在 Markdown 之外、切块之前执行。
+String _codeBlockPlaceholder(String block) {
+  var out = block.replaceAllMapped(
+    _rePreBlock,
+    (m) => _codePlaceholder(m.group(1) ?? '', m.group(2) ?? ''),
+  );
+  out = out.replaceAllMapped(
+    _rePreBare,
+    (m) => _codePlaceholder('', m.group(1) ?? ''),
+  );
+  return out;
+}
+
 /// 取 style 里的单个属性值（`background-color` 不会被 `color` 抢走）。
 String _cssProp(String style, String name) {
   if (style.isEmpty) return '';
@@ -1071,6 +1149,14 @@ List<HtmlBlock> splitHtmlBlocks(String html) {
         blocks.add(HtmlBlock.details(DetailsInfo(
           title: attrs['data-title'] ?? '详情',
           html: inner,
+        )));
+      }
+    } else if (kind == 'code') {
+      final text = attrs['data-code'] ?? '';
+      if (text.trim().isNotEmpty) {
+        blocks.add(HtmlBlock.code(CodeInfo(
+          text: text,
+          language: attrs['data-lang'] ?? '',
         )));
       }
     } else {
@@ -1510,6 +1596,9 @@ String resolveHtmlAssets(String html) {
     _reDetails,
     (m) => _detailsPlaceholder(m.group(0) ?? ''),
   );
+
+  // 9) 代码块 <pre> → 块级占位节点，渲染成带「复制」的卡片。
+  out = _codeBlockPlaceholder(out);
   return out;
 }
 
@@ -1544,10 +1633,13 @@ final RegExp _reMentionUser = RegExp(r'@("|&quot;)([^"&]+)\1');
 String markdownToHtml(String text) {
   if (text.trim().isEmpty) return '';
   try {
+    // 先把黑幕块 `>! 内容` + `!<` 改写成 `<details>`，再交给标准 Markdown。
+    // 标准 Markdown 不认识这个语法，不改写的话预览里会原样显示 `>!` 和 `!<`。
+    final prepared = _spoilerToDetails(text);
     // 用 GitHub 风格扩展集，额外支持删除线 / 表格 / 自动链接，更贴近论坛
     // s9e TextFormatter 的实际渲染。
     final html = md.markdownToHtml(
-      text,
+      prepared,
       extensionSet: md.ExtensionSet.gitHubFlavored,
     );
     return _renderMentions(html);
@@ -1560,6 +1652,66 @@ String markdownToHtml(String text) {
         .replaceAll('>', '&gt;');
     return '<p>${esc.replaceAll('\n', '<br>')}</p>';
   }
+}
+
+/// 把黑幕块语法改写成 `<details>`，好让标准 Markdown 也能渲染。
+///
+/// 站点语法是每行以 `>!` 开头（`>` 后面必须紧跟空格，这是解析器的要求，
+/// 见 s9e 的 block 正则 `>(?!!)` —— `>` 后直接跟 `!` 反而不算引用），
+/// 整块以单独一行的 `!<` 收尾。
+///
+/// 改写后交给 `markdownToHtml`，输出的 `<details>` 会被 `_reDetails` 转成
+/// 可折叠卡片，和网页端表现一致。
+String _spoilerToDetails(String text) {
+  final lines = text.split('\n');
+  final out = <String>[];
+  var inSpoiler = false;
+  final buf = <String>[];
+
+  void flush() {
+    if (buf.isEmpty) return;
+    // 内容整块放进 div，交给 details 占位节点渲染。
+    out.add('<details class="spoiler">');
+    out.add('<div>');
+    out.addAll(buf);
+    out.add('</div>');
+    out.add('</details>');
+    buf.clear();
+  }
+
+  for (final line in lines) {
+    final trimmed = line.trimRight();
+    if (!inSpoiler) {
+      if (trimmed.startsWith('>! ')) {
+        inSpoiler = true;
+        buf.add(trimmed.substring(3));
+      } else if (trimmed == '>!') {
+        // 空的黑幕行，内容为空也要能收尾。
+        inSpoiler = true;
+        buf.add('');
+      } else {
+        out.add(line);
+      }
+    } else {
+      if (trimmed == '!<') {
+        flush();
+        inSpoiler = false;
+      } else if (trimmed.startsWith('>! ')) {
+        buf.add(trimmed.substring(3));
+      } else if (trimmed == '>!') {
+        buf.add('');
+      } else {
+        // 没写收尾标记也自愈：把当前行当作黑幕结束。
+        flush();
+        inSpoiler = false;
+        out.add(line);
+      }
+    }
+  }
+  // 忘了写 `!<` 时也要把已收集的内容输出，否则整段内容消失。
+  if (inSpoiler) flush();
+
+  return out.join('\n');
 }
 
 /// 把 Markdown 输出里的 Flarum 提及还原成可点击样式：

@@ -101,35 +101,36 @@ class MarkdownEditorState extends State<MarkdownEditor> {
     final selected = text.substring(start, end);
 
     if (selected.isEmpty) {
-      const block = '>! 黑幕内容\n!<';
+      // 空选区给一个占位模板。`>!` 后那个空格是解析器要求的，不是内容，
+      // 渲染时会被吃掉；占位文字整段选中，直接打字覆盖。
+      const placeholder = '黑幕内容';
+      const block = '>! $placeholder\n!<';
       final newText = text.replaceRange(start, end, block);
       _ctrl.value = TextEditingValue(
         text: newText,
         selection: TextSelection(
           baseOffset: start + 3,
-          extentOffset: start + 3 + '黑幕内容'.length,
+          extentOffset: start + 3 + placeholder.length,
         ),
       );
       return;
     }
 
-    // 选区可能不在行首，先把起始位置回退到行首，整行都纳入处理，
-    // 否则前缀会插在半行中间。
-    final lineStart = text.lastIndexOf('\n', start - 1) + 1;
-    final tail = text.substring(end);
-    // 选区结束在行中间时，块结束标记会切断后半行，这里把选区扩到行尾。
-    final lineEnd = tail.contains('\n') ? end + tail.indexOf('\n') : text.length;
+    // 有选区时紧贴选区加标记：前后都不加空格，末尾也不换行。
+    //
+    // 站点要求每行都以 `>! ` 开头，所以多行选区只能逐行加前缀；
+    // 单行选区保持用户选中的原样，不额外引入空格。
+    final lines = selected.split('\n');
+    final body = lines.length == 1
+        ? '>! $selected'
+        : lines.map((l) => '>! $l').join('\n');
+    final block = '$body\n!<';
 
-    final selectedLines = text.substring(lineStart, lineEnd).split('\n');
-    final block = '${[
-      for (final line in selectedLines) '>! $line',
-    ].join('\n')}\n!<';
-
-    final newText = text.replaceRange(lineStart, lineEnd, block);
+    final newText = text.replaceRange(start, end, block);
     _ctrl.value = TextEditingValue(
       text: newText,
       selection: TextSelection.collapsed(
-        offset: lineStart + block.length,
+        offset: start + block.length,
       ),
     );
   }
