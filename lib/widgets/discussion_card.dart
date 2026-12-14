@@ -311,33 +311,24 @@ class DiscussionCard extends StatelessWidget {
         if (showBottomTags && tags.isNotEmpty) ...[
           const SizedBox(width: 10),
           Expanded(
-            // Wrap 给子项的宽度上限就是整行宽度，长名字会一路撑满一行
-            // （「InkCanvasForClass Community Edition」这种）。要按可用
-            // 宽度收窄，得先拿到实际宽度。
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                // 子版名字最长，单独限宽；主板保持原样。
-                final childCap = constraints.maxWidth * 0.62;
-                return Wrap(
-                  alignment: WrapAlignment.end,
-                  // Wrap 的交叉轴只会把子项对齐到行首，文字胶囊与只有图标的
-                  // AI 胶囊高度差一点点就会顶对齐，看起来就是「AI 没居中」。
-                  // 这里显式按中线对齐，并把每个胶囊包一层 Center 兜住。
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 6,
-                  runSpacing: 4,
-                  children: [
-                    for (final t in tags)
-                      _footerChip(
-                        t,
-                        // 只收紧子版：主板名字通常很短，限宽反而会把它裁掉。
-                        maxWidth: (childTag != null && t.id == childTag.id)
-                            ? childCap
-                            : null,
-                      ),
-                  ],
-                );
-              },
+            // 用 Row 而不是 Wrap：Wrap 只知道子项的「理想宽度」，长名字要
+            // 么独占一行、要么被写死一个比例压窄，两种都会在右边留下大片
+            // 空白。Row 里把最长的那个（子版）交给 Flexible，它就先按文字
+            // 自然宽度排，排不下才吃满剩余空间并省略——正好只留省略号的
+            // 位置，其余部分全用上。
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                for (var i = 0; i < tags.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 6),
+                  if (childTag != null && tags[i].id == childTag.id)
+                    // loose：名字短就按原宽度，不强行撑开。
+                    Flexible(child: _footerChip(tags[i]))
+                  else
+                    _footerChip(tags[i]),
+                ],
+              ],
             ),
           ),
         ],
@@ -345,10 +336,14 @@ class DiscussionCard extends StatelessWidget {
     );
   }
 
-  /// 底部标签栏里的一枚胶囊，可选限宽。
+  /// 底部标签栏里的一枚胶囊。
   ///
-  /// 限宽是为了让长名字（子版全名往往很长）只用一行，超出部分省略号收尾，
-  /// 而不是独占一整行把卡片撑高。
+  /// 不再给子版写死比例限宽。之前按 0.62 收紧，长名字确实只占一行，但
+  /// 右侧会空出一大块——比例是猜的，跟主板实际宽度没关系。现在让胶囊
+  /// 自己的宽度决定占位：TagChip 里的 Text 本来就有 maxLines 1 + 省略号，
+  /// 一旦整行放不下，就由 Wrap 交给下一行，并在这里收窄。
+  ///
+  /// 只有 AI 胶囊仍然限宽：它只有图标加两个字的短名，不该吃掉整行。
   Widget _footerChip(Tag tag, {double? maxWidth}) {
     final chip = TagChip(
       tag: tag,

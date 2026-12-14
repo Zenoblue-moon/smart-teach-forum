@@ -2081,19 +2081,31 @@ String _spoilerToDetails(String text) {
 /// `<pre>` 与 `<code>` 内的换行原样保留，代码块靠它分行；标签本身的
 /// 换行也不动，只处理标签之外的文字。
 String _newlineToBr(String html) {
+  // 只处理 <p> 内部的换行。
+  //
+  // 之前是全文替换，结果块级标签之间的那个换行也被转成了 <br>——图片、
+  // 段落之间凭空多出一个空行，预览里看着就是「间距过大」。块与块之间本来
+  // 由 <p> 的边距负责，那里的换行必须原样留着。
+  return html.replaceAllMapped(
+    RegExp(r'<p\b[^>]*>[\s\S]*?</p>'),
+    (m) => _brInsideParagraph(m.group(0)!),
+  );
+}
+
+/// 把单个段落内部的换行转成 `<br>`，`<pre>` / `<code>` 内的保留。
+String _brInsideParagraph(String para) {
   final out = StringBuffer();
   var i = 0;
-  // 需要原样保留换行的嵌套层级：pre / code 内部。
   var preserve = 0;
-  while (i < html.length) {
-    final ch = html[i];
+  while (i < para.length) {
+    final ch = para[i];
     if (ch == '<') {
-      final end = html.indexOf('>', i);
+      final end = para.indexOf('>', i);
       if (end < 0) {
-        out.write(html.substring(i));
+        out.write(para.substring(i));
         break;
       }
-      final tag = html.substring(i, end + 1);
+      final tag = para.substring(i, end + 1);
       final lower = tag.toLowerCase();
       if (lower.startsWith('<pre') || lower.startsWith('<code')) {
         preserve++;
@@ -2105,7 +2117,6 @@ String _newlineToBr(String html) {
       continue;
     }
     if (ch == '\n') {
-      // pre / code 里保留；其余位置换行就是硬换行。
       out.write(preserve > 0 ? '\n' : '<br>');
       i++;
       continue;
