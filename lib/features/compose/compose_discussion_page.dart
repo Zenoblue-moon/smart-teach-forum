@@ -559,7 +559,8 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
               _toolItem(Icons.format_quote, '引用',
                   () => _editorKey.currentState?.insertLinePrefix('> ')),
               // 「黑幕」= 站点中文包里 spoiler_inline 的叫法，不是警告。
-              _toolItem(Icons.visibility_off_outlined, '黑幕', () => _wrap('||')),
+              _toolItem(Icons.visibility_off_outlined, '黑幕',
+                  () => _editorKey.currentState?.insertSpoiler()),
               _toolItem(Icons.code, '行内代码', () => _wrap('`')),
               _toolItem(Icons.link, '链接',
                   () => _editorKey.currentState?.insertLink()),

@@ -334,18 +334,23 @@ class _UserPageState extends State<UserPage>
                 bottom: TabBar(
                   controller: _tab,
                   isScrollable: true,
-                  // 顶栏底色始终是 primary，所以两种状态都在 primary 上取色：
-                  // 选中用 onPrimary，未选中用 onPrimary 降透明度。
-                  // 不能写死白色——浅色主题下 primary 可能是浅色，白字会糊掉。
-                  labelColor: scheme.onPrimary,
-                  unselectedLabelColor: scheme.onPrimary.withOpacity(0.7),
+                  // 展开和收起压的底色不一样，必须分开取色：
+                  // - 展开：标签栏落在头图底部的留白区，那里是
+                  //   `_buildHeaderBackground` 的 ColoredBox(surface)，
+                  //   浅色主题下接近白色，所以要用 onSurface；
+                  //   这里原来写死 Colors.white，在浅色模式就是白底白字。
+                  // - 收起：顶栏底色是 primary（见上面的 backgroundColor），
+                  //   用 onPrimary。
+                  labelColor: _tabColor(innerBoxIsScrolled, scheme),
+                  unselectedLabelColor:
+                      _tabColor(innerBoxIsScrolled, scheme).withOpacity(0.7),
                   // 必须用 indicator 而不是 indicatorColor：主题里的
                   // TabBarTheme.indicator 优先级更高，会把它整个盖掉
                   // （见 tabs.dart 的 _indicator：先取 widget.indicator，
                   // 再取 tabBarTheme.indicator，最后才用 indicatorColor）。
                   indicator: UnderlineTabIndicator(
                     borderSide: BorderSide(
-                      color: scheme.onPrimary,
+                      color: _tabColor(innerBoxIsScrolled, scheme),
                       width: 2,
                     ),
                   ),
@@ -562,6 +567,10 @@ class _UserPageState extends State<UserPage>
       ),
     );
   }
+
+  /// 标签栏前景色。展开时压在头图底部的 surface 留白上，收起时压在 primary 顶栏上。
+  Color _tabColor(bool collapsed, ColorScheme scheme) =>
+      collapsed ? scheme.onPrimary : scheme.onSurface;
 
   Widget _followButton() {
     final scheme = Theme.of(context).colorScheme;

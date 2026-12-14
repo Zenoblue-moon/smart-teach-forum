@@ -84,6 +84,56 @@ class MarkdownEditorState extends State<MarkdownEditor> {
     );
   }
 
+  /// 插入黑幕（站点 spoiler），只用块级写法。
+  ///
+  /// 站点支持两种黑幕，这里只做块级：
+  /// - 行内 `||文字||`：正则 `/[^\x17]+?/` 排除了段落分隔符，跨行就失效，
+  ///   而且散在一行里读起来很碎，不用。
+  /// - 块级 `>! 文字`：每行加前缀，末尾 `!<` 收尾，能整段隐藏。
+  ///
+  /// 有选区时把选中的每一行都加上前缀；没选区就插入一个空模板，
+  /// 光标落在内容起始处直接写。
+  void insertSpoiler() {
+    final text = _ctrl.text;
+    final sel = _ctrl.selection;
+    final start = sel.isValid ? sel.start : text.length;
+    final end = sel.isValid ? sel.end : text.length;
+    final selected = text.substring(start, end);
+
+    if (selected.isEmpty) {
+      const block = '>! 黑幕内容\n!<';
+      final newText = text.replaceRange(start, end, block);
+      _ctrl.value = TextEditingValue(
+        text: newText,
+        selection: TextSelection(
+          baseOffset: start + 3,
+          extentOffset: start + 3 + '黑幕内容'.length,
+        ),
+      );
+      return;
+    }
+
+    // 选区可能不在行首，先把起始位置回退到行首，整行都纳入处理，
+    // 否则前缀会插在半行中间。
+    final lineStart = text.lastIndexOf('\n', start - 1) + 1;
+    final tail = text.substring(end);
+    // 选区结束在行中间时，块结束标记会切断后半行，这里把选区扩到行尾。
+    final lineEnd = tail.contains('\n') ? end + tail.indexOf('\n') : text.length;
+
+    final selectedLines = text.substring(lineStart, lineEnd).split('\n');
+    final block = '${[
+      for (final line in selectedLines) '>! $line',
+    ].join('\n')}\n!<';
+
+    final newText = text.replaceRange(lineStart, lineEnd, block);
+    _ctrl.value = TextEditingValue(
+      text: newText,
+      selection: TextSelection.collapsed(
+        offset: lineStart + block.length,
+      ),
+    );
+  }
+
   void _wrap(String prefix, String suffix, {String placeholder = '文字'}) {
     final text = _ctrl.text;
     final sel = _ctrl.selection;
