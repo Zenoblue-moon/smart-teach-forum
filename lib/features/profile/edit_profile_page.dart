@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../core/image_utils.dart';
 import '../../core/models.dart';
 import '../../core/services/forum_service.dart';
+import '../../core/services/image_cache.dart';
 import '../../core/utils.dart';
 import '../../widgets/user_avatar.dart';
 
@@ -172,15 +173,28 @@ class _EditProfilePageState extends State<EditProfilePage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('编辑资料')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          _buildAvatarSection(),
-          const SizedBox(height: 16),
-          _buildCoverSection(),
-          const SizedBox(height: 16),
-          _buildStatusSection(),
-        ],
+      body: Theme(
+        data: Theme.of(context).copyWith(
+          // 与「我的」页保持一致：卡片左右留白交给列表本身，不再叠一层
+          // 全局 cardTheme 的 16 横向 margin（那样整页会比「我的」页窄
+          // 32px，两张页面的卡片边线对不上），同时去掉描边、圆角 12。
+          cardTheme: Theme.of(context).cardTheme.copyWith(
+                margin: const EdgeInsets.symmetric(vertical: 6),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+        ),
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            _buildAvatarSection(),
+            const SizedBox(height: 16),
+            _buildCoverSection(),
+            const SizedBox(height: 16),
+            _buildStatusSection(),
+          ],
+        ),
       ),
     );
   }
@@ -250,6 +264,7 @@ class _EditProfilePageState extends State<EditProfilePage> {
             child: cover.isNotEmpty
                 ? CachedNetworkImage(
                     imageUrl: cover,
+                    cacheManager: AppImageCache.manager,
                     fit: BoxFit.cover,
                     placeholder: (_, __) => const Center(
                       child: SizedBox(
@@ -316,7 +331,6 @@ class _EditProfilePageState extends State<EditProfilePage> {
             decoration: const InputDecoration(
               labelText: '状态表情 (Emoji)',
               hintText: '如 😆',
-              border: OutlineInputBorder(),
               counterText: '',
             ),
           ),
@@ -354,7 +368,6 @@ class _EditProfilePageState extends State<EditProfilePage> {
             decoration: const InputDecoration(
               labelText: '状态文字',
               hintText: '最近在做什么？',
-              border: OutlineInputBorder(),
               alignLabelWithHint: true,
             ),
           ),

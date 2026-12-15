@@ -1,16 +1,20 @@
+import 'dart:ui' show ImageFilter;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/config.dart';
+import '../../core/follow_level.dart';
 import '../../core/models.dart';
 import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
+import '../../core/user_group_cache.dart';
 import '../../core/utils.dart';
 import '../../widgets/discussion_list.dart';
 import '../../widgets/post_list.dart';
 import '../../widgets/user_avatar.dart';
+import '../../widgets/user_group_badge.dart';
 import 'ignored_users_page.dart';
 
 /// 用户主页：背景图 + 信息 + 分类标签（回复/主题/徽章/投票/被提及 + Feed）。
@@ -31,6 +35,10 @@ class _UserPageState extends State<UserPage>
     with SingleTickerProviderStateMixin {
   late ForumUser _user;
   late TabController _tab;
+
+  /// 关注级别的本地覆盖：点完立即变，不必整页重拉。
+  FollowLevel? _followOverride;
+  bool _followBusy = false;
 
   @override
   void initState() {
@@ -54,9 +62,10 @@ class _UserPageState extends State<UserPage>
   Future<void> _loadFullUser() async {
     if (widget.user.id.isEmpty) return;
     final full = await ForumService.instance.getUser(widget.user.id);
-    if (full != null && mounted) {
-      setState(() => _user = full);
-    }
+    if (full == null) return;
+    // 把组信息写进全局缓存，帖子列表里的头像框才能和主页一致。
+    UserGroupCache.instance.remember(full);
+    if (mounted) setState(() => _user = full);
   }
 
   String get _rssFeed => '${AppConfig.baseUrl}/rss/u/${_user.username}/posts';
@@ -109,6 +118,104 @@ class _UserPageState extends State<UserPage>
     );
   }
 
+  FollowLevel get _followLevel => _followOverride ?? _user.followLevel;
+
+  /// 去重后的身份组。
+  ///
+  /// 站点会把同一身份同时挂在多个组上（例如「站长」既是一个组，又由 staff
+  /// badge 再标一次），直接遍历会出现两个一模一样的「站长」胶囊。这里按组
+  /// 名去重，徽章区与名字区共用同一份结果。
+  List<UserGroup> get _identityGroups {
+    final seen = <String>{};
+    final out = <UserGroup>[];
+    for (final g in _user.groups) {
+      if (g.name.isEmpty || !seen.add(g.name)) continue;
+      out.add(g);
+    }
+    return out;
+  }
+
+  /// staff badge 只有在该身份还没有对应组时才单独补一枚，避免重复。
+  bool get _showStaffBadge =>
+      _user.staffBadge && !_identityGroups.any((g) => g.name.contains('站长'));
+
+  /// 弹出关注级别选择（与网页端 ianm/follow-users 三档一致）。
+  Future<void> _pickFollowLevel() async {
+    final auth = context.read<AuthState>();
+    if (!auth.isLoggedIn) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('登录后才能关注')),
+      );
+      return;
+    }
+    if (_followBusy) return;
+    final current = _followLevel;
+    final picked = await showModalBottomSheet<FollowLevel>(
+      context: context,
+      builder: (ctx) {
+        final scheme = Theme.of(ctx).colorScheme;
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                // 顶部留白拉大，标题「关注 xxx」不再顶死面板上边缘，
+                // 与下方选项的留白对称，给标题呼吸空间。
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+                child: Text(
+                  '关注 ${_user.displayName}',
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+              ),
+              for (final level in FollowLevel.values)
+                ListTile(
+                  leading: Icon(
+                    level.icon,
+                    color: level == current ? scheme.primary : null,
+                  ),
+                  title: Text(
+                    level.label,
+                    style: TextStyle(
+                      fontWeight:
+                          level == current ? FontWeight.w700 : FontWeight.w400,
+                    ),
+                  ),
+                  subtitle: Text(level.description),
+                  trailing: level == current
+                      ? Icon(Icons.check_rounded, color: scheme.primary)
+                      : null,
+                  onTap: () => Navigator.pop(ctx, level),
+                ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
+    );
+    if (picked == null || picked == current) return;
+    await _setFollow(picked);
+  }
+
+  Future<void> _setFollow(FollowLevel level) async {
+    setState(() => _followBusy = true);
+    try {
+      await ForumService.instance.setFollowUser(_user.id, level);
+      if (!mounted) return;
+      setState(() {
+        _followOverride = level;
+        _followBusy = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _followBusy = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('操作失败：$e')),
+      );
+    }
+  }
+
   Future<void> _toggleIgnore(ForumUser u, bool currentlyIgnored) async {
     final auth = context.read<AuthState>();
     if (u.id.isEmpty) return;
@@ -157,6 +264,10 @@ class _UserPageState extends State<UserPage>
         ? u.displayName
         : (username.isEmpty ? '用户' : username);
     final scheme = Theme.of(context).colorScheme;
+    // 顶栏文字/图标：收起后顶栏是中性表面色，用中性对比色最稳。
+    final onHeader = Theme.of(context).brightness == Brightness.dark
+        ? Colors.white
+        : const Color(0xFF1A1C1A);
     final ignored = auth.isIgnored(u.id);
     final isSelf = auth.isLoggedIn &&
         auth.userId != null &&
@@ -173,8 +284,9 @@ class _UserPageState extends State<UserPage>
                 pinned: true,
                 expandedHeight: 440,
                 elevation: innerBoxIsScrolled ? 4 : 0,
+                // 折叠与展开都用主题色，保持视觉一致（沿用改动前的表现）。
                 backgroundColor: scheme.primary,
-                foregroundColor: Colors.white,
+                foregroundColor: onHeader,
                 title: AnimatedOpacity(
                   opacity: innerBoxIsScrolled ? 1 : 0,
                   duration: const Duration(milliseconds: 200),
@@ -182,8 +294,10 @@ class _UserPageState extends State<UserPage>
                     title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        fontSize: 18, fontWeight: FontWeight.bold),
+                    style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        color: onHeader),
                   ),
                 ),
                 actions: [
@@ -200,7 +314,7 @@ class _UserPageState extends State<UserPage>
                     IconButton(
                       icon: Icon(
                         ignored ? Icons.person_add_alt_1 : Icons.block,
-                        color: ignored ? Colors.white : Colors.white,
+                        color: onHeader,
                       ),
                       tooltip: ignored ? '取消屏蔽' : '屏蔽此用户',
                       onPressed: () => _toggleIgnore(u, ignored),
@@ -213,14 +327,33 @@ class _UserPageState extends State<UserPage>
                 ],
                 flexibleSpace: FlexibleSpaceBar(
                   collapseMode: CollapseMode.parallax,
-                  background: _buildHeaderBackground(u),
+                  background: _HeaderBlur(
+                    child: _buildHeaderBackground(u),
+                  ),
                 ),
                 bottom: TabBar(
                   controller: _tab,
                   isScrollable: true,
-                  labelColor: Colors.white,
-                  unselectedLabelColor: Colors.white70,
-                  indicatorColor: Colors.white,
+                  // 展开和收起压的底色不一样，必须分开取色：
+                  // - 展开：标签栏落在头图底部的留白区，那里是
+                  //   `_buildHeaderBackground` 的 ColoredBox(surface)，
+                  //   浅色主题下接近白色，所以要用 onSurface；
+                  //   这里原来写死 Colors.white，在浅色模式就是白底白字。
+                  // - 收起：顶栏底色是 primary（见上面的 backgroundColor），
+                  //   用 onPrimary。
+                  labelColor: _tabColor(innerBoxIsScrolled, scheme),
+                  unselectedLabelColor:
+                      _tabColor(innerBoxIsScrolled, scheme).withOpacity(0.7),
+                  // 必须用 indicator 而不是 indicatorColor：主题里的
+                  // TabBarTheme.indicator 优先级更高，会把它整个盖掉
+                  // （见 tabs.dart 的 _indicator：先取 widget.indicator，
+                  // 再取 tabBarTheme.indicator，最后才用 indicatorColor）。
+                  indicator: UnderlineTabIndicator(
+                    borderSide: BorderSide(
+                      color: _tabColor(innerBoxIsScrolled, scheme),
+                      width: 2,
+                    ),
+                  ),
                   tabs: const [
                     Tab(text: '回复'),
                     Tab(text: '主题'),
@@ -282,6 +415,11 @@ class _UserPageState extends State<UserPage>
   /// 可折叠的头部背景：封面 + 简介信息（上滑时整体收起，给栏目让出空间）。
   Widget _buildHeaderBackground(ForumUser u) {
     final scheme = Theme.of(context).colorScheme;
+    final auth = context.watch<AuthState>();
+    final isSelf = auth.isLoggedIn &&
+        auth.userId != null &&
+        auth.userId!.isNotEmpty &&
+        auth.userId == u.id;
     final cover = resolveAssetUrl(u.cover);
 
     return ColoredBox(
@@ -325,7 +463,7 @@ class _UserPageState extends State<UserPage>
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    UserAvatar(user: u, radius: 26),
+                    UserAvatar(user: u, radius: 26, showGroupRing: true),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
@@ -349,9 +487,26 @@ class _UserPageState extends State<UserPage>
                                 style: const TextStyle(
                                     fontSize: 13, color: Colors.grey)),
                           ],
+                          if (_identityGroups.isNotEmpty ||
+                              _showStaffBadge) ...[
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                for (final g in _identityGroups.take(3))
+                                  UserGroupChip(group: g),
+                                if (_showStaffBadge) const StaffBadgeChip(),
+                              ],
+                            ),
+                          ],
                         ],
                       ),
                     ),
+                    if (!isSelf && u.canBeFollowed) ...[
+                      const SizedBox(width: 8),
+                      _followButton(),
+                    ],
                   ],
                 ),
                 if (u.statusText != null && u.statusText!.isNotEmpty) ...[
@@ -410,6 +565,64 @@ class _UserPageState extends State<UserPage>
           const SizedBox(height: kTextTabBarHeight),
         ],
       ),
+    );
+  }
+
+  /// 标签栏前景色。展开时压在头图底部的 surface 留白上，收起时压在 primary 顶栏上。
+  Color _tabColor(bool collapsed, ColorScheme scheme) =>
+      collapsed ? scheme.onPrimary : scheme.onSurface;
+
+  Widget _followButton() {
+    final scheme = Theme.of(context).colorScheme;
+    final level = _followLevel;
+    final active = level != FollowLevel.unfollow;
+    final label = level == FollowLevel.follow
+        ? '已关注'
+        : level == FollowLevel.lurk
+            ? '默默关注'
+            : '关注';
+    // 关注按钮只留文字，和网页端一致；忙时依然显示小转圈。
+    final child = _followBusy
+        ? SizedBox(
+            width: 14,
+            height: 14,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: active ? scheme.onSurfaceVariant : scheme.onPrimary,
+            ),
+          )
+        : Text(
+            label,
+            style: const TextStyle(
+                fontSize: 12.5, fontWeight: FontWeight.w600),
+          );
+
+    // 点按钮不是直接切换，而是弹出和网页端一致的三档选择。
+    return SizedBox(
+      height: 30,
+      child: active
+          ? OutlinedButton(
+              onPressed: _followBusy ? null : _pickFollowLevel,
+              style: OutlinedButton.styleFrom(
+                primary: scheme.onSurfaceVariant,
+                side: BorderSide(color: scheme.outline.withOpacity(0.45)),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: child,
+            )
+          : ElevatedButton(
+              onPressed: _followBusy ? null : _pickFollowLevel,
+              style: ElevatedButton.styleFrom(
+                primary: scheme.primary,
+                onPrimary: scheme.onPrimary,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: child,
+            ),
     );
   }
 
@@ -630,6 +843,59 @@ class _BadgeTile extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// 跟随折叠进度的模糊层：叠在封面之上，只模糊头部自身。
+///
+/// 折叠进度来自 [FlexibleSpaceBarSettings]：它由 FlexibleSpaceBar 每帧下发，
+/// 带 `currentExtent`（当前头部高度）、`minExtent`（收起后高度）、
+/// `maxExtent`（展开时高度）。进度 = 已收起高度 / 可收起高度，是连续值，
+/// 所以模糊强度也跟着连续变化，而不是到某个阈值才突然出现。
+class _HeaderBlur extends StatelessWidget {
+  const _HeaderBlur({required this.child});
+
+  final Widget child;
+
+  /// 完全收起时的最大模糊半径（逻辑像素）。
+  ///
+  /// 原来取 18，滑动时每帧都要重算高斯核，低端机明显掉帧；
+  /// 降到 10 观感差别不大，开销却降一个量级。
+  static const double _maxSigma = 10;
+
+  @override
+  Widget build(BuildContext context) {
+    final settings =
+        context.dependOnInheritedWidgetOfExactType<FlexibleSpaceBarSettings>();
+
+    // 不在 FlexibleSpaceBar 里时没有折叠进度，直接原样返回。
+    if (settings == null) return child;
+
+    final range = settings.maxExtent - settings.minExtent;
+    if (range <= 0) return child;
+
+    final collapsed = ((settings.maxExtent - settings.currentExtent) / range)
+        .clamp(0.0, 1.0);
+
+    // 展开状态完全不糊，避免影响封面观感与首屏性能。
+    if (collapsed <= 0.001) return child;
+
+    final sigma = _maxSigma * collapsed;
+
+    // 用 ImageFiltered 而不是 BackdropFilter：
+    //
+    // BackdropFilter 要先把「父级已绘制内容」抓成一张巨大的离屏纹理，
+    // 再逐帧重算高斯模糊——头图高度有 440，列表在下面滚动时几乎每帧都在
+    // 重新截屏，这就是卡顿的来源。ImageFiltered 只对 child 自身做一次
+    // 图层处理，范围固定在头图内，开销小得多。
+    //
+    // 封面本就是一张静态图，糊它和糊底层内容在观感上没有差别。
+    return ClipRect(
+      child: ImageFiltered(
+        imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+        child: child,
       ),
     );
   }

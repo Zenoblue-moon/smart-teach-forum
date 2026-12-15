@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 
+import 'core/design_tokens.dart';
 import 'core/services/app_state.dart';
 import 'core/theme_presets.dart';
 import 'features/shell/main_shell.dart';
@@ -61,26 +62,43 @@ class SmartTeachApp extends StatelessWidget {
       );
     }
 
-    final tabLabel = _tabLabelColor(scheme, isDark);
+    // 深浅色明度分级：深色不再单纯反色，而是用背景 / 卡片 / 抬升三层明度。
+    final surface = isDark ? const Color(0xFF141614) : const Color(0xFFF6F8F6);
+    final cardColor = isDark ? const Color(0xFF1E211E) : Colors.white;
+    final elevated = isDark ? const Color(0xFF262A26) : Colors.white;
+    final borderColor = isDark ? Colors.white12 : const Color(0xFFE4EAE4);
+
+    final baseText = Typography.material2021(platform: TargetPlatform.android)
+        .black
+        .apply(bodyColor: scheme.onSurface, displayColor: scheme.onSurface);
 
     return ThemeData(
       useMaterial3: true,
       brightness: brightness,
       colorScheme: scheme,
-      scaffoldBackgroundColor:
-          isDark ? const Color(0xFF121212) : const Color(0xFFF7F8FA),
+      scaffoldBackgroundColor: surface,
       pageTransitionsTheme: _transitions(settings.pageTransition),
       tabBarTheme: TabBarTheme(
-        labelColor: tabLabel,
+        // 选中标签与指示条都用主题色，换预设/取色时一起变。
+        labelColor: scheme.primary,
         unselectedLabelColor: scheme.onSurfaceVariant,
+        // 3.0.5 的 TabBarTheme 没有 indicatorColor，只能给 Decoration。
+        indicator: UnderlineTabIndicator(
+          borderSide: BorderSide(color: scheme.primary, width: 2),
+        ),
         labelStyle: const TextStyle(fontWeight: FontWeight.w600),
       ),
       appBarTheme: AppBarTheme(
-        backgroundColor: isDark ? const Color(0xFF1E1E1E) : Colors.white,
+        backgroundColor: isDark ? const Color(0xFF1A1D1A) : Colors.white,
         foregroundColor: scheme.onSurface,
         elevation: 0,
         centerTitle: false,
         scrolledUnderElevation: 0,
+        titleTextStyle: (baseText.titleMedium ?? const TextStyle()).copyWith(
+          fontWeight: FontWeight.w700,
+          fontSize: 17,
+          color: scheme.onSurface,
+        ),
         systemOverlayStyle: isDark
             ? SystemUiOverlayStyle.light.copyWith(
                 statusBarColor: Colors.transparent,
@@ -96,19 +114,27 @@ class SmartTeachApp extends StatelessWidget {
               ),
       ),
       cardTheme: CardTheme(
-        color: isDark ? const Color(0xFF1E1E1E) : Colors.white,
+        color: cardColor,
         elevation: 0,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+          side: BorderSide(color: borderColor, width: 0.8),
+        ),
       ),
       dividerTheme: DividerThemeData(
-        color: isDark ? Colors.white12 : Colors.black12,
-        thickness: 0.6,
+        color: borderColor,
+        thickness: 0.8,
       ),
       snackBarTheme:
           const SnackBarThemeData(behavior: SnackBarBehavior.floating),
-      textTheme: Typography.material2021(platform: TargetPlatform.android)
-          .black
-          .apply(bodyColor: scheme.onSurface, displayColor: scheme.onSurface),
+      bottomNavigationBarTheme: BottomNavigationBarThemeData(
+        backgroundColor: elevated,
+        selectedItemColor: scheme.primary,
+        unselectedItemColor: scheme.onSurfaceVariant,
+      ),
+      // 字体恢复原版：直接用 Material 默认字族与字号，不再叠加衬线/字距。
+      textTheme: baseText,
     );
   }
 
@@ -117,28 +143,6 @@ class SmartTeachApp extends StatelessWidget {
     return ThemeData.estimateBrightnessForColor(color) == Brightness.dark
         ? Colors.white
         : Colors.black;
-  }
-
-  /// Tab 选中标签色：保留主题色相，但保证在浅色/深色背景下都清晰可读。
-  ///
-  /// Flutter 3.0 的 TabBar 默认取 `primaryTextTheme` 的颜色（等于 onPrimary），
-  /// 浅色模式下会变成白色，因此在主题层显式指定可读的颜色。
-  Color _tabLabelColor(ColorScheme scheme, bool isDark) {
-    final base = scheme.primary;
-    final hsl = HSLColor.fromColor(base);
-    final lightness = hsl.lightness;
-    if (isDark) {
-      // 深色背景需要足够亮的文字。
-      if (lightness < 0.55) {
-        return hsl.withLightness(0.62).toColor();
-      }
-      return base;
-    }
-    // 浅色背景需要足够深的文字。
-    if (lightness > 0.45) {
-      return hsl.withLightness(0.40).toColor();
-    }
-    return base;
   }
 
   PageTransitionsTheme _transitions(PageTransitionType type) {

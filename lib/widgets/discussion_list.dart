@@ -6,7 +6,9 @@ import '../core/services/app_state.dart';
 import '../core/services/forum_service.dart';
 import '../features/discussion/discussion_page.dart';
 import '../features/profile/user_page.dart';
+import '../features/tags/tag_discussions_page.dart';
 import 'discussion_card.dart';
+import '../core/logger.dart';
 
 /// 可复用的讨论分页列表。
 ///
@@ -20,6 +22,7 @@ class DiscussionList extends StatefulWidget {
     this.author,
     this.overlapHandle,
     this.showTags = true,
+    this.header,
   }) : super(key: key);
 
   final String sort;
@@ -32,6 +35,12 @@ class DiscussionList extends StatefulWidget {
 
   /// 是否在帖子卡片上显示所属板块。
   final bool showTags;
+
+  /// 列表顶部的固定内容（如首页签到横幅）。
+  ///
+  /// 放在滚动视图内部而不是外层 Column：横幅要跟着列表一起向上滚走，
+  /// 并且在 NestedScrollView 下只会被固定的标题栏盖住，不会压住标题栏。
+  final Widget? header;
 
   @override
   State<DiscussionList> createState() => _DiscussionListState();
@@ -119,7 +128,8 @@ class _DiscussionListState extends State<DiscussionList>
         _hasMore = result.hasMore;
         _loadingMore = false;
       });
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('discussion_list', '_loadMore', e, s);
       if (!mounted) return;
       setState(() => _loadingMore = false);
     }
@@ -130,7 +140,9 @@ class _DiscussionListState extends State<DiscussionList>
     super.build(context);
     final auth = context.watch<AuthState>();
     if (_loading) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(
+        child: CircularProgressIndicator(strokeWidth: 2.5),
+      );
     }
     if (_error != null && _items.isEmpty) {
       return _ErrorView(message: _error!, onRetry: _refresh);
@@ -162,6 +174,7 @@ class _DiscussionListState extends State<DiscussionList>
   }
 
   Widget _buildList(AuthState auth, List<Discussion> visible) {
+    final settings = context.watch<SettingsState>();
     final handle = widget.overlapHandle;
     final itemCount = visible.length + (_hasMore ? 1 : 0);
 
@@ -179,9 +192,13 @@ class _DiscussionListState extends State<DiscussionList>
         );
       }
       final d = visible[i];
-      return DiscussionCard(
+      return RepaintBoundary(
+        child: DiscussionCard(
+        key: ValueKey(d.id),
         discussion: d,
         showTags: widget.showTags,
+        tagPosition: settings.cardTagPosition,
+        showSummary: settings.showCardExcerpt,
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) =>
@@ -193,23 +210,64 @@ class _DiscussionListState extends State<DiscussionList>
             : () => Navigator.of(context).push(
                   MaterialPageRoute(builder: (_) => UserPage(user: d.author!)),
                 ),
+        onTagTap: (tag) => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => TagDiscussionsPage(tag: tag)),
+        ),
+      ),
       );
     }
 
+    final header = widget.header;
+
     if (handle == null) {
-      return ListView.separated(
+      if (header == null) {
+        return ListView.separated(
+          physics: const AlwaysScrollableScrollPhysics(),
+          cacheExtent: 600,
+          itemCount: itemCount,
+          separatorBuilder: (_, __) => Divider(
+              height: 1, indent: 16, endIndent: 16,
+              color: Theme.of(context).colorScheme.outline.withOpacity(0.12)),
+          itemBuilder: buildItem,
+        );
+      }
+
+      return CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
-        itemCount: itemCount,
-        separatorBuilder: (_, __) =>
-            const Divider(height: 1, indent: 16, endIndent: 16),
-        itemBuilder: buildItem,
+        cacheExtent: 600,
+        slivers: [
+          SliverToBoxAdapter(child: header),
+          SliverList(
+            delegate: SliverChildBuilderDelegate(
+              (context, i) => Column(
+                children: [
+                  buildItem(context, i),
+                  if (i < itemCount - 1)
+                    Divider(
+                        height: 1,
+                        indent: 16,
+                        endIndent: 16,
+                        color: Theme.of(context)
+                            .colorScheme
+                            .outline
+                            .withOpacity(0.12)),
+                ],
+              ),
+              childCount: itemCount,
+            ),
+          ),
+        ],
       );
     }
 
     return CustomScrollView(
       physics: const AlwaysScrollableScrollPhysics(),
+      cacheExtent: 600,
       slivers: [
         SliverOverlapInjector(handle: handle),
+        // 顶部内容放在注入器之后：位置正好在固定的标题栏下方，
+        // 上滑时被标题栏盖住，而不是压在标题栏上面。
+        if (header != null) SliverToBoxAdapter(child: header),
         SliverList(
           delegate: SliverChildBuilderDelegate(
             (context, i) {
@@ -238,21 +296,38 @@ class _ErrorView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.cloud_off,
-              size: 48, color: Theme.of(context).colorScheme.outline),
-          const SizedBox(height: 12),
-          const Text('加载失败，请检查网络'),
-          const SizedBox(height: 4),
-          Text(message,
-              style: const TextStyle(fontSize: 12, color: Colors.grey)),
+          Container(
+            width: 72,
+            height: 72,
+            decoration: BoxDecoration(
+              color: scheme.primary.withOpacity(0.08),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(Icons.cloud_off, size: 34, color: scheme.primary),
+          ),
           const SizedBox(height: 16),
+          Text('加载失败，请检查网络',
+              style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSurface)),
+          const SizedBox(height: 6),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 40),
+            child: Text(message,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontSize: 12, color: scheme.onSurfaceVariant.withOpacity(0.7))),
+          ),
+          const SizedBox(height: 20),
           ElevatedButton.icon(
             onPressed: onRetry,
-            icon: const Icon(Icons.refresh),
+            icon: const Icon(Icons.refresh, size: 18),
             label: const Text('重试'),
           ),
         ],
@@ -272,11 +347,29 @@ class _EmptyView extends StatelessWidget {
       onRefresh: onRefresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        children: const [
-          SizedBox(height: 120),
-          Icon(Icons.inbox_outlined, size: 56, color: Colors.grey),
-          SizedBox(height: 12),
-          Center(child: Text('暂无内容')),
+        children: [
+          const SizedBox(height: 120),
+          Center(
+            child: Container(
+              width: 76,
+              height: 76,
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.primary.withOpacity(0.07),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(Icons.inbox_outlined,
+                  size: 36,
+                  color: Theme.of(context).colorScheme.primary),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Center(
+            child: Text('暂无内容',
+                style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant)),
+          ),
         ],
       ),
     );

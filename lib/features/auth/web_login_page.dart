@@ -9,6 +9,8 @@ import '../../core/config.dart';
 import '../../core/services/app_state.dart';
 import '../../core/services/cookie_service.dart';
 import '../../core/services/forum_service.dart';
+import '../../core/services/webview_theme.dart';
+import '../../core/logger.dart';
 
 /// 内置浏览器 SSO 登录。
 ///
@@ -31,13 +33,91 @@ class _WebLoginPageState extends State<WebLoginPage> {
   bool _loading = true;
   int _attempts = 0;
 
+  /// 当前登录页是否应使用深色主题（每次 build 跟随 App 主题）。
+  bool _dark = false;
+
+  /// 深色主题最多补刷一次：onPageStarted 没赶在 React 启动前写入时，
+  /// 等 onPageFinished 发现还是浅色，再写一次并 reload。只重试一次，
+  /// 避免网络抽风时无限刷新。
+  bool _darkReloadTried = false;
+
   void _onWebViewCreated(WebViewController controller) {
     _controller = controller;
+    _dark = WebViewTheme.isDark(context);
+    // WebView 原生默认白底，页面还没画出来时先闪白；先按 App 主题刷掉。
+    WebViewTheme.applyBackground(context);
+    // 尽量在 Casdoor 的 React 启动前把主题写进 localStorage。
+    _writeTheme(controller, dark: _dark);
+  }
+
+  /// Casdoor 的主题算法存在 localStorage.themeAlgorithm（JSON 数组）。
+  /// `["dark"]` 走它自带的深色面板，`["default"]` 回到浅色。
+  Future<void> _writeTheme(
+    WebViewController controller, {
+    required bool dark,
+  }) async {
+    final value = dark ? '["dark"]' : '["default"]';
+    try {
+      await controller.evaluateJavascript('''
+(function(){
+  try {
+    localStorage.setItem('themeAlgorithm', '$value');
+  } catch (e) {}
+})();
+''');
+    } catch (e, s) {
+      AppLogger.instance.swallow('web_login_page', '_writeTheme', e, s);
+      // 页面刚起、origin 还没落地，等 onPageFinished 再补一次。
+    }
+  }
+
+  /// 检查深色样式有没有真的生效，而不只是 localStorage 写进去了。
+  Future<bool> _pageIsDark(WebViewController controller) async {
+    try {
+      final r = await controller.evaluateJavascript('''
+(function(){
+  try {
+    var t = localStorage.getItem('themeAlgorithm') || '';
+    return t.indexOf('dark') >= 0 &&
+        !!document.querySelector('.login-panel-dark') ? '1' : '0';
+  } catch (e) { return '0'; }
+})();
+''');
+      return r.trim() == '1';
+    } catch (e, s) {
+      AppLogger.instance.swallow('web_login_page', '_pageIsDark', e, s);
+      return false;
+    }
+  }
+
+  Future<void> _ensureDarkTheme(WebViewController controller) async {
+    if (_darkReloadTried || _done) return;
+    if (!_dark) {
+      // 从深色切回浅色时，把之前写进浏览器的深色偏好也一并还原。
+      await _writeTheme(controller, dark: false);
+      return;
+    }
+    if (await _pageIsDark(controller)) return;
+    _darkReloadTried = true;
+    await _writeTheme(controller, dark: true);
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    await controller.reload();
   }
 
   /// 页面加载完成后，若已回到论坛域名，则尝试提取登录态。
   Future<void> _onPageFinished(String url) async {
     if (_done || _checking) return;
+
+    // Casdoor 登录页是另一个站点，等它的 React 渲染完再检查深色主题。
+    if (url.startsWith('https://auth.smart-teach.cn/')) {
+      final controller = _controller;
+      if (controller == null) return;
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      if (!mounted || _done) return;
+      await _ensureDarkTheme(controller);
+      return;
+    }
+
     if (!url.startsWith(AppConfig.baseUrl)) return;
     if (_attempts >= 10) return;
 
@@ -102,7 +182,8 @@ class _WebLoginPageState extends State<WebLoginPage> {
     String payloadJson = '';
     try {
       payloadJson = (await ctrl.evaluateJavascript(_payloadJs)).trim();
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('web_login_page', '_onPageFinished', e, s);
       payloadJson = '';
     }
 
@@ -116,7 +197,8 @@ class _WebLoginPageState extends State<WebLoginPage> {
     Map<String, dynamic>? payload;
     try {
       payload = jsonDecode(payloadJson) as Map<String, dynamic>;
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('web_login_page', '_onPageFinished', e, s);
       payload = null;
     }
     final userId = payload?['userId']?.toString();
@@ -208,6 +290,7 @@ class _WebLoginPageState extends State<WebLoginPage> {
 
   @override
   Widget build(BuildContext context) {
+    _dark = WebViewTheme.isDark(context);
     return Scaffold(
       appBar: AppBar(
         title: const Text('登录'),
@@ -218,6 +301,7 @@ class _WebLoginPageState extends State<WebLoginPage> {
             onPressed: () {
               _done = false;
               _attempts = 0;
+              _darkReloadTried = false;
               _controller?.reload();
             },
           ),
@@ -229,6 +313,17 @@ class _WebLoginPageState extends State<WebLoginPage> {
             initialUrl: AppConfig.loginPath,
             javascriptMode: JavascriptMode.unrestricted,
             onWebViewCreated: _onWebViewCreated,
+            // onWebViewCreated 时页面未必已经落到 Casdoor 域名，这里再补一次。
+            onPageStarted: (url) {
+              if (!url.startsWith('https://auth.smart-teach.cn/')) return;
+              final controller = _controller;
+              if (controller != null) {
+                _writeTheme(
+                  controller,
+                  dark: WebViewTheme.isDark(context),
+                );
+              }
+            },
             onPageFinished: _onPageFinished,
             onProgress: (progress) {
               if (mounted) setState(() => _loading = progress < 100);

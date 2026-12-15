@@ -12,7 +12,7 @@ class AppConfig {
   static const String siteName = '智教联盟论坛';
 
   /// 应用版本号（关于页展示）。
-  static const String appVersion = 'v1.7';
+  static const String appVersion = 'v1.8.1';
 
   /// 用于检查更新的版本号（与 GitHub Release 的 tag 比较，不含 v 前缀）。
   static const String versionName = '1.7';
@@ -43,16 +43,36 @@ class AppConfig {
   static const String kDynamicColor = 'dynamic_color';
   static const String kPageTransition = 'page_transition';
   static const String kHaptics = 'haptics_enabled';
+  static const String kHapticsLevel = 'haptics_level';
   static const String kRecentSearches = 'recent_searches';
   static const String kAutoCheckUpdate = 'auto_check_update';
   static const String kShowDiscussionTags = 'show_discussion_tags';
+  static const String kCardTagPosition = 'card_tag_position';
+  static const String kShowCardExcerpt = 'show_card_excerpt';
+  static const String kToolbarLabels = 'toolbar_labels';
+  static const String kShowCheckinBanner = 'show_checkin_banner';
+
+  /// 开发者模式：签到横幅强制常驻展开态，便于观察版式。
+  ///
+  /// 只影响自家调试，不改变正常用户看到的形态；关掉即恢复原行为。
+
   static const String kCheckinDates = 'checkin_dates';
+
+  /// 签到横幅被手动关掉的日期（yyyy-MM-dd），当天不再出现，次日自动恢复。
+  static const String kCheckinBannerHiddenDate = 'checkin_banner_hidden_date';
   static const String kIgnoredUserIds = 'ignored_user_ids';
 
   /// 发帖草稿（未发布退出后保留，下次进入恢复）。
   static const String kDraftComposeTitle = 'draft_compose_title';
   static const String kDraftComposeContent = 'draft_compose_content';
   static const String kDraftComposeTagIds = 'draft_compose_tag_ids';
+
+  /// 发帖草稿里已勾选的子版 id 列表。
+  static const String kDraftComposeSecondaryIds =
+      'draft_compose_secondary_ids';
+
+  /// 发帖草稿里 AI 子版是否勾选。空/缺省 = 没勾。
+  static const String kDraftComposeAiSelected = 'draft_compose_ai_selected';
 
   /// 回复草稿前缀（按讨论 id 区分）：draft_reply_{discussionId}
   static const String kDraftReplyPrefix = 'draft_reply_';

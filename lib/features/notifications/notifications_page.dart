@@ -9,6 +9,7 @@ import '../../widgets/user_avatar.dart';
 import '../auth/web_login_page.dart';
 import '../discussion/discussion_page.dart';
 import '../profile/user_page.dart';
+import '../../core/logger.dart';
 
 /// 通知页（需登录）。
 class NotificationsPage extends StatefulWidget {
@@ -27,6 +28,9 @@ class _NotificationsPageState extends State<NotificationsPage>
   bool _loadingMore = false;
   bool _hasMore = true;
   bool _wasLoggedIn = false;
+
+  /// 分类筛选索引：0 全部 / 1 回复 / 2 提及 / 3 点赞 / 4 回应。
+  int _filter = 0;
 
   @override
   bool get wantKeepAlive => true;
@@ -64,7 +68,8 @@ class _NotificationsPageState extends State<NotificationsPage>
         _hasMore = result.hasMore;
         _loading = false;
       });
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('notifications_page', '_refresh', e, s);
       if (!mounted) return;
       setState(() => _loading = false);
     }
@@ -82,7 +87,8 @@ class _NotificationsPageState extends State<NotificationsPage>
         _hasMore = result.hasMore;
         _loadingMore = false;
       });
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('notifications_page', '_loadMore', e, s);
       if (!mounted) return;
       setState(() => _loadingMore = false);
     }
@@ -111,7 +117,8 @@ class _NotificationsPageState extends State<NotificationsPage>
       await ForumService.instance.markNotificationRead(n.id);
       if (!mounted) return;
       setState(() => _readIds.add(n.id));
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('notifications_page', '_markRead', e, s);
       // 失败忽略，用户可再次右滑重试。
     }
   }
@@ -122,6 +129,10 @@ class _NotificationsPageState extends State<NotificationsPage>
   /// 关系，则按帖子 id 再查一次兜底。用户类通知（关注、封禁等）进入
   /// 该用户主页，保证每条通知都可点击。
   Future<void> _openNotification(NotificationItem n) async {
+    // 点开即视为已读：不 await，避免网络慢时卡住跳转；
+    // 失败也没关系，下次右滑或重新进页面还能补。
+    _markRead(n);
+
     var discussionId = n.discussionId;
     final subjectType = n.subjectType;
     final subjectId = n.subjectId;
@@ -177,11 +188,92 @@ class _NotificationsPageState extends State<NotificationsPage>
         title: const Text('通知'),
         actions: [
           if (auth.isLoggedIn)
-            TextButton(onPressed: _markAllRead, child: const Text('全部已读')),
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: TextButton(
+                onPressed: _markAllRead,
+                style: TextButton.styleFrom(
+                  primary: Theme.of(context).colorScheme.primary,
+                ),
+                child: const Text('全部已读'),
+              ),
+            ),
         ],
+        bottom: auth.isLoggedIn
+            ? PreferredSize(
+                preferredSize: const Size.fromHeight(44),
+                child: _buildFilterBar(),
+              )
+            : null,
       ),
       body: !auth.isLoggedIn ? _buildLoginPrompt() : _buildList(),
     );
+  }
+
+  /// 筛选表：标签与通知分类成对定义，避免以后加标签时顺序错位。
+  /// 两个数组下标一一对应（Dart 2.17 无 record 类型）。
+  static const List<String> _filterLabels = ['全部', '回复', '提及', '点赞', '回应'];
+  static const List<String?> _filterKinds = [null, 'reply', 'mention', 'like', 'react'];
+
+  /// 分类筛选栏：全部 / 回复 / 提及 / 点赞 / 回应。
+  ///
+  /// 「回应」是表情回应（`postReacted`），和点赞（`postLiked` / `vote`）
+  /// 是两种通知，必须各有入口，否则回应会被当成点赞。
+  Widget _buildFilterBar() {
+    final scheme = Theme.of(context).colorScheme;
+    // 顶栏底色用 AppBarTheme 的值（浅色纯白、深色 #1A1D1A），
+    // 不能用 scheme.surface——列表背景是 #F6F8F6/#141614，比顶栏更灰，
+    // 直接铺 surface 会在标题栏下面出现一条明显色差。
+    final barColor =
+        Theme.of(context).appBarTheme.backgroundColor ?? scheme.surface;
+    return Container(
+      height: 44,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: barColor,
+        border: Border(bottom: BorderSide(color: scheme.outline.withOpacity(0.1))),
+      ),
+      child: Row(
+        children: [
+          for (var i = 0; i < _filterLabels.length; i++)
+            Expanded(
+              child: InkWell(
+                onTap: () => setState(() => _filter = i),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      _filterLabels[i],
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight:
+                            _filter == i ? FontWeight.w700 : FontWeight.w500,
+                        color: _filter == i ? scheme.primary : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    Container(
+                      height: 2.5,
+                      width: _filter == i ? 22 : 0,
+                      decoration: BoxDecoration(
+                        color: scheme.primary,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// 按分类过滤通知。认不出的类型保留在「全部」，避免漏数据。
+  List<NotificationItem> _filtered(List<NotificationItem> source) {
+    final kind = _filterKinds[_filter];
+    if (kind == null) return source;
+    return source.where((n) => n.kind == kind).toList();
   }
 
   Widget _buildLoginPrompt() {
@@ -224,15 +316,34 @@ class _NotificationsPageState extends State<NotificationsPage>
       );
     }
 
+    final items = _filtered(_items);
+    if (items.isEmpty && _filter != 0) {
+      return RefreshIndicator(
+        onRefresh: _refresh,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [
+            const SizedBox(height: 140),
+            Icon(Icons.filter_alt_off_outlined,
+                size: 52, color: Theme.of(context).colorScheme.outline),
+            const SizedBox(height: 12),
+            const Center(child: Text('该分类下暂无通知')),
+          ],
+        ),
+      );
+    }
+
     return RefreshIndicator(
       onRefresh: _refresh,
       child: ListView.separated(
         controller: _scroll,
         physics: const AlwaysScrollableScrollPhysics(),
-        itemCount: _items.length + (_hasMore ? 1 : 0),
-        separatorBuilder: (_, __) => const Divider(height: 1),
+        itemCount: items.length + (_hasMore ? 1 : 0),
+        separatorBuilder: (_, __) => Divider(
+            height: 1,
+            color: Theme.of(context).colorScheme.outline.withOpacity(0.1)),
         itemBuilder: (context, i) {
-          if (i >= _items.length) {
+          if (i >= items.length) {
             return const Padding(
               padding: EdgeInsets.all(16),
               child: Center(
@@ -244,7 +355,7 @@ class _NotificationsPageState extends State<NotificationsPage>
               ),
             );
           }
-          final n = _items[i];
+          final n = items[i];
           final read = n.isRead || _readIds.contains(n.id);
           final scheme = Theme.of(context).colorScheme;
           return Dismissible(
@@ -297,21 +408,25 @@ class _NotificationTile extends StatelessWidget {
     final emoji = item.reactionEmoji;
     final summary = stripHtml(item.subjectText).trim();
     final from = item.fromUser;
+    // 未读用整块底色区分，不再单点一个小圆点：列表左侧少一列，
+    // 头像和文字都能回到统一的 16px 内边距上。
+    final unreadTint =
+        Theme.of(context).brightness == Brightness.dark ? 0.13 : 0.07;
 
     return InkWell(
       onTap: () => onOpen(item),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        color: isRead ? null : scheme.primary.withOpacity(0.04),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+        color: isRead ? null : scheme.primary.withOpacity(unreadTint),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (from != null)
-              UserAvatar(user: from, radius: 16)
+              UserAvatar(user: from, radius: 17)
             else
               CircleAvatar(
-                radius: 16,
-                backgroundColor: scheme.primary.withOpacity(0.15),
+                radius: 17,
+                backgroundColor: scheme.primary.withOpacity(0.13),
                 child: Icon(Icons.notifications_none,
                     size: 18, color: scheme.primary),
               ),
@@ -346,7 +461,10 @@ class _NotificationTile extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 13,
-                        color: scheme.onSurfaceVariant,
+                        // 未读的摘要用正文色，比已读更实，整块高亮才完整。
+                        color: isRead
+                            ? scheme.onSurfaceVariant
+                            : scheme.onSurface.withOpacity(0.86),
                         height: 1.5,
                       ),
                     ),

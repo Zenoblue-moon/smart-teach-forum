@@ -1,4 +1,5 @@
 import 'package:image/image.dart' as img;
+import './logger.dart';
 
 /// 图片压缩工具：确保上传的图片不超过论坛大小限制。
 class ImageUtils {
@@ -32,7 +33,8 @@ class ImageUtils {
         if (jpg.length <= maxBytes) return jpg;
       }
       return img.encodeJpg(decoded, quality: 35);
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('image_utils', 'unknown', e, s);
       return bytes;
     }
   }

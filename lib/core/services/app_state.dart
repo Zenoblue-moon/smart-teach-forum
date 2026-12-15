@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api_client.dart';
+import '../card_prefs.dart';
 import '../config.dart';
+import '../haptics.dart';
 import '../theme_presets.dart';
 import 'forum_service.dart';
 
@@ -32,6 +34,9 @@ class AuthState extends ChangeNotifier {
   bool isIgnored(String userId) => _ignoredUserIds.contains(userId);
 
   Future<void> load() async {
+    // 服务端轮换 Cookie / CSRF Token 时同步落盘，否则下次启动会用
+    // 「旧 Cookie + 新 Token」的错配组合，所有写操作都会 csrf_token_mismatch。
+    ApiClient.instance.onSessionRefreshed = _persistRefreshedSession;
     final prefs = await SharedPreferences.getInstance();
     _token = prefs.getString(AppConfig.kToken);
     _userId = prefs.getString(AppConfig.kUserId);
@@ -49,6 +54,10 @@ class AuthState extends ChangeNotifier {
 
   Future<void> login(String identification, String password) async {
     final result = await ApiClient.instance.login(identification, password);
+    // 账号密码登录走 API Token，不需要 CSRF；清掉可能残留的 SSO 会话，
+    // 避免同时携带过期 Cookie 导致写操作被判 csrf_token_mismatch。
+    ApiClient.instance.setSession(null, null);
+    _sessionCookie = null;
     _token = result.token;
     _userId = result.userId;
     _username = identification;
@@ -56,6 +65,8 @@ class AuthState extends ChangeNotifier {
     await prefs.setString(AppConfig.kToken, result.token);
     await prefs.setString(AppConfig.kUserId, result.userId);
     await prefs.setString(AppConfig.kUsername, identification);
+    await prefs.remove(AppConfig.kSessionCookie);
+    await prefs.remove(AppConfig.kCsrfToken);
     notifyListeners();
   }
 
@@ -68,6 +79,11 @@ class AuthState extends ChangeNotifier {
     required String? displayName,
     required String? avatarUrl,
   }) async {
+    // SSO 会话与 API Token 不能并存：同时带上「Token + 过期 Cookie」时，
+    // Flarum 会按 Cookie 会话认证并校验 CSRF，写操作就会一直
+    // csrf_token_mismatch（回复/点赞全失败）。这里以 SSO 会话为准。
+    _token = null;
+    ApiClient.instance.setToken(null);
     _sessionCookie = cookie;
     _userId = userId;
     _username = username;
@@ -75,6 +91,7 @@ class AuthState extends ChangeNotifier {
     _avatarUrl = avatarUrl;
     ApiClient.instance.setSession(cookie, csrfToken);
     final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(AppConfig.kToken);
     await prefs.setString(AppConfig.kSessionCookie, cookie);
     if (csrfToken != null)
       await prefs.setString(AppConfig.kCsrfToken, csrfToken);
@@ -85,7 +102,33 @@ class AuthState extends ChangeNotifier {
     }
     if (avatarUrl != null)
       await prefs.setString(AppConfig.kAvatarUrl, avatarUrl);
+
+    // 对齐一次会话：SSO 回调页的 payload 可能属于上一个会话，
+    // 立刻用 Cookie 换取当前会话的 CSRF Token，避免首次点赞/回复失败。
+    await ApiClient.instance.refreshSession();
     notifyListeners();
+  }
+
+  /// 服务端轮换会话时落盘，保证重启后 Cookie 与 CSRF Token 仍然配对。
+  ///
+  /// `cookie` 为空表示这段会话已经彻底失效（上层已改用 API Token 认证），
+  /// 需要把本地残留的 Cookie / CSRF Token 清掉。
+  Future<void> _persistRefreshedSession(
+    String cookie,
+    String? csrfToken,
+  ) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (cookie.isEmpty) {
+      _sessionCookie = null;
+      await prefs.remove(AppConfig.kSessionCookie);
+      await prefs.remove(AppConfig.kCsrfToken);
+      return;
+    }
+    _sessionCookie = cookie;
+    await prefs.setString(AppConfig.kSessionCookie, cookie);
+    if (csrfToken != null && csrfToken.isNotEmpty) {
+      await prefs.setString(AppConfig.kCsrfToken, csrfToken);
+    }
   }
 
   Future<void> logout() async {
@@ -144,11 +187,16 @@ class AuthState extends ChangeNotifier {
 class SettingsState extends ChangeNotifier {
   ThemeMode _themeMode = ThemeMode.system;
   int _themePresetIndex = 0;
-  bool _dynamicColor = false;
+  bool _dynamicColor = true;
+  bool _toolbarLabels = true;
   PageTransitionType _pageTransition = PageTransitionType.fadeUpwards;
   bool _haptics = true;
+  HapticsLevel _hapticsLevel = HapticsLevel.medium;
   bool _autoCheckUpdate = true;
   bool _showDiscussionTags = true;
+  CardTagPosition _cardTagPosition = CardTagPosition.bottomRight;
+  bool _showCardExcerpt = true;
+  bool _showCheckinBanner = true;
   List<String> _recentSearches = [];
 
   ThemeMode get themeMode => _themeMode;
@@ -158,10 +206,17 @@ class SettingsState extends ChangeNotifier {
       _themePresetIndex.clamp(0, kThemePresets.length - 1);
   Color get accentColor => themePreset.primary;
   bool get dynamicColor => _dynamicColor;
+
+  /// 工具栏图标下方是否显示功能名（标题、粗体…）。
+  bool get toolbarLabels => _toolbarLabels;
   PageTransitionType get pageTransition => _pageTransition;
   bool get hapticsEnabled => _haptics;
+  HapticsLevel get hapticsLevel => _hapticsLevel;
   bool get autoCheckUpdate => _autoCheckUpdate;
   bool get showDiscussionTags => _showDiscussionTags;
+  CardTagPosition get cardTagPosition => _cardTagPosition;
+  bool get showCardExcerpt => _showCardExcerpt;
+  bool get showCheckinBanner => _showCheckinBanner;
   List<String> get recentSearches => List.unmodifiable(_recentSearches);
 
   Future<void> load() async {
@@ -175,15 +230,29 @@ class SettingsState extends ChangeNotifier {
       _themeMode = ThemeMode.system;
     }
     _themePresetIndex = prefs.getInt(AppConfig.kThemePreset) ?? 0;
-    _dynamicColor = prefs.getBool(AppConfig.kDynamicColor) ?? false;
+    _dynamicColor = prefs.getBool(AppConfig.kDynamicColor) ?? true;
+    _toolbarLabels = prefs.getBool(AppConfig.kToolbarLabels) ?? true;
     final pt = prefs.getString(AppConfig.kPageTransition);
     _pageTransition = PageTransitionType.values.firstWhere(
       (e) => e.name == pt,
-      orElse: () => PageTransitionType.fadeUpwards,
+      orElse: () => PageTransitionType.slide,
     );
     _haptics = prefs.getBool(AppConfig.kHaptics) ?? true;
+    final hapticsLevel = prefs.getString(AppConfig.kHapticsLevel);
+    _hapticsLevel = HapticsLevel.values.firstWhere(
+      (e) => e.name == hapticsLevel,
+      orElse: () => HapticsLevel.medium,
+    );
     _autoCheckUpdate = prefs.getBool(AppConfig.kAutoCheckUpdate) ?? true;
     _showDiscussionTags = prefs.getBool(AppConfig.kShowDiscussionTags) ?? true;
+    final tagPos = prefs.getString(AppConfig.kCardTagPosition);
+    _cardTagPosition = CardTagPosition.values.firstWhere(
+      (e) => e.name == tagPos,
+      orElse: () => CardTagPosition.bottomRight,
+    );
+    _showCardExcerpt = prefs.getBool(AppConfig.kShowCardExcerpt) ?? true;
+    _showCheckinBanner =
+        prefs.getBool(AppConfig.kShowCheckinBanner) ?? true;
     _recentSearches = prefs.getStringList(AppConfig.kRecentSearches) ?? [];
     notifyListeners();
   }
@@ -217,6 +286,13 @@ class SettingsState extends ChangeNotifier {
     await prefs.setBool(AppConfig.kDynamicColor, value);
   }
 
+  Future<void> setToolbarLabels(bool value) async {
+    _toolbarLabels = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(AppConfig.kToolbarLabels, value);
+  }
+
   Future<void> setPageTransition(PageTransitionType type) async {
     _pageTransition = type;
     notifyListeners();
@@ -231,6 +307,13 @@ class SettingsState extends ChangeNotifier {
     await prefs.setBool(AppConfig.kHaptics, value);
   }
 
+  Future<void> setHapticsLevel(HapticsLevel level) async {
+    _hapticsLevel = level;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(AppConfig.kHapticsLevel, level.name);
+  }
+
   Future<void> setAutoCheckUpdate(bool value) async {
     _autoCheckUpdate = value;
     notifyListeners();
@@ -243,6 +326,27 @@ class SettingsState extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(AppConfig.kShowDiscussionTags, value);
+  }
+
+  Future<void> setCardTagPosition(CardTagPosition position) async {
+    _cardTagPosition = position;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(AppConfig.kCardTagPosition, position.name);
+  }
+
+  Future<void> setShowCardExcerpt(bool value) async {
+    _showCardExcerpt = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(AppConfig.kShowCardExcerpt, value);
+  }
+
+  Future<void> setShowCheckinBanner(bool value) async {
+    _showCheckinBanner = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(AppConfig.kShowCheckinBanner, value);
   }
 
   Future<void> addRecentSearch(String query) async {

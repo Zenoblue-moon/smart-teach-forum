@@ -5,6 +5,7 @@ import '../core/services/forum_service.dart';
 import '../core/utils.dart';
 import '../features/discussion/discussion_page.dart';
 import 'user_avatar.dart';
+import '../core/logger.dart';
 
 /// 可复用的帖子分页列表，用于个人主页的「回复 / 投票 / 被提及」。
 class PostList extends StatefulWidget {
@@ -119,7 +120,8 @@ class _PostListState extends State<PostList>
         _hasMore = result.hasMore;
         _loadingMore = false;
       });
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('post_list', '_loadMore', e, s);
       if (!mounted) return;
       setState(() => _loadingMore = false);
     }

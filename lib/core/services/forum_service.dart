@@ -1,11 +1,15 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 
 import '../api_client.dart';
 import '../config.dart';
+import '../follow_level.dart';
 import '../models.dart';
+import '../tag_subscription.dart';
+import '../logger.dart';
 
 /// 分页结果。
 class PageResult<T> {
@@ -29,17 +33,91 @@ class ForumService {
   // 标签 / 板块
   // ---------------------------------------------------------------------
 
+  /// 标签列表缓存。标签结构很少变化，首页、搜索、发帖和帖子页不应各自
+  /// 重复请求；5 分钟内直接复用，减少弱网下的并发慢请求。
+  List<Tag>? _tagsCache;
+  DateTime? _tagsCacheAt;
+  Future<List<Tag>>? _tagsInFlight;
+  static const _tagsCacheTtl = Duration(minutes: 5);
+
   /// 全部标签（含父子结构）。
-  Future<List<Tag>> getTags() async {
-    final doc = await _api.get('/tags');
-    final list = doc.dataList
-        .map((e) => Tag.fromJson(e as Map<String, dynamic>))
-        .toList();
-    // 填充全局标签名称缓存，供事件帖子（改板块等）解析真实中文名。
-    for (final t in list) {
-      if (t.name.isNotEmpty) tagNameCache[t.id] = t.name;
+  ///
+  /// 同一时刻的调用共享一个请求；网络失败时优先返回上次成功的数据，
+  /// 只有从来没有成功加载过才把异常交给调用方。
+  Future<List<Tag>> getTags({bool refresh = false}) async {
+    final cached = _tagsCache;
+    if (!refresh &&
+        cached != null &&
+        _tagsCacheAt != null &&
+        DateTime.now().difference(_tagsCacheAt!) < _tagsCacheTtl) {
+      return cached;
     }
-    return list;
+    final pending = _tagsInFlight;
+    if (pending != null) return pending;
+
+    final future = _fetchTags();
+    _tagsInFlight = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_tagsInFlight, future)) _tagsInFlight = null;
+    }
+  }
+
+  Future<List<Tag>> _fetchTags() async {
+    try {
+      final doc = await _api.get('/tags');
+      final list = doc.dataList
+          .map((e) => Tag.fromJson(e as Map<String, dynamic>))
+          .toList();
+      // 填充全局标签名称缓存，供事件帖子（改板块等）解析真实中文名。
+      for (final t in list) {
+        if (t.name.isNotEmpty) tagNameCache[t.id] = t.name;
+      }
+      _tagsCache = List.unmodifiable(list);
+      _tagsCacheAt = DateTime.now();
+      return _tagsCache!;
+    } catch (e, s) {
+      AppLogger.instance.swallow('forum_service', 'unknown', e, s);
+      final cached = _tagsCache;
+      if (cached != null) return cached;
+      rethrow;
+    }
+  }
+
+  /// 测试之间清理标签缓存，避免 MockClient 的请求计数互相影响。
+  @visibleForTesting
+  void resetTagCacheForTest() {
+    _tagsCache = null;
+    _tagsCacheAt = null;
+    _tagsInFlight = null;
+  }
+
+  /// 设置板块关注状态（fof/follow-tags）。
+  ///
+  /// 端点：`POST /api/tags/{id}/subscription`，请求体是
+  /// `{"data":{"subscription":"follow"}}`（不是标准的 JSON:API attributes）。
+  /// 服务端只认 follow / lurk / ignore / hide，选「不关注」时传 null，
+  /// 记录会被删除。返回值带最新状态，拿不到时返回 null。
+  Future<Tag?> setTagSubscription(
+    String tagId,
+    TagSubscription subscription,
+  ) async {
+    final doc = await _api.post(
+      '/tags/$tagId/subscription',
+      body: {
+        'data': {'subscription': subscription.apiValue}
+      },
+    );
+    final data = doc.data;
+    if (data == null) return null;
+    final tag = Tag.fromJson(data);
+    final cached = _tagsCache;
+    if (cached != null) {
+      _tagsCache = List.unmodifiable(cached.map((t) => t.id == tag.id ? tag : t));
+      _tagsCacheAt = DateTime.now();
+    }
+    return tag;
   }
 
   /// 将标签组织为「父标签 -> 子标签列表」。
@@ -111,6 +189,36 @@ class ForumService {
     return Discussion.fromJson(doc.data!, doc);
   }
 
+  /// 把阅读进度同步到服务端，写法与论坛 Web 端完全一致。
+  ///
+  /// Web 端在讨论页滚动时执行 `discussion.save({lastReadPostNumber: n})`，
+  /// 落到 API 上就是 `PATCH /api/discussions/{id}` 带
+  /// `attributes.lastReadPostNumber`；服务端由 Flarum 的 `ReadDiscussion`
+  /// 命令写进 `discussion_user.last_read_post_number`。
+  ///
+  /// 服务端 `UserState::read()` 只在传入值更大时才更新，所以重复提交、
+  /// 乱序提交都不会把进度改小，客户端不需要做额外保护。
+  Future<void> saveReadProgress(
+    String discussionId,
+    int lastReadPostNumber,
+  ) async {
+    if (lastReadPostNumber <= 0) return;
+    await _api.patch('/discussions/$discussionId', body: {
+      'data': {
+        'type': 'discussions',
+        'id': discussionId,
+        'attributes': {'lastReadPostNumber': lastReadPostNumber},
+      },
+    });
+  }
+
+  /// 帖子列表统一 include：
+  /// - `user`：作者；
+  /// - `warnings.*`：askvortsov/flarum-moderator-warnings 的站务警告，
+  ///   服务端只在登录且有权限时返回，未登录自然为空。
+  static const String _postIncludes =
+      'user,warnings,warnings.warnedUser,warnings.addedByUser';
+
   /// 讨论的楼层列表（按楼层号排序、分页）。
   Future<PageResult<Post>> getPosts(
     String discussionId, {
@@ -118,7 +226,7 @@ class ForumService {
     int limit = AppConfig.pageSize,
   }) async {
     final doc = await _api.get('/posts', query: {
-      'include': 'user',
+      'include': _postIncludes,
       'filter[discussion]': discussionId,
       'sort': 'number',
       'page[offset]': '$offset',
@@ -141,7 +249,7 @@ class ForumService {
     int limit = 40,
   }) async {
     final doc = await _api.get('/posts', query: {
-      'include': 'user',
+      'include': _postIncludes,
       'filter[discussion]': discussionId,
       'page[near]': '$number',
       'page[limit]': '$limit',
@@ -157,10 +265,15 @@ class ForumService {
 
   Future<ForumUser?> getUser(String id) async {
     try {
-      final doc = await _api.get('/users/$id');
+      // 组信息（头像框、身份标签）只在 included 里，必须显式 include。
+      final doc = await _api.get(
+        '/users/$id',
+        query: {'include': 'groups,userBadges.badge'},
+      );
       if (doc.data == null) return null;
-      return ForumUser.fromJson(doc.data!);
-    } catch (_) {
+      return ForumUser.fromJson(doc.data!, doc);
+    } catch (e, s) {
+      AppLogger.instance.swallow('forum_service', 'getUser', e, s);
       return null;
     }
   }
@@ -177,6 +290,22 @@ class ForumService {
       },
     });
     return ForumUser.fromJson(doc.data!);
+  }
+
+  /// 关注 / 取消关注某个用户（fof/follow-users）。
+  ///
+  /// 与网页端一致：`PATCH /users/{id}` 设置 `followed` 属性。
+  Future<ForumUser> setFollowUser(String userId, FollowLevel level) async {
+    final doc = await _api.patch('/users/$userId', body: {
+      'data': {
+        'type': 'users',
+        'id': userId,
+        // 与网页端 `user.save({followUsers})` 一致：字段名是 followUsers，
+        // 取消关注传 null 而不是 false。
+        'attributes': {'followUsers': level.apiValue},
+      },
+    });
+    return ForumUser.fromJson(doc.data ?? {'id': userId}, doc);
   }
 
   /// 获取当前登录用户的屏蔽用户 id 集合；未登录或请求失败返回 null。
@@ -216,7 +345,8 @@ class ForumService {
         }
       }
       return ids;
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('forum_service', 'setFollowUser', e, s);
       return null;
     }
   }
@@ -365,7 +495,9 @@ class ForumService {
           final detail = (errs.first as Map)['detail']?.toString();
           if (detail != null && detail.isNotEmpty) msg = detail;
         }
-      } catch (_) {}
+      } catch (e, s) {
+        AppLogger.instance.swallow('forum_service', '_uploadUserMedia', e, s);
+      }
       throw ApiException(msg, statusCode: res.statusCode);
     }
 
@@ -375,7 +507,9 @@ class ForumService {
       final doc = ApiDocument(json);
       doc.indexIncluded();
       if (doc.data != null) return ForumUser.fromJson(doc.data!);
-    } catch (_) {}
+    } catch (e, s) {
+      AppLogger.instance.swallow('forum_service', '_uploadUserMedia', e, s);
+      }
     throw ApiException('上传成功但返回数据异常');
   }
 
@@ -397,7 +531,8 @@ class ForumService {
       if (doc.dataList.isNotEmpty) {
         return ForumUser.fromJson(doc.dataList.first as Map<String, dynamic>);
       }
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('forum_service', 'getUserByUsername', e, s);
       // ignore
     }
     return null;
@@ -447,9 +582,59 @@ class ForumService {
           await _api.get('/posts/$id', query: {'include': 'user,discussion'});
       if (doc.data == null) return null;
       return Post.fromJson(doc.data!, doc);
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('forum_service', 'getPost', e, s);
       return null;
     }
+  }
+
+  // ---------------------------------------------------------------------
+  // 帖子：编辑记录 / 删除
+  // ---------------------------------------------------------------------
+
+  /// 某个楼层的编辑记录（the-turk/flarum-diff）。
+  ///
+  /// 端点：`GET /api/diff?id={postId}`，服务端要求 `viewEditHistory`
+  /// 权限（帖子上的 `canViewEditHistory`），默认按 revision 倒序。
+  /// 返回按版本号从新到旧排列。
+  ///
+  /// 不同版本的扩展对分页参数支持略有差异，这里按「带分页 → 不带」
+  /// 逐级降级，避免某一版扩展返回 400 就完全看不到记录。
+  Future<List<PostRevision>> getEditHistory(
+    String postId, {
+    int offset = 0,
+    int limit = 20,
+  }) async {
+    final base = <String, String>{'id': postId};
+    final attempts = <Map<String, String>>[
+      {...base, 'page[offset]': '$offset', 'page[limit]': '$limit'},
+      base,
+    ];
+
+    ApiDocument? doc;
+    Object? lastError;
+    for (final q in attempts) {
+      try {
+        doc = await _api.get('/diff', query: q);
+        break;
+      } catch (e) {
+        lastError = e;
+        // 只有参数类错误（400）才降级；403/401 等直接抛出，
+        // 让页面显示「没有权限」而不是重复请求。
+        final code = e is ApiException ? e.statusCode : null;
+        if (code != 400) rethrow;
+      }
+    }
+    if (doc == null) throw lastError!;
+    final result = doc;
+    return result.dataList
+        .map((e) => PostRevision.fromJson(e as Map<String, dynamic>, result))
+        .toList();
+  }
+
+  /// 删除帖子（软删除，服务端按 `canDelete` 校验）。
+  Future<void> deletePost(String postId) async {
+    await _api.delete('/posts/$postId');
   }
 
   /// 用户的徽章列表（含徽章定义与佩戴信息）。
@@ -503,7 +688,8 @@ class ForumService {
         }
       }
       return result;
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('forum_service', 'deletePost', e, s);
       return const [];
     }
   }
@@ -632,6 +818,85 @@ class ForumService {
     return Post.fromJson(doc.data!, doc);
   }
 
+  /// 编辑已有回复（Flarum 核心的 `PATCH /api/posts/{id}`）。
+  ///
+  /// `content` 是原始 Markdown/BBCode，不是 HTML——服务端会用编辑器规则
+  /// 重新解析。只有作者本人或有编辑权限的人能调通。
+  Future<Post?> updatePost(String postId, String content) async {
+    try {
+      final doc = await _api.patch(
+        '/posts/$postId',
+        query: {'include': 'user'},
+        body: {
+          'data': {
+            'type': 'posts',
+            'id': postId,
+            'attributes': {'content': content},
+          },
+        },
+      );
+      // 部分扩展/审核流程会返回 204（成功但无响应体）。此时 doc.data 为
+      // null，直接 `doc.data!` 会抛异常，界面就把「已保存」误报成失败。
+      // 返回 null 交给调用方用本地内容兜底。
+      final data = doc.data;
+      if (data == null) return null;
+      return Post.fromJson(data, doc);
+    } catch (e) {
+      // PATCH 抛错不代表没保存：服务端可能已经落库，只是响应超时、连接
+      // 被代理掐断，或返回体不完整。回查一次，只要线上内容已经是新值，
+      // 就按成功返回，避免「提示保存失败、重新进帖子却发现改好了」。
+      final latest = await getPost(postId);
+      if (latest != null && latest.content.trim() == content.trim()) {
+        return latest;
+      }
+      rethrow;
+    }
+  }
+
+  /// 设置对某个主题的关注方式（flarum-subscriptions）。
+  ///
+  /// 与 Web 端一致：`discussion.save({subscription})` →
+  /// `PATCH /api/discussions/{id}`。取值 `null`（不关注）/ `follow` / `ignore`。
+  Future<Discussion> setDiscussionSubscription(
+    String discussionId,
+    String? subscription,
+  ) async {
+    final doc = await _api.patch('/discussions/$discussionId', body: {
+      'data': {
+        'type': 'discussions',
+        'id': discussionId,
+        'attributes': {'subscription': subscription},
+      },
+    });
+    return Discussion.fromJson(doc.data!, doc);
+  }
+
+  /// 举报一条回复（flarum-flags）。
+  ///
+  /// Web 端是 `store.createRecord('flags').save({reason, reasonDetail,
+  /// relationships: {post}})`，落到接口就是 `POST /api/flags`。
+  Future<void> flagPost(
+    String postId, {
+    String? reason,
+    String? reasonDetail,
+  }) async {
+    await _api.post('/flags', body: {
+      'data': {
+        'type': 'flags',
+        'attributes': {
+          if (reason != null) 'reason': reason,
+          if (reasonDetail != null && reasonDetail.isNotEmpty)
+            'reasonDetail': reasonDetail,
+        },
+        'relationships': {
+          'post': {
+            'data': {'type': 'posts', 'id': postId},
+          },
+        },
+      },
+    });
+  }
+
   // ---------------------------------------------------------------------
   // 图片上传（foF Upload 扩展）
   // ---------------------------------------------------------------------
@@ -686,7 +951,9 @@ class ForumService {
             msg = '图片上传失败：$code';
           }
         }
-      } catch (_) {}
+      } catch (e, s) {
+        AppLogger.instance.swallow('forum_service', 'uploadImage', e, s);
+      }
       throw ApiException(msg, statusCode: res.statusCode);
     }
 
@@ -715,7 +982,9 @@ class ForumService {
         }
       }
       url ??= json['link']?.toString();
-    } catch (_) {}
+    } catch (e, s) {
+      AppLogger.instance.swallow('forum_service', 'uploadImage', e, s);
+      }
     if (url == null || url.isEmpty) {
       throw ApiException('图片上传成功但未返回地址');
     }
@@ -731,4 +1000,5 @@ class ForumService {
     if (lower.endsWith('.bmp')) return MediaType('image', 'bmp');
     return MediaType('image', 'jpeg');
   }
+
 }

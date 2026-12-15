@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -5,18 +7,44 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/config.dart';
+import '../../core/draft_store.dart';
+import '../../core/design_tokens.dart';
+import '../../core/logger.dart';
 import '../../core/models.dart';
 import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
 import '../../core/utils.dart';
+import '../../widgets/draft_morph_fab.dart';
 import '../../widgets/html_content.dart';
 import '../../widgets/tag_chip.dart';
 import '../../widgets/user_avatar.dart';
+import '../auth/web_login_page.dart';
 import '../compose/reply_page.dart';
 import '../profile/user_page.dart';
+import '../tags/tag_discussions_page.dart';
+import 'edit_history_page.dart';
 import 'image_viewer_page.dart';
 
+part 'widgets/detail_badge.dart';
+part 'widgets/floor_tile.dart';
+part 'widgets/flag_dialog.dart';
+part 'widgets/keep_alive.dart';
+part 'widgets/quick_jump_sheet.dart';
+part 'widgets/warning_banner.dart';
+
 /// 帖子详情页：标题 + 楼层列表。
+///
+/// 列表用「中心锚点」结构（[CustomScrollView.center]）承载：
+///
+/// - 内部按**楼层号**（而不是列表下标）定位每一项。向上补更早的回复时，
+///   新增内容只是往反向 sliver 的尾部追加，已渲染楼层的下标一个都不动。
+/// - 滚动偏移 0 永远对着锚点楼层。反向内容变多只会让 `minScrollExtent`
+///   变得更负，`pixels` 本身纹丝不动——所以「加载更早」不需要任何补偿
+///   计算，画面天生钉在原处。
+///
+/// 旧实现用普通 ListView + 前后插入 + 事后补偿，先后试过 maxScrollExtent
+/// 差值和实测锚点位移，两者都会在大量插入时失真（前者实测外推值从
+/// 10624 跳到 391201，后者算出 NaN）。换成这个结构后，补偿逻辑整段消失。
 class DiscussionPage extends StatefulWidget {
   const DiscussionPage({
     Key? key,
@@ -28,7 +56,7 @@ class DiscussionPage extends StatefulWidget {
   final String discussionId;
   final String initialTitle;
 
-  /// 进入后自动定位到的楼层号（如来自通知）。
+  /// 进入后自动定位到的楼层号（如来自通知、引用跳转）。
   final int? initialPostNumber;
 
   @override
@@ -36,71 +64,641 @@ class DiscussionPage extends StatefulWidget {
 }
 
 class _DiscussionPageState extends State<DiscussionPage> {
-  final List<Post> _posts = [];
-  final ScrollController _scroll = ScrollController();
+  /// 已加载的楼层，键是楼层号。用楼层号而不是下标，是整套滚动稳定性的
+  /// 地基：向前补内容时下标会整体平移，楼层号不会。
+  final Map<int, Post> _byNumber = {};
   final Map<int, GlobalKey> _keys = {};
+  final ScrollController _scroll = ScrollController();
+
+  /// 楼层号升序缓存，`_byNumber` 变化时置空。
+  List<int>? _order;
+
+  /// 中心锚点楼层号：偏移 0 时贴着视口顶部的那一层。
+  int _anchor = 0;
+
+  /// 中心 sliver 的键。`CustomScrollView.center` 必须拿到某个 sliver 的 Key。
+  static const Key _centerKey = ValueKey('stream-center');
+
+  int _minNumber = 0;
+  int _maxNumber = 0;
 
   Discussion? _discussion;
   String _title = '';
   bool _loading = true;
   bool _loadingMore = false;
+
+  /// 本讨论下是否有未发送的回复草稿。有就在「回复」按钮上方浮一条草稿条。
+  bool _hasReplyDraft = false;
   bool _loadingEarlier = false;
   bool _hasMoreAfter = true;
   bool _hasMoreBefore = false;
   String? _error;
   int? _highlightFloor;
+
+  /// 当前视口顶部所在的楼层，供快速跳转面板显示进度。
   int _currentFloor = 0;
+
+  /// 正文大标题滚出视口后，顶栏才浮现标题。
+  bool _showAppBarTitle = false;
+
   List<Reaction> _reactions = const [];
   final Set<String> _pendingVote = {};
   final Set<String> _pendingReact = {};
+  final Set<String> _pendingDelete = {};
 
-  /// 是否已完成首次进入时的阅读进度恢复（避免回复后刷新时又跳走）。
-  bool _didInitialRestore = false;
+  /// 服务端已确认的阅读楼层（Flarum 的 `lastReadPostNumber`）。
+  int _serverReadFloor = 0;
 
-  /// 上次持久化阅读进度的时间（节流用）。
+  /// 读到过的最深楼层。进度只前进不后退，与网页端一致。
+  int _maxReadFloor = 0;
+
   DateTime? _lastProgressSave;
+  DateTime? _lastServerSync;
+
+  /// 游客不能写服务端进度（Flarum 的 `assertRegistered` 会直接 403）。
+  bool _canSyncProgress = false;
+
+  String? _subscription;
+  bool _savingSubscription = false;
+
+  /// 滚动位置计算防抖，对齐网页端 PostStream 的 100ms。
+  Timer? _positionDebounce;
+
+  /// 自动补前文的最小间隔，防止一次上滑连触三次把列表顶飞。
+  DateTime _earlierCooldownUntil = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// 首屏锚点是否已落位。落位前一律不做自动补前文。
+  bool _anchored = false;
+
+  /// 上一次的滚动偏移，仅用于诊断日志。
+  double _lastPixels = 0;
+
+  /// 用户是否真的滚过这条列表。
+  ///
+  /// 阅读进度按「视口底边那一层」记，短帖一屏就能显示完，首屏一落位
+  /// 底边就已经是最后一层，于是「打开即读完」——下次再进来
+  /// `已读 + 1` 被夹到总楼层，直接跳到末尾。必须等用户实际滚动过
+  /// 才认为他在读，否则一律停在第 1 楼。
+  bool _userScrolled = false;
 
   @override
   void initState() {
     super.initState();
     _title = widget.initialTitle;
     _scroll.addListener(_onScroll);
-    _load();
+    AppLogger.instance.i(
+      'discussion_page',
+      '页面创建 #$hashCode',
+      detail: 'discussion=${widget.discussionId} '
+          'initialPost=${widget.initialPostNumber ?? "-"}',
+    );
+    _bootstrap();
     _loadReactions();
     _loadTags();
+    _refreshDraftPreview();
   }
 
-  Future<void> _loadReactions() async {
-    try {
-      final list = await ForumService.instance.getReactions();
-      if (mounted) setState(() => _reactions = list);
-    } catch (_) {
-      // 表情列表加载失败不影响主体。
-    }
-  }
-
-  /// 拉取全部标签，填充全局标签名称缓存，供「修改板块」等系统信息
-  /// 解析出真实的中文板块名（事件帖子的响应本身不含标签对象）。
-  Future<void> _loadTags() async {
-    try {
-      await ForumService.instance.getTags();
-      if (mounted) setState(() {});
-    } catch (_) {
-      // 标签缓存失败不影响主体。
-    }
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _canSyncProgress = context.read<AuthState>().isLoggedIn;
   }
 
   @override
   void dispose() {
-    // 记录最终阅读位置，供下次进入恢复（强制写盘，跳过节流）。
-    _persistProgress(_currentFloor, force: true);
+    _positionDebounce?.cancel();
+    AppLogger.instance.i(
+      'discussion_page',
+      '页面销毁 #$hashCode',
+      detail: 'maxRead=$_maxReadFloor floor=$_currentFloor '
+          'posts=${_byNumber.length}',
+    );
+    _persistProgress(_maxReadFloor, force: true);
+    _syncServerProgress(_maxReadFloor, force: true);
     _scroll.dispose();
     super.dispose();
   }
 
-  String get _progressKey => '${AppConfig.kReadProgressPrefix}${widget.discussionId}';
+  // ---------------------------------------------------------------------
+  // 数据
+  // ---------------------------------------------------------------------
 
-  /// 持久化阅读进度（节流：楼层变化且距上次保存 >1.5s 才写盘）。
+  String get _progressKey =>
+      '${AppConfig.kReadProgressPrefix}${widget.discussionId}';
+
+  int get _totalFloors {
+    final d = _discussion;
+    if (d != null && d.lastPostNumber > 0) return d.lastPostNumber;
+    return _maxNumber;
+  }
+
+  List<int> get _sortedNumbers {
+    final cached = _order;
+    if (cached != null) return cached;
+    return _order = _byNumber.keys.toList()..sort();
+  }
+
+  Post? _postForFloor(int floor) => _byNumber[floor];
+
+  void _recomputeBounds() {
+    if (_byNumber.isEmpty) {
+      _minNumber = 0;
+      _maxNumber = 0;
+      return;
+    }
+    var lo = 1 << 30;
+    var hi = 0;
+    for (final n in _byNumber.keys) {
+      if (n < lo) lo = n;
+      if (n > hi) hi = n;
+    }
+    _minNumber = lo;
+    _maxNumber = hi;
+  }
+
+  /// 首次加载。目标楼层按网页端口径：`min(总楼层, 已读楼层 + 1)`。
+  ///
+  /// 网页端在 `DiscussionListItem.tsx` 里就是
+  /// `jumpTo = Math.min(lastPostNumber, (lastReadPostNumber || 0) + 1)`，
+  /// 即落在「已读的下一层」，不是已读那一层本身。
+  Future<void> _bootstrap() async {
+    try {
+      final results = await Future.wait([
+        ForumService.instance.getDiscussion(widget.discussionId),
+        SharedPreferences.getInstance(),
+      ]);
+      if (!mounted) return;
+      final discussion = results[0] as Discussion;
+      final prefs = results[1] as SharedPreferences;
+      final total = discussion.lastPostNumber;
+      final server = discussion.lastReadPostNumber;
+      _serverReadFloor = server;
+      _subscription = discussion.subscription;
+      final local = prefs.getInt(_progressKey) ?? 0;
+      // 服务端是权威值；本地值可能更新（刚读完但同步请求失败），取较大者。
+      final saved = local > server ? local : server;
+      _maxReadFloor = saved;
+
+      var target = 1;
+      final explicit = widget.initialPostNumber ?? 0;
+      if (explicit > 0) {
+        target = explicit;
+      } else if (saved > 0) {
+        target = saved + 1;
+      }
+      if (total > 0 && target > total) target = total;
+      if (target < 1) target = 1;
+
+      final posts = await ForumService.instance
+          .getPostsNear(widget.discussionId, target, limit: 40);
+      if (!mounted) return;
+      _applySegment(discussion, posts, target);
+      _anchored = true;
+      if (target > 1) _highlightFloor = target;
+      // 必须先结束 loading：占位状态下列表还没挂到 controller 上，
+      // 此刻去归零偏移会直接被 `hasClients` 挡掉，落点就失效了。
+      if (mounted) setState(() => _loading = false);
+      // 落在第 1 楼时页头（标题 / 板块 / 作者）在锚点上方，要把偏移推到
+      // 列表最顶端才能看见它；落在中间楼层时锚点贴住视口顶部即可。
+      await _resetScrollToAnchor(showHeader: _anchor <= 1);
+      // 等一帧再做首次进度计算，此时楼层已有真实高度。
+      _schedulePositionCalc();
+      AppLogger.instance.i(
+        'discussion_page',
+        '首屏落位',
+        detail: 'target=$target total=$total 已加载 $_minNumber-$_maxNumber '
+            '共 ${_byNumber.length} 层 '
+            'hasMoreBefore=$_hasMoreBefore hasMoreAfter=$_hasMoreAfter',
+      );
+    } catch (e, s) {
+      AppLogger.instance.e('discussion_page', '帖子加载失败', error: e, stack: s);
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  /// 用一段楼层重建整条列表，并把锚点设在 [anchor] 上。
+  void _applySegment(Discussion discussion, List<Post> raw, int anchor) {
+    final visible = raw.where((p) => !p.isHiddenPost).toList()
+      ..sort((a, b) => (a.number ?? 0).compareTo(b.number ?? 0));
+    final total = discussion.lastPostNumber;
+    _discussion = discussion;
+    if (discussion.title.isNotEmpty) _title = discussion.title;
+    _byNumber.clear();
+    _keys.clear();
+    _order = null;
+    for (final p in visible) {
+      final n = p.number;
+      if (n != null) _byNumber[n] = p;
+    }
+    _recomputeBounds();
+    _anchor = _byNumber.containsKey(anchor)
+        ? anchor
+        : (_minNumber > 0 ? _minNumber : 1);
+    _hasMoreBefore = _minNumber > 1;
+    _hasMoreAfter = total > 0 ? _maxNumber < total : visible.length >= 20;
+    _error = null;
+    _loadingMore = false;
+    _loadingEarlier = false;
+    if (mounted) setState(() {});
+  }
+
+  /// 重新锚定后的落位。
+  ///
+  /// 重新锚定（跳转、换段）后旧的偏移指向的是上一段内容，必须清掉，
+  /// 否则会落在新段的随机位置。
+  ///
+  /// [showHeader] 为真时把列表推到最顶端，让页头露出来（落在第 1 楼）。
+  ///
+  /// 其余情况以前一律 `jumpTo(0)`，也就是让锚点楼层贴住视口上沿。这对
+  /// 中间楼层没问题，但锚点是最后一楼时就有问题：它顶在最上面，下方
+  /// 只剩一条留白，看不出这是列表末尾，用户以为没跳对位置。
+  ///
+  /// 现在分两种：锚点是最后一楼就滚到内容底端（贴底），否则仍然贴顶。
+  Future<void> _resetScrollToAnchor({bool showHeader = false}) async {
+    if (!mounted) return;
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || !_scroll.hasClients) return;
+    final pos = _scroll.position;
+    final bool atTail = !showHeader &&
+        _maxNumber > 0 &&
+        _anchor >= _maxNumber &&
+        !_hasMoreAfter;
+    final double want;
+    if (showHeader) {
+      want = pos.minScrollExtent;
+    } else if (atTail) {
+      // 贴底：最后一楼完整落在视口里，下面那条留白正好被吃掉。
+      want = pos.maxScrollExtent;
+    } else {
+      want = 0.0;
+    }
+    final target = want.clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    if (pos.pixels != target) {
+      pos.jumpTo(target);
+    }
+    _lastPixels = target;
+  }
+
+  /// 静默刷新：只更新讨论元信息、就地替换同号楼层，绝不重建列表。
+  ///
+  /// 回复完成、下拉刷新都会走这里。旧实现在这条路径上 clear() + addAll()，
+  /// 等于把整段楼层换掉，滚动位置随之丢失——这正是「回了条消息回来就被
+  /// 扔回第一页」的直接原因。
+  Future<void> _refresh() async {
+    if (_anchor <= 0) return _bootstrap();
+    try {
+      final discussion =
+          await ForumService.instance.getDiscussion(widget.discussionId);
+      if (!mounted) return;
+      final posts = await ForumService.instance
+          .getPostsNear(widget.discussionId, _anchor, limit: 40);
+      if (!mounted) return;
+      _subscription = discussion.subscription;
+      _serverReadFloor = discussion.lastReadPostNumber;
+      for (final p in posts) {
+        final n = p.number;
+        if (n == null || n < _minNumber || n > _maxNumber) continue;
+        if (p.isHiddenPost) {
+          _byNumber.remove(n);
+        } else {
+          _byNumber[n] = p;
+        }
+      }
+      _order = null;
+      _recomputeBounds();
+      final total = discussion.lastPostNumber;
+      // 锚点楼层如果被删掉了，就近重新落位。
+      final anchorLost =
+          !_byNumber.containsKey(_anchor) && _byNumber.isNotEmpty;
+      if (anchorLost) _anchor = _minNumber;
+      setState(() {
+        _discussion = discussion;
+        if (discussion.title.isNotEmpty) _title = discussion.title;
+        _hasMoreBefore = _minNumber > 1;
+        _hasMoreAfter = total > 0 ? _maxNumber < total : _hasMoreAfter;
+        _error = null;
+      });
+      // 必须等这次重建落地后再归零：否则量的是旧布局的位置。
+      if (anchorLost) await _resetScrollToAnchor(showHeader: _anchor <= 1);
+      AppLogger.instance.i(
+        'discussion_page',
+        '后台刷新完成（未重建列表）',
+        detail: 'anchor=$_anchor 已加载 $_minNumber-$_maxNumber '
+            'pixels=${_scroll.hasClients ? _scroll.position.pixels.toStringAsFixed(0) : "-"}',
+      );
+    } catch (e, s) {
+      AppLogger.instance.swallow('discussion_page', '_refresh', e, s);
+    }
+  }
+
+  /// 跳到指定楼层：以目标为中心重新取一段，并把锚点设到它上面。
+  ///
+  /// 不再做「估算层高 → jumpTo → ensureVisible 收口」那一套。估算值会随
+  /// 懒构建不断漂移，每一轮都算出不同的目标，表现出来就是页面自己往下蹦。
+  /// 重新锚定是一次性的、确定性的。
+  Future<void> _jumpTo(int number) async {
+    final total = _totalFloors;
+    var target = number;
+    if (total > 0) target = target.clamp(1, total);
+    if (target < 1) return;
+    if (_byNumber.containsKey(target) && target == _anchor) {
+      // 已经锚在这一层，只是用户滑走了：把视图拉回锚点即可。
+      await _resetScrollToAnchor(showHeader: target <= 1);
+      return;
+    }
+
+    // 目标已在当前段内：只需改锚点，不必再请求网络。
+    if (_byNumber.containsKey(target)) {
+      _anchor = target;
+      setState(() {});
+      _highlightFloor = target;
+      await _resetScrollToAnchor(showHeader: target <= 1);
+      _schedulePositionCalc();
+      _clearHighlightLater(target);
+      return;
+    }
+
+    try {
+      final posts = await ForumService.instance
+          .getPostsNear(widget.discussionId, target, limit: 40);
+      if (!mounted) return;
+      final d = _discussion;
+      if (d == null) return;
+      _applySegment(d, posts, target);
+      await _resetScrollToAnchor(showHeader: _anchor <= 1);
+      _highlightFloor = target;
+      if (mounted) setState(() {});
+      _schedulePositionCalc();
+      _clearHighlightLater(target);
+    } catch (e, s) {
+      AppLogger.instance.swallow('discussion_page', '_jumpTo', e, s);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('无法跳转到该楼层')),
+        );
+      }
+    }
+  }
+
+  void _clearHighlightLater(int number) {
+    Future.delayed(const Duration(milliseconds: 2500), () {
+      if (mounted && _highlightFloor == number) {
+        setState(() => _highlightFloor = null);
+      }
+    });
+  }
+
+  /// 楼层引用跳转。
+  Future<void> _jumpToFloor(String discussionId, int number) async {
+    if (number <= 0) return;
+    if (discussionId != widget.discussionId) {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => DiscussionPage(
+            discussionId: discussionId,
+            initialPostNumber: number,
+          ),
+        ),
+      );
+      return;
+    }
+    await _jumpTo(number);
+  }
+
+  // ---------------------------------------------------------------------
+  // 分页
+  // ---------------------------------------------------------------------
+
+  Future<void> _loadMore() async {
+    if (_loading || _loadingMore || !_hasMoreAfter || _byNumber.isEmpty) return;
+    _loadingMore = true;
+    final from = _maxNumber;
+    try {
+      final posts = await ForumService.instance
+          .getPostsNear(widget.discussionId, from + 20, limit: 40);
+      if (!mounted) return;
+      final fresh = posts
+          .where((p) => (p.number ?? 0) > from && !p.isHiddenPost)
+          .toList();
+      final total = _totalFloors;
+      setState(() {
+        for (final p in fresh) {
+          final n = p.number;
+          if (n != null) _byNumber[n] = p;
+        }
+        _order = null;
+        _recomputeBounds();
+        _hasMoreAfter =
+            fresh.isNotEmpty && (total > 0 ? _maxNumber < total : true);
+        _loadingMore = false;
+      });
+      AppLogger.instance.debug(
+        'discussion_page',
+        '加载更多：$from → $_maxNumber（+${fresh.length} 层）',
+      );
+      _schedulePositionCalc();
+    } catch (e, s) {
+      AppLogger.instance.swallow('discussion_page', '_loadMore', e, s);
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
+  /// 向上补更早的楼层。
+  ///
+  /// 新楼层被追加到反向 sliver 的尾部（离锚点更远的那一端），已渲染楼层
+  /// 的下标不变，`pixels` 也不变——画面完全不动。这正是网页端 anchorScroll
+  /// 想要达到的效果，只是这里由布局结构天然保证，不需要事后再修位置。
+  Future<void> _loadEarlier() async {
+    if (_loading || _loadingEarlier || !_hasMoreBefore || _byNumber.isEmpty) {
+      return;
+    }
+    final from = _minNumber;
+    if (from <= 1) {
+      if (mounted) setState(() => _hasMoreBefore = false);
+      return;
+    }
+    _loadingEarlier = true;
+    _earlierCooldownUntil = DateTime.now().add(const Duration(seconds: 2));
+    final beforePixels = _scroll.hasClients ? _scroll.position.pixels : 0.0;
+    try {
+      final near = (from - 20).clamp(1, from - 1);
+      final posts = await ForumService.instance
+          .getPostsNear(widget.discussionId, near, limit: 40);
+      if (!mounted) return;
+      final fresh = posts
+          .where((p) => (p.number ?? 0) < from && !p.isHiddenPost)
+          .toList();
+      setState(() {
+        for (final p in fresh) {
+          final n = p.number;
+          if (n != null) _byNumber[n] = p;
+        }
+        _order = null;
+        _recomputeBounds();
+        _hasMoreBefore = fresh.isNotEmpty && _minNumber > 1;
+        _loadingEarlier = false;
+      });
+      AppLogger.instance.i(
+        'scroll',
+        '前文插入：$from → $_minNumber',
+        detail: '插入 ${fresh.length} 层',
+      );
+      // 漂移要在这一帧重建落地之后量，否则量到的还是插入前的旧布局，
+      // 恒等于 0，等于没测。
+      await WidgetsBinding.instance.endOfFrame;
+      if (mounted && _scroll.hasClients) {
+        final drift = (_scroll.position.pixels - beforePixels).abs();
+        if (drift > 1) {
+          AppLogger.instance.w(
+            'scroll',
+            '前文插入后偏移漂移 ${drift.toStringAsFixed(1)}px',
+            detail: 'pixels=${_scroll.position.pixels.toStringAsFixed(0)} '
+                'min=${_scroll.position.minScrollExtent.toStringAsFixed(0)} '
+                'anchor=$_anchor',
+          );
+        } else {
+          AppLogger.instance.debug('scroll', '前文插入：偏移未动（符合预期）');
+        }
+      }
+      _schedulePositionCalc();
+    } catch (e, s) {
+      AppLogger.instance.swallow('discussion_page', '_loadEarlier', e, s);
+      if (mounted) {
+        setState(() {
+          _loadingEarlier = false;
+          _earlierCooldownUntil =
+              DateTime.now().add(const Duration(seconds: 8));
+        });
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // 滚动与阅读进度
+  // ---------------------------------------------------------------------
+
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    final pos = _scroll.position;
+    final pixels = pos.pixels;
+
+    // 诊断：只记「程序自己动了位置」的证据。手势 fling 一帧约 130px 属正常，
+    // 超过 400px 的一帧位移只可能来自列表被重建。
+    final delta = pixels - _lastPixels;
+    _lastPixels = pixels;
+    // 用手指/惯性真正移动过才算读过。程序自己归零偏移（首屏落位、
+    // 跳楼层）也会走到这里，所以按位移量过滤掉。
+    if (delta.abs() > 2) _userScrolled = true;
+    if (delta.abs() > 400) {
+      AppLogger.instance.w(
+        'scroll',
+        '异常位移 ${delta.toStringAsFixed(0)}px',
+        detail: 'pixels=${pixels.toStringAsFixed(0)} '
+            'min=${pos.minScrollExtent.toStringAsFixed(0)} '
+            'max=${pos.maxScrollExtent.toStringAsFixed(0)} '
+            'anchor=$_anchor posts=${_byNumber.length} '
+            'activity=${pos.isScrollingNotifier.value ? "滚动中" : "静止"}',
+      );
+    }
+
+    // 300px 预取距离，对齐网页端的 loadAheadDistance。
+    if (pos.maxScrollExtent > 0 && pixels >= pos.maxScrollExtent - 300) {
+      _loadMore();
+    }
+    if (_hasMoreBefore &&
+        _anchored &&
+        !_loadingEarlier &&
+        !_loading &&
+        DateTime.now().isAfter(_earlierCooldownUntil) &&
+        pixels <= pos.minScrollExtent + 300) {
+      _loadEarlier();
+    }
+
+    final shouldShow = _anchor > 1 || pixels > 180;
+    if (shouldShow != _showAppBarTitle && mounted) {
+      setState(() => _showAppBarTitle = shouldShow);
+    }
+
+    // 网页端在滚动里 100ms 防抖后再算阅读位置；这里照做，避免每帧遍历
+    // 所有已渲染楼层做全局坐标换算。
+    _positionDebounce?.cancel();
+    _positionDebounce =
+        Timer(const Duration(milliseconds: 100), _calculatePosition);
+  }
+
+  /// 计算当前阅读位置。
+  ///
+  /// 口径对齐网页端 PostStream.calculatePosition 的 `endNumber`：以**视口
+  /// 底边**为界，取最后一层已经实质可见的楼层。旧实现用「视口中心线」，
+  /// 短帖的最后几层永远够不到中心线，读完了也记不成已读。
+  void _calculatePosition() {
+    if (!mounted || !_scroll.hasClients || _byNumber.isEmpty) return;
+    final pos = _scroll.position;
+    final viewport = pos.context.storageContext.findRenderObject();
+    if (viewport is! RenderBox || !viewport.attached) return;
+    final viewportTop = viewport.localToGlobal(Offset.zero).dy;
+    final bottomLine = viewportTop + viewport.size.height - 40;
+
+    var topFloor = 0;
+    var bottomFloor = 0;
+    for (final n in _sortedNumbers) {
+      final box = _keys[n]?.currentContext?.findRenderObject();
+      if (box is! RenderBox || !box.attached || !box.hasSize) continue;
+      final top = box.localToGlobal(Offset.zero).dy;
+      if (top <= viewportTop + 1) {
+        topFloor = n;
+      }
+      if (top <= bottomLine) {
+        bottomFloor = n;
+      }
+    }
+
+    if (topFloor > 0 && topFloor != _currentFloor) {
+      // 不 setState：楼层变化在滚动时极频繁，重建整页会让每个可见楼层
+      // 重新解析一遍正文 HTML，正是长文滚动卡顿的来源。
+      _currentFloor = topFloor;
+    }
+    // 没滚动过就不记进度。否则短帖一打开就把整帖标成已读，
+    // 下次进来直接被送到末尾。
+    if (!_userScrolled) return;
+    if (bottomFloor > _maxReadFloor) {
+      _maxReadFloor = bottomFloor;
+      _persistProgress(bottomFloor);
+      _syncServerProgress(bottomFloor);
+    }
+  }
+
+  void _schedulePositionCalc() {
+    _positionDebounce?.cancel();
+    _positionDebounce =
+        Timer(const Duration(milliseconds: 120), _calculatePosition);
+  }
+
+  /// 把进度写到服务端。只提交更大的楼层，游客不发，加载中不发。
+  void _syncServerProgress(int floor, {bool force = false}) {
+    if (!_canSyncProgress) return;
+    if (floor <= 1 || floor <= _serverReadFloor) return;
+    if (_loading || _loadingEarlier || _loadingMore) return;
+    final now = DateTime.now();
+    if (!force &&
+        _lastServerSync != null &&
+        now.difference(_lastServerSync!).inSeconds < 5) {
+      return;
+    }
+    _lastServerSync = now;
+    final previous = _serverReadFloor;
+    _serverReadFloor = floor;
+    ForumService.instance
+        .saveReadProgress(widget.discussionId, floor)
+        .catchError((Object _) {
+      if (_serverReadFloor == floor) _serverReadFloor = previous;
+    });
+  }
+
   Future<void> _persistProgress(int floor, {bool force = false}) async {
     if (floor <= 0) return;
     final now = DateTime.now();
@@ -113,344 +711,35 @@ class _DiscussionPageState extends State<DiscussionPage> {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setInt(_progressKey, floor);
-    } catch (_) {
-      // 忽略写盘失败。
+    } catch (e, s) {
+      AppLogger.instance.swallow('discussion_page', '_persistProgress', e, s);
     }
   }
 
-  void _onScroll() {
-    if (_scroll.position.pixels >= _scroll.position.maxScrollExtent - 400) {
-      _loadMore();
-    }
-    if (_scroll.position.pixels < 200) {
-      _loadEarlier();
-    }
-    _updateCurrentFloor();
-  }
+  // ---------------------------------------------------------------------
+  // 表情 / 投票 / 其它交互
+  // ---------------------------------------------------------------------
 
-  /// 追踪当前视口顶部的楼层号（用于快速跳转面板显示 x / y 条）。
-  void _updateCurrentFloor() {
-    if (!_scroll.hasClients || !mounted) return;
-    final position = _scroll.position;
-    final viewportDim = position.viewportDimension;
-    final viewportCtx = position.context.storageContext;
-    final viewportBox = viewportCtx.findRenderObject() as RenderBox?;
-    if (viewportBox == null || !viewportBox.attached) return;
-    final viewportBottom =
-        viewportBox.localToGlobal(Offset.zero).dy + viewportDim;
-
-    int? current;
-    final numbers = _keys.keys.toList()..sort();
-    for (final n in numbers) {
-      final ctx = _keys[n]?.currentContext;
-      if (ctx == null) continue;
-      final box = ctx.findRenderObject() as RenderBox?;
-      if (box == null || !box.attached || !box.hasSize) continue;
-      final top = box.localToGlobal(Offset.zero).dy;
-      if (top < viewportBottom) {
-        current = n;
-        break;
-      }
-    }
-    if (current != null && current != _currentFloor) {
-      final floor = current;
-      setState(() => _currentFloor = floor);
-      _persistProgress(floor);
-    }
-  }
-
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    // 回复后刷新时，以当前已阅读的楼层段为锚点，避免跳回第一页。
-    final anchor =
-        _didInitialRestore && _posts.isNotEmpty ? _posts.first.number : null;
+  Future<void> _loadReactions() async {
     try {
-      final results = await Future.wait([
-        ForumService.instance.getDiscussion(widget.discussionId),
-        SharedPreferences.getInstance(),
-      ]);
-      final discussion = results[0] as Discussion;
-      final prefs = results[1] as SharedPreferences;
-      final total = discussion.lastPostNumber;
-      final saved = prefs.getInt(_progressKey) ?? 0;
-
-      int? target;
-      if ((widget.initialPostNumber ?? 0) > 0) {
-        target = widget.initialPostNumber;
-      } else if (!_didInitialRestore && saved > 1) {
-        target = saved;
-      } else if (anchor != null && anchor > 1) {
-        target = anchor;
-      }
-      if (target != null && total > 0 && target > total) target = total;
-
-      // 需要定位到中间楼层时用 page[near] 直接取目标附近的一页，
-      // 既不要求从第一页顺序翻页，也能保证目标楼层马上可渲染。
-      List<Post> raw;
-      if (target != null && target > 1) {
-        raw = await ForumService.instance
-            .getPostsNear(widget.discussionId, target, limit: 40);
-      } else {
-        final page = await ForumService.instance
-            .getPosts(widget.discussionId, offset: 0);
-        raw = List<Post>.from(page.items);
-      }
-      if (!mounted) return;
-
-      raw.sort((a, b) => (a.number ?? 0).compareTo(b.number ?? 0));
-      final visible = raw.where((p) => !p.isHiddenPost).toList();
-      final firstN = visible.isNotEmpty ? (visible.first.number ?? 1) : 1;
-      final lastN =
-          visible.isNotEmpty ? (visible.last.number ?? total) : total;
-      setState(() {
-        _discussion = discussion;
-        _title = discussion.title.isNotEmpty ? discussion.title : _title;
-        // 过滤掉「已删除 / 未批准 / 空白残留」的楼层，避免显示已删除的评论。
-        _posts
-          ..clear()
-          ..addAll(visible);
-        _hasMoreBefore = firstN > 1;
-        _hasMoreAfter = total > 0 ? lastN < total : raw.length >= 20;
-        _loading = false;
-      });
-      _didInitialRestore = true;
-
-      if (target != null && target > 1) {
-        await _jumpToFloor(widget.discussionId, target);
-      }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = e.toString();
-        _loading = false;
-      });
+      final list = await ForumService.instance.getReactions();
+      if (mounted) setState(() => _reactions = list);
+    } catch (e, s) {
+      AppLogger.instance.swallow('discussion_page', '_loadReactions', e, s);
     }
   }
 
-  /// 向下加载更多楼层（以当前最后一楼为中心取下一页）。
-  Future<void> _loadMore() async {
-    if (_loading || _loadingMore || !_hasMoreAfter || _posts.isEmpty) return;
-    final last = _posts.last.number ?? 1;
-    final total = _totalFloors;
-    if (total > 0 && last >= total) {
-      setState(() => _hasMoreAfter = false);
-      return;
-    }
-    setState(() => _loadingMore = true);
+  Future<void> _loadTags() async {
     try {
-      final near = total > 0 ? (last + 20).clamp(1, total) : last + 20;
-      final items = await ForumService.instance
-          .getPostsNear(widget.discussionId, near, limit: 40);
-      if (!mounted) return;
-      final fresh = items
-          .where((p) => (p.number ?? 0) > last && !p.isHiddenPost)
-          .toList()
-        ..sort((a, b) => (a.number ?? 0).compareTo(b.number ?? 0));
-      final newLast = fresh.isNotEmpty ? (fresh.last.number ?? last) : last;
-      setState(() {
-        _posts.addAll(fresh);
-        _hasMoreAfter =
-            fresh.isNotEmpty && (total > 0 ? newLast < total : true);
-        _loadingMore = false;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _loadingMore = false);
-    }
-  }
-
-  /// 向上加载更早的楼层（从中间楼层恢复阅读进度后补全前文）。
-  Future<void> _loadEarlier() async {
-    if (_loading || _loadingEarlier || !_hasMoreBefore || _posts.isEmpty) {
-      return;
-    }
-    final first = _posts.first.number ?? 1;
-    if (first <= 1) {
-      if (mounted) setState(() => _hasMoreBefore = false);
-      return;
-    }
-    setState(() => _loadingEarlier = true);
-    try {
-      final near = (first - 20).clamp(1, first - 1);
-      final items = await ForumService.instance
-          .getPostsNear(widget.discussionId, near, limit: 40);
-      if (!mounted) return;
-      final fresh = items
-          .where((p) => (p.number ?? 0) < first && !p.isHiddenPost)
-          .toList()
-        ..sort((a, b) => (a.number ?? 0).compareTo(b.number ?? 0));
-      final oldFirstKey = _keys[first];
-      final beforeMax =
-          _scroll.hasClients ? _scroll.position.maxScrollExtent : 0.0;
-      final beforePixels = _scroll.hasClients ? _scroll.position.pixels : 0.0;
-      final newFirst = fresh.isNotEmpty ? (fresh.first.number ?? first) : first;
-      setState(() {
-        _posts.insertAll(0, fresh);
-        _hasMoreBefore = fresh.isNotEmpty && newFirst > 1;
-        _loadingEarlier = false;
-      });
-      // 插入到列表顶部后，保持原来正在看的楼层停留在视口内。
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !_scroll.hasClients || fresh.isEmpty) return;
-        final ctx = oldFirstKey?.currentContext;
-        final box = ctx?.findRenderObject() as RenderBox?;
-        if (box != null) {
-          final dy = box.localToGlobal(Offset.zero).dy;
-          final delta = dy - 100;
-          if (delta.abs() > 1) {
-            final target = (_scroll.position.pixels + delta)
-                .clamp(0.0, _scroll.position.maxScrollExtent);
-            _scroll.jumpTo(target);
-          }
-        } else {
-          final delta = _scroll.position.maxScrollExtent - beforeMax;
-          if (delta > 0) {
-            _scroll.jumpTo((beforePixels + delta)
-                .clamp(0.0, _scroll.position.maxScrollExtent));
-          }
-        }
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _loadingEarlier = false);
-    }
-  }
-
-  bool _hasFloor(int number) => _posts.any((p) => p.number == number);
-
-  /// 楼层引用跳转。
-  Future<void> _jumpToFloor(String discussionId, int number) async {
-    if (discussionId != widget.discussionId) {
-      // 跳转到其它帖子的楼层：打开新帖子并定位到该楼层。
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => DiscussionPage(
-            discussionId: discussionId,
-            initialPostNumber: number > 0 ? number : null,
-          ),
-        ),
-      );
-      return;
-    }
-    if (number <= 0) return;
-
-    await _ensureFloorLoaded(number);
-    if (!_hasFloor(number) || !mounted) return;
-
-    setState(() => _highlightFloor = number);
-    await _scrollToPost(number);
-
-    // 2.5 秒后取消高亮。
-    Future.delayed(const Duration(milliseconds: 2500), () {
-      if (mounted && _highlightFloor == number) {
-        setState(() => _highlightFloor = null);
-      }
-    });
-  }
-
-  /// 滚动定位到指定楼层。
-  ///
-  /// ListView 只会构建视口附近的项，目标楼层即使数据已加载也可能还没有
-  /// 对应的 RenderObject。这里采用「等布局 → 逐屏逼近 → ensureVisible」
-  /// 的方式，直到目标楼层真正出现在屏幕上。
-  Future<void> _scrollToPost(int number, {bool instant = true}) async {
-    for (var attempt = 0; attempt < 24; attempt++) {
-      await WidgetsBinding.instance.endOfFrame;
-      if (!mounted) return;
-
-      final ctx = _keys[number]?.currentContext;
-      if (ctx != null) {
-        await Scrollable.ensureVisible(
-          ctx,
-          duration: instant ? Duration.zero : const Duration(milliseconds: 300),
-          curve: Curves.easeInOut,
-          alignment: 0.08,
-        );
-        return;
-      }
-
-      if (!_scroll.hasClients) {
-        await Future<void>.delayed(const Duration(milliseconds: 16));
-        continue;
-      }
-      final pos = _scroll.position;
-
-      int? minN;
-      int? maxN;
-      for (final n in _keys.keys) {
-        if (_keys[n]?.currentContext == null) continue;
-        if (minN == null || n < minN) minN = n;
-        if (maxN == null || n > maxN) maxN = n;
-      }
-
-      double target;
-      if (maxN != null && number > maxN) {
-        target = pos.pixels + pos.viewportDimension * 0.85;
-      } else if (minN != null && number < minN) {
-        target = pos.pixels - pos.viewportDimension * 0.85;
-      } else {
-        final avg = _posts.isEmpty
-            ? 220.0
-            : (pos.maxScrollExtent / _posts.length).clamp(60.0, 900.0);
-        target = pos.pixels + (number - (minN ?? number)) * avg;
-      }
-      target = target.clamp(0.0, pos.maxScrollExtent);
-      if ((target - pos.pixels).abs() < 1) {
-        await Future<void>.delayed(const Duration(milliseconds: 16));
-        continue;
-      }
-      _scroll.jumpTo(target);
-    }
-  }
-
-  /// 补载目标楼层（先向后、再向前），直到数据到位。
-  Future<void> _ensureFloorLoaded(int number) async {
-    if (_hasFloor(number)) return;
-
-    // 目标离当前段很远（快速跳转 / 引用跳转）：直接以目标为中心重建
-    // 楼层段，避免从上往下逐页请求几十次。
-    final lastLoaded = _posts.isNotEmpty ? (_posts.last.number ?? 0) : 0;
-    if (number > lastLoaded + 40) {
-      try {
-        final raw = await ForumService.instance
-            .getPostsNear(widget.discussionId, number, limit: 40);
-        if (!mounted) return;
-        raw.sort((a, b) => (a.number ?? 0).compareTo(b.number ?? 0));
-        final visible = raw.where((p) => !p.isHiddenPost).toList();
-        if (visible.isEmpty) return;
-        final total = _totalFloors;
-        setState(() {
-          _posts
-            ..clear()
-            ..addAll(visible);
-          _hasMoreBefore = (visible.first.number ?? 1) > 1;
-          _hasMoreAfter =
-              total > 0 ? (visible.last.number ?? total) < total : true;
-        });
-        await WidgetsBinding.instance.endOfFrame;
-      } catch (_) {
-        // 失败时回退到顺序加载。
-      }
-      if (_hasFloor(number)) return;
-    }
-
-    var guard = 0;
-    while (!_hasFloor(number) && _hasMoreAfter && guard < 80) {
-      await _loadMore();
-      guard++;
-    }
-    guard = 0;
-    while (!_hasFloor(number) && _hasMoreBefore && guard < 80) {
-      await _loadEarlier();
-      guard++;
+      await ForumService.instance.getTags();
+      if (mounted) setState(() {});
+    } catch (e, s) {
+      AppLogger.instance.swallow('discussion_page', '_loadTags', e, s);
     }
   }
 
   void _copyLink({int? postNumber}) {
-    final base = AppConfig.baseUrl;
+    const base = AppConfig.baseUrl;
     final url = postNumber == null
         ? '$base/d/${widget.discussionId}'
         : '$base/d/${widget.discussionId}/$postNumber';
@@ -460,33 +749,19 @@ class _DiscussionPageState extends State<DiscussionPage> {
     );
   }
 
-  /// 用外部浏览器打开当前帖子。
   Future<void> _openInBrowser() async {
     final uri = Uri.tryParse('${AppConfig.baseUrl}/d/${widget.discussionId}');
     if (uri == null) return;
     try {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('discussion_page', '_openInBrowser', e, s);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('无法打开浏览器')),
         );
       }
     }
-  }
-
-  int get _totalFloors {
-    final d = _discussion;
-    if (d != null && d.lastPostNumber > 0) return d.lastPostNumber;
-    if (_posts.isEmpty) return 0;
-    return _posts.last.number ?? _posts.length;
-  }
-
-  Post? _postForFloor(int floor) {
-    for (final p in _posts) {
-      if (p.number == floor) return p;
-    }
-    return null;
   }
 
   String _yearMonth(String? iso) {
@@ -496,80 +771,24 @@ class _DiscussionPageState extends State<DiscussionPage> {
     return '${t.year}年${t.month}月';
   }
 
-  Future<void> _jumpToEarliest() async {
-    // 若当前处于中间的楼层段，先重建为从第一页开始。
-    if (_posts.isNotEmpty && (_posts.first.number ?? 1) > 1) {
-      try {
-        final page = await ForumService.instance
-            .getPosts(widget.discussionId, offset: 0);
-        if (!mounted) return;
-        final visible = page.items.where((p) => !p.isHiddenPost).toList();
-        final total = _totalFloors;
-        setState(() {
-          _posts
-            ..clear()
-            ..addAll(visible);
-          _hasMoreBefore = false;
-          _hasMoreAfter = visible.isNotEmpty
-              ? (visible.last.number ?? total) < total
-              : false;
-        });
-        await WidgetsBinding.instance.endOfFrame;
-      } catch (_) {
-        // 失败时退化为滚到当前段顶部。
-      }
-    }
-    if (!mounted) return;
-    if (_scroll.hasClients) {
-      await _scroll.animateTo(
-        0,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeOut,
-      );
-    }
-  }
-
-  Future<void> _jumpToLatest() async {
-    // 补齐剩余楼层后再定位到底部。
-    var guard = 0;
-    while (_hasMoreAfter && !_loadingMore && guard < 100) {
-      await _loadMore();
-      guard++;
-    }
-    if (!mounted) return;
-    await WidgetsBinding.instance.endOfFrame;
-    if (!mounted || !_scroll.hasClients) return;
-    _scroll.animateTo(
-      _scroll.position.maxScrollExtent,
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeOut,
-    );
-  }
-
-  /// 快速跳转面板：最早内容 / 可拖动时间轴（x/y 条 + 日期）/ 最新回复。
   void _showQuickJump() {
     final total = _totalFloors;
     if (total <= 0) return;
     final initialFloor = _currentFloor > 0 ? _currentFloor.clamp(1, total) : 1;
-
     showModalBottomSheet<void>(
       context: context,
       builder: (_) => _QuickJumpSheet(
         total: total,
         initialFloor: initialFloor,
         yearMonthFor: (floor) => _yearMonth(_postForFloor(floor)?.createdAt),
-        onJump: (floor) async {
-          await _ensureFloorLoaded(floor);
-          await _scrollToPost(floor, instant: true);
-        },
-        onEarliest: _jumpToEarliest,
-        onLatest: _jumpToLatest,
+        onJump: (floor) => _jumpTo(floor),
+        onEarliest: () => _jumpTo(1),
+        onLatest: () => _jumpTo(total),
       ),
     );
   }
 
   Future<void> _openUser(String username) async {
-    // 优先解析为本地用户主页，失败则浏览器打开论坛主页。
     final user = await ForumService.instance.getUserByUsername(username);
     if (!mounted) return;
     if (user != null && user.id.isNotEmpty) {
@@ -578,52 +797,311 @@ class _DiscussionPageState extends State<DiscussionPage> {
       );
       return;
     }
-    final uri = Uri.tryParse('${AppConfig.baseUrl}/u/$username');
-    if (uri != null) {
-      try {
-        await launchUrl(uri, mode: LaunchMode.externalApplication);
-      } catch (_) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('无法打开用户：$username')),
-          );
-        }
-      }
-    }
+    // 查不到用户时**不要**丢给外部浏览器。
+    //
+    // 这里原本是 launchUrl(externalApplication)，接口失败（限流、离线、
+    // 用户名带编码）就会把人从帖子里踢到浏览器，看着就像「点 @ 跳浏览器」。
+    // 站内用户打不开就在原地说明，别换应用。
+    AppLogger.instance.w(
+      'discussion_page',
+      '用户主页打开失败',
+      detail: 'username=$username',
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('打不开用户主页：$username')),
+    );
   }
 
-  void _openReply({Post? quote}) {
+  /// 查一次草稿状态，决定是否显示草稿条。
+  Future<void> _refreshDraftPreview() async {
+    final has = await DraftStore.hasReplyDraft(widget.discussionId);
+    if (!mounted || has == _hasReplyDraft) return;
+    setState(() => _hasReplyDraft = has);
+  }
+
+  /// 长按草稿条：确认后删除。
+  Future<void> _confirmDeleteDraft() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除草稿？'),
+        content: const Text('删掉后这条回复就没法恢复了。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('删除', style: TextStyle(color: Color(0xFFE53935))),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await DraftStore.clearReplyDraft(widget.discussionId);
+    if (!mounted) return;
+    setState(() => _hasReplyDraft = false);
+  }
+
+  void _openReply({Post? quote, String? selectedQuote}) {
     String? quoteContent;
     String? quoteAuthor;
     String? quotePostId;
     if (quote != null) {
-      quoteContent = stripHtml(quote.contentHtml);
-      quoteAuthor = quote.author?.username;
+      // 只有「选中一段文字再点引用」才把那段原文带过去。
+      // 普通点回复不带引用内容：回复框里已经显示被回复的是哪一层，
+      // 再抄一遍原文是重复信息，还把正文顶得很长。
+      quoteContent = selectedQuote;
+      // 提及必须用显示名：`@"显示名"#p{id}`。
+      final author = quote.author;
+      quoteAuthor = (author == null || author.displayName.isEmpty)
+          ? author?.username
+          : author.displayName;
       quotePostId = quote.id;
     }
     Navigator.of(context)
         .push(MaterialPageRoute(
-          builder: (_) => ReplyPage(
-            discussionId: widget.discussionId,
-            discussionTitle: _title,
-            quoteContent: quoteContent,
-            quoteAuthor: quoteAuthor,
-            postId: quotePostId,
-          ),
-        ))
-        .then((_) => _load());
+      builder: (_) => ReplyPage(
+        discussionId: widget.discussionId,
+        quoteContent: quoteContent,
+        quoteAuthor: quoteAuthor,
+        postId: quotePostId,
+      ),
+    ))
+        .then((_) {
+      _refresh();
+      // 回来时草稿可能已经被发出去或又改过，草稿条要跟着变。
+      _refreshDraftPreview();
+    });
   }
 
   void _replacePost(Post updated) {
-    final idx = _posts.indexWhere((p) => p.id == updated.id);
-    if (idx >= 0 && mounted) {
-      setState(() => _posts[idx] = updated);
+    final n = updated.number;
+    if (n == null || !mounted) return;
+    setState(() => _byNumber[n] = updated);
+  }
+
+  void _openEditHistory(Post post) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => EditHistoryPage(
+          postId: post.id,
+          postNumber: post.number,
+          authorName: post.author?.displayName,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openEdit(Post post) async {
+    if (!_loggedIn) return _requireLogin();
+    if (post.rawContent == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('没有取到原文，请到网页端编辑这条回复')),
+      );
+      return;
+    }
+    final updated = await Navigator.of(context).push<Post>(
+      MaterialPageRoute<Post>(
+        builder: (_) => ReplyPage(
+          discussionId: widget.discussionId,
+          editingPost: post,
+        ),
+      ),
+    );
+    if (!mounted || updated == null) return;
+    setState(() {
+      final n = updated.number ?? post.number;
+      if (n != null) _byNumber[n] = updated;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('修改已保存'), duration: Duration(seconds: 2)),
+    );
+  }
+
+  Future<void> _reportPost(Post post) async {
+    if (!_loggedIn) return _requireLogin();
+    final result = await showDialog<Map<String, String?>>(
+      context: context,
+      builder: (ctx) => FlagDialog(postNumber: post.number ?? 0),
+    );
+    if (result == null || !mounted) return;
+    try {
+      await ForumService.instance.flagPost(
+        post.id,
+        reason: result['reason'],
+        reasonDetail: result['detail'],
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('已提交举报，感谢反馈')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('举报失败：$e')),
+      );
+    }
+  }
+
+  Future<void> _setSubscription(String? value) async {
+    if (!_loggedIn) return _requireLogin();
+    if (_savingSubscription) return;
+    setState(() => _savingSubscription = true);
+    try {
+      final updated = await ForumService.instance
+          .setDiscussionSubscription(widget.discussionId, value);
+      if (!mounted) return;
+      // 只更新关注状态：PATCH 返回体不含 tags 等关系，整个替换会冲掉页头。
+      setState(() => _subscription = updated.subscription);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('关注方式已更新：${_subscriptionLabel(_subscription)}'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('设置失败：$e')),
+      );
+    } finally {
+      if (mounted) setState(() => _savingSubscription = false);
+    }
+  }
+
+  String _subscriptionLabel(String? v) {
+    if (v == 'follow') return '关注';
+    if (v == 'ignore') return '忽略';
+    return '不关注';
+  }
+
+  Widget _subscriptionAction(ColorScheme scheme) {
+    final v = _subscription;
+    final icon = v == 'follow'
+        ? Icons.star
+        : (v == 'ignore' ? Icons.visibility_off_outlined : Icons.star_border);
+    return PopupMenuButton<String>(
+      icon: Icon(icon),
+      tooltip: '关注设置：${_subscriptionLabel(v)}',
+      onSelected: (choice) =>
+          _setSubscription(choice == 'none' ? null : choice),
+      itemBuilder: (_) => [
+        _subscriptionItem('none', Icons.star_border, '不关注', '仅在被提及时通知我', v),
+        _subscriptionItem('follow', Icons.star, '关注', '有新回复时通知我', v),
+        _subscriptionItem(
+            'ignore', Icons.visibility_off_outlined, '忽略', '不再收到该主题的通知', v),
+      ],
+    );
+  }
+
+  PopupMenuItem<String> _subscriptionItem(
+    String value,
+    IconData icon,
+    String label,
+    String hint,
+    String? current,
+  ) {
+    final selected = (value == 'none' ? null : value) == current;
+    return PopupMenuItem<String>(
+      value: value,
+      child: Row(
+        children: [
+          Icon(icon,
+              size: 19,
+              color: selected ? Theme.of(context).colorScheme.primary : null),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(label,
+                    style: TextStyle(
+                        fontWeight:
+                            selected ? FontWeight.w700 : FontWeight.w500)),
+                Text(hint,
+                    style: const TextStyle(fontSize: 11, color: Colors.grey)),
+              ],
+            ),
+          ),
+          if (selected)
+            Icon(Icons.check,
+                size: 16, color: Theme.of(context).colorScheme.primary),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _confirmDelete(Post post) async {
+    if (!_loggedIn) return _requireLogin();
+    if (_pendingDelete.contains(post.id)) return;
+    final number = post.number ?? 0;
+    final isFirst = number <= 1;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(isFirst ? '删除主题？' : '删除这条回复？'),
+        content: Text(
+          isFirst
+              ? '这是主题的首帖，删除后整个主题（含全部回复）都会消失，且无法在 App 内恢复。'
+              : '删除后该回复将从帖子中移除。管理员仍可在后台恢复。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: TextButton.styleFrom(
+              primary: Theme.of(ctx).colorScheme.error,
+            ),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+
+    setState(() => _pendingDelete.add(post.id));
+    try {
+      await ForumService.instance.deletePost(post.id);
+      if (!mounted) return;
+      if (isFirst) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('主题已删除')),
+        );
+        Navigator.of(context).pop();
+        return;
+      }
+      setState(() {
+        _byNumber.remove(number);
+        _keys.remove(number);
+        _order = null;
+        _recomputeBounds();
+        if (_anchor == number && _byNumber.isNotEmpty) _anchor = _minNumber;
+      });
+      await _resetScrollToAnchor(showHeader: _anchor <= 1);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('回复已删除')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString())),
+      );
+    } finally {
+      if (mounted) setState(() => _pendingDelete.remove(post.id));
     }
   }
 
   bool get _loggedIn => context.read<AuthState>().isLoggedIn;
 
-  /// 当前登录用户是否为该帖作者（自己的回复不显示表情按钮）。
   bool _isOwnPost(Post post) {
     final uid = context.read<AuthState>().userId;
     return uid != null && uid.isNotEmpty && post.author?.id == uid;
@@ -684,12 +1162,10 @@ class _DiscussionPageState extends State<DiscussionPage> {
     return null;
   }
 
-  /// reaction id -> Emoji，供楼层底部的表情按钮展示所有人的回应。
   Map<String, String> get _reactionEmojiMap => {
         for (final r in _reactions) r.id: r.emoji,
       };
 
-  /// 弹出表情选择面板（排除会转换为赞/踩的 thumbsup/thumbsdown）。
   void _showReactions(Post post) {
     final options = _reactions
         .where(
@@ -768,11 +1244,6 @@ class _DiscussionPageState extends State<DiscussionPage> {
           color: selected
               ? Theme.of(context).colorScheme.primary.withOpacity(0.12)
               : Colors.transparent,
-          border: Border.all(
-            color: selected
-                ? Theme.of(context).colorScheme.primary
-                : Colors.transparent,
-          ),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -789,16 +1260,25 @@ class _DiscussionPageState extends State<DiscussionPage> {
     );
   }
 
+  // ---------------------------------------------------------------------
+  // 构建
+  // ---------------------------------------------------------------------
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-          _title.isEmpty ? '帖子' : _title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+        title: AnimatedOpacity(
+          opacity: _showAppBarTitle ? 1.0 : 0.0,
+          duration: const Duration(milliseconds: 180),
+          child: Text(
+            _title.isEmpty ? '帖子' : _title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
         ),
         actions: [
+          if (_loggedIn) _subscriptionAction(Theme.of(context).colorScheme),
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert),
             tooltip: '更多',
@@ -808,30 +1288,30 @@ class _DiscussionPageState extends State<DiscussionPage> {
               if (v == 'browser') _openInBrowser();
             },
             itemBuilder: (ctx) => [
-              PopupMenuItem(
+              PopupMenuItem<String>(
                 value: 'copy',
                 child: Row(
-                  children: const [
+                  children: [
                     Icon(Icons.link, size: 20),
                     SizedBox(width: 10),
                     Text('复制链接'),
                   ],
                 ),
               ),
-              PopupMenuItem(
+              PopupMenuItem<String>(
                 value: 'jump',
                 child: Row(
-                  children: const [
+                  children: [
                     Icon(Icons.swap_vert, size: 20),
                     SizedBox(width: 10),
                     Text('快速跳转'),
                   ],
                 ),
               ),
-              PopupMenuItem(
+              PopupMenuItem<String>(
                 value: 'browser',
                 child: Row(
-                  children: const [
+                  children: [
                     Icon(Icons.open_in_browser, size: 20),
                     SizedBox(width: 10),
                     Text('从浏览器打开'),
@@ -842,10 +1322,16 @@ class _DiscussionPageState extends State<DiscussionPage> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _openReply(),
-        icon: const Icon(Icons.reply),
-        label: const Text('回复'),
+      // 回复和草稿是同一个入口的两种状态，形变交给 DraftMorphFab。
+      floatingActionButton: DraftMorphFab(
+        hasDraft: _hasReplyDraft,
+        draftIcon: Icons.edit_note,
+        draftLabel: '回复草稿',
+        normalIcon: Icons.reply,
+        normalLabel: '回复',
+        isExtended: true,
+        onTap: () => _openReply(),
+        onLongPressDraft: _confirmDeleteDraft,
       ),
       body: _buildBody(),
     );
@@ -855,7 +1341,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (_error != null && _posts.isEmpty) {
+    if (_error != null && _byNumber.isEmpty) {
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -863,7 +1349,13 @@ class _DiscussionPageState extends State<DiscussionPage> {
             const Text('帖子加载失败'),
             const SizedBox(height: 12),
             ElevatedButton.icon(
-              onPressed: _load,
+              onPressed: () {
+                setState(() {
+                  _loading = true;
+                  _error = null;
+                });
+                _bootstrap();
+              },
               icon: const Icon(Icons.refresh),
               label: const Text('重试'),
             ),
@@ -871,86 +1363,173 @@ class _DiscussionPageState extends State<DiscussionPage> {
         ),
       );
     }
+    if (_byNumber.isEmpty) {
+      return const Center(child: Text('这里还没有回复'));
+    }
 
-    final leadingCount = 1 + (_hasMoreBefore ? 1 : 0);
-    return ListView.separated(
+    // 单 sliver 不能同时向两头生长，所以用两个 sliver 夹住中心锚点：
+    // 反向那个承载比锚点更早的楼层（越靠后离锚点越远 = 越靠上），
+    // 正向那个承载锚点及其之后的楼层。
+    final reverseCount = _anchor - _minNumber;
+    final forwardCount = _maxNumber - _anchor + 1;
+
+    return CustomScrollView(
       controller: _scroll,
-      padding: const EdgeInsets.only(bottom: 88),
-      itemCount: leadingCount + _posts.length + (_hasMoreAfter ? 1 : 0),
-      separatorBuilder: (_, __) => const Divider(height: 1),
-      itemBuilder: (context, i) {
-        if (i == 0) return _buildHeader();
-        if (_hasMoreBefore && i == 1) {
-          return _buildEarlierLoader();
-        }
-        final postIndex = i - leadingCount;
-        if (postIndex >= _posts.length) {
-          return const Padding(
-            padding: EdgeInsets.all(16),
-            child: Center(
-              child: SizedBox(
-                width: 22,
-                height: 22,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-            ),
-          );
-        }
-        final post = _posts[postIndex];
-        final number = post.number ?? (postIndex + 1);
-        if (!_keys.containsKey(number)) {
-          _keys[number] = GlobalKey();
-        }
-        return PostTile(
-          key: _keys[number],
-          post: post,
-          isHighlighted: _highlightFloor == number,
-          onImageTap: (urls, index) => Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => ImageViewerPage(urls: urls, initialIndex: index),
-            ),
+      // 中心锚点：偏移 0 时锚点楼层的顶部贴住视口顶部。
+      center: _centerKey,
+      cacheExtent: MediaQuery.of(context).size.height * 1.5,
+      slivers: [
+        // ---- 锚点之前（越往后越早）----
+        SliverList(
+          delegate: SliverChildBuilderDelegate(
+            (context, i) {
+              if (i == reverseCount) return _buildEarlierRow();
+              // 反向 sliver 的最远端就是整条列表的最顶端。只有真正加载到
+              // 第 1 楼之后，那里才是页头该在的位置；还没加载到就留零高度，
+              // 免得页头浮在「加载更早」上方冒充顶部。
+              if (i == reverseCount + 1) {
+                return _minNumber <= 1
+                    ? KeyedSubtree(
+                        key: const ValueKey('header'),
+                        child: _buildHeader(),
+                      )
+                    : const SizedBox.shrink(key: ValueKey('header-empty'));
+              }
+              return _buildFloor(_anchor - 1 - i);
+            },
+            childCount: reverseCount + 2,
           ),
-          onFloorLink: _jumpToFloor,
-          onUserLink: _openUser,
-          onAuthorTap: post.author == null
-              ? null
-              : () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                        builder: (_) => UserPage(user: post.author!)),
-                  ),
-          onReply: () => _openReply(quote: post),
-          onCopyLink: () => _copyLink(postNumber: number),
-          onVote: (up, down) => _onVote(post, upvote: up, downvote: down),
-          onReact: () => _showReactions(post),
-          currentReactionEmoji: _reactionEmoji(post.userReactionIdentifier),
-          reactionEmojis: _reactionEmojiMap,
-          isOwnPost: _isOwnPost(post),
-        );
-      },
+        ),
+        // ---- 锚点及之后 ----
+        SliverList(
+          key: _centerKey,
+          delegate: SliverChildBuilderDelegate(
+            (context, i) {
+              if (i == forwardCount) return _buildMoreRow();
+              return _buildFloor(_anchor + i);
+            },
+            childCount: forwardCount + 1,
+          ),
+        ),
+        // 底部留白：右下角那个「回复」悬浮按钮会盖住最后一楼，
+        // 给它让出高度，楼层内容才能完整滚到按钮上方。
+        SliverToBoxAdapter(
+          child: SizedBox(
+            height: 72 + MediaQuery.of(context).padding.bottom,
+          ),
+        ),
+      ],
     );
   }
 
-  /// 从中间楼层恢复阅读进度时，列表顶部的「加载更早回复」入口。
-  Widget _buildEarlierLoader() {
-    return InkWell(
-      onTap: _loadingEarlier ? null : _loadEarlier,
+  Widget _buildFloor(int number) {
+    final post = _byNumber[number];
+    // 该楼层尚未加载（例如中间有隐藏楼层留下的空档）：占位零高度，
+    // 不能凭空生成高度，否则锚点坐标会跟着漂。
+    if (post == null) return SizedBox.shrink(key: ValueKey('gap-$number'));
+    final key = _keys.putIfAbsent(number, () => GlobalKey());
+    final author = post.author;
+    return _KeepAlive(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 楼层之间加一条细分隔线。首层不加：它紧贴正文，加一条
+          // 会和下方标签栏挤在一起。
+          if (number > 1)
+            Divider(
+              height: 1,
+              thickness: 1,
+              color: Theme.of(context).colorScheme.onSurface.withOpacity(0.12),
+            ),
+          PostTile(
+            key: key,
+            post: post,
+            isHighlighted: _highlightFloor == number,
+            onImageTap: (urls, index) => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) =>
+                    ImageViewerPage(urls: urls, initialIndex: index),
+              ),
+            ),
+            onFloorLink: _jumpToFloor,
+            onUserLink: _openUser,
+            onAuthorTap: author == null
+                ? null
+                : () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => UserPage(user: author)),
+                    ),
+            onReply: () => _openReply(quote: post),
+            // 选中一段正文后点「引用」：把选中那段原文带进回复页。
+            onQuote: (selected) => _openReply(
+              quote: post,
+              selectedQuote: selected,
+            ),
+            onCopyLink: () => _copyLink(postNumber: number),
+            // 编辑记录：只按「是否编辑过」判断，与登录状态无关。
+            //
+            // 站点在未登录时会把 canViewEditHistory 恒下发为 false，用它当门槛
+            // 游客就永远看不到入口；而实测「编辑过一次」的楼层 revisionCount
+            // 就是 1（首个版本也占一条），旧口径 `> 1` 同样几乎不成立。
+            // 因此只要有编辑时间或存在版本记录就给出入口，权限交给页面内判定。
+            onEditHistory: (post.editedAt != null ||
+                    post.revisionCount > 0 ||
+                    post.canViewEditHistory)
+                ? () => _openEditHistory(post)
+                : null,
+            onEdit: post.canEdit == true ? () => _openEdit(post) : null,
+            onDelete:
+                post.canDelete == true ? () => _confirmDelete(post) : null,
+            onReport: post.canFlag ? () => _reportPost(post) : null,
+            onVote: (up, down) => _onVote(post, upvote: up, downvote: down),
+            onReact: () => _showReactions(post),
+            currentReactionEmoji: _reactionEmoji(post.userReactionIdentifier),
+            reactionEmojis: _reactionEmojiMap,
+            isOwnPost: _isOwnPost(post),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 反向 sliver 的尾端：更早内容的加载中提示 / 到位提示。
+  ///
+  /// 这个槽位永远存在，只是没有更早内容时高度为 0。槽位恒定才能保证
+  /// 楼层下标不随 `_hasMoreBefore` 变化而整体平移。
+  Widget _buildEarlierRow() {
+    if (!_hasMoreBefore) {
+      return const SizedBox.shrink(key: ValueKey('earlier-empty'));
+    }
+    return KeyedSubtree(
+      key: const ValueKey('earlier'),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 14),
         child: Center(
           child: _loadingEarlier
-              ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+              ? Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '正在加载更早的回复',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
                 )
               : Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(Icons.keyboard_double_arrow_up,
-                        size: 18,
-                        color: Theme.of(context).colorScheme.primary),
+                        size: 18, color: Theme.of(context).colorScheme.primary),
                     const SizedBox(width: 6),
-                    Text('加载更早的回复',
+                    Text('继续上滑加载更早回复',
                         style: TextStyle(
                             fontSize: 13,
                             color: Theme.of(context).colorScheme.primary)),
@@ -961,449 +1540,157 @@ class _DiscussionPageState extends State<DiscussionPage> {
     );
   }
 
+  Widget _buildMoreRow() {
+    if (!_hasMoreAfter) {
+      return const SizedBox.shrink(key: ValueKey('more-empty'));
+    }
+    return const KeyedSubtree(
+      key: ValueKey('more'),
+      child: Padding(
+        padding: EdgeInsets.all(16),
+        child: Center(
+          child: SizedBox(
+            width: 22,
+            height: 22,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildHeader() {
+    final scheme = Theme.of(context).colorScheme;
     final d = _discussion;
     final tags = d?.tags ?? const <Tag>[];
-    final firstPost = _posts.isNotEmpty && (_posts.first.number ?? 1) <= 1
-        ? _posts.first
-        : null;
+    final firstPost = _byNumber[1];
 
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            _title,
-            style: const TextStyle(
-                fontSize: 21, fontWeight: FontWeight.bold, height: 1.35),
-          ),
-          if (tags.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [for (final t in tags) TagChip(tag: t)],
-            ),
-          ],
-          if (firstPost != null) ...[
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                if (firstPost.author != null)
-                  UserAvatar(user: firstPost.author!, radius: 15),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        firstPost.author?.displayName ?? '',
-                        style: const TextStyle(
-                            fontSize: 14, fontWeight: FontWeight.w500),
+    final badges = <Widget>[];
+    if (d != null) {
+      // 三种置顶是三个层级，分别给徽标，不能合并成两种。
+      if (d.isStickiest) {
+        badges
+            .add(const _DetailBadge(text: '超级置顶', color: AppTokens.stickiest));
+      } else if (d.isSticky) {
+        badges.add(const _DetailBadge(text: '置顶', color: AppTokens.sticky));
+      } else if (d.isTagSticky) {
+        badges
+            .add(const _DetailBadge(text: '板块置顶', color: AppTokens.tagSticky));
+      }
+      if (d.hasBestAnswer) {
+        badges.add(const _DetailBadge(text: '✓ 已解决', color: AppTokens.solved));
+      }
+      if (d.isLocked) {
+        badges.add(const _DetailBadge(text: '已锁定', color: AppTokens.locked));
+      }
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.fromLTRB(16, 18, 16, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (badges.isNotEmpty || tags.isNotEmpty)
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    ...badges,
+                    for (final t in tags.take(2))
+                      TagChip(
+                        tag: t,
+                        compact: true,
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => TagDiscussionsPage(tag: t),
+                          ),
+                        ),
                       ),
-                      Text(
-                        formatDateTime(firstPost.createdAt),
-                        style:
-                            const TextStyle(fontSize: 12, color: Colors.grey),
-                      ),
-                    ],
-                  ),
+                  ],
                 ),
-              ],
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-/// 快速跳转面板（独立 StatefulWidget，保证拖动时滑块跟手、滚动不打架）。
-class _QuickJumpSheet extends StatefulWidget {
-  const _QuickJumpSheet({
-    required this.total,
-    required this.initialFloor,
-    required this.yearMonthFor,
-    required this.onJump,
-    required this.onEarliest,
-    required this.onLatest,
-  });
-
-  final int total;
-  final int initialFloor;
-  final String Function(int floor) yearMonthFor;
-  final void Function(int floor) onJump;
-  final VoidCallback onEarliest;
-  final VoidCallback onLatest;
-
-  @override
-  State<_QuickJumpSheet> createState() => _QuickJumpSheetState();
-}
-
-class _QuickJumpSheetState extends State<_QuickJumpSheet> {
-  late int _floor;
-
-  @override
-  void initState() {
-    super.initState();
-    _floor = widget.initialFloor;
-  }
-
-  /// 拖动过程中只更新显示，不触发滚动（避免楼层多时频繁跳转卡顿）。
-  void _onChanged(double v) {
-    final floor = v.round().clamp(1, widget.total);
-    if (floor != _floor) setState(() => _floor = floor);
-  }
-
-  /// 松手后才真正跳转。
-  void _onChangeEnd(double v) {
-    final floor = v.round().clamp(1, widget.total);
-    setState(() => _floor = floor);
-    widget.onJump(floor);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final month = widget.yearMonthFor(_floor);
-
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _option(Icons.keyboard_double_arrow_up, '最早内容', widget.onEarliest),
-            const SizedBox(height: 10),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                Text(
-                  '$_floor',
-                  style: TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.bold,
-                    color: scheme.primary,
-                  ),
+              const SizedBox(height: 12),
+              Text(
+                _title,
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                  height: 1.35,
+                  letterSpacing: -0.4,
+                  color: scheme.onSurface,
                 ),
-                Text(
-                  ' / ${widget.total} 条',
-                  style: const TextStyle(fontSize: 14, color: Colors.grey),
-                ),
-                const Spacer(),
-                if (month.isNotEmpty)
-                  Text(
-                    month,
-                    style: const TextStyle(fontSize: 13, color: Colors.grey),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 2),
-            if (widget.total > 1)
-              SliderTheme(
-                data: SliderTheme.of(context).copyWith(
-                  trackHeight: 4,
-                  thumbShape:
-                      const RoundSliderThumbShape(enabledThumbRadius: 10),
-                  overlayShape:
-                      const RoundSliderOverlayShape(overlayRadius: 20),
-                ),
-                child: Slider(
-                  value: _floor.toDouble().clamp(1, widget.total.toDouble()),
-                  min: 1,
-                  max: widget.total.toDouble(),
-                  // 楼层较少时给予精确刻度；较多时用连续滑块，拖动更顺滑。
-                  divisions: widget.total <= 200 ? widget.total - 1 : null,
-                  activeColor: scheme.primary,
-                  inactiveColor: scheme.onSurface.withOpacity(0.15),
-                  onChanged: _onChanged,
-                  onChangeEnd: _onChangeEnd,
-                ),
-              )
-            else
-              const SizedBox(height: 8),
-            const SizedBox(height: 2),
-            _option(Icons.keyboard_double_arrow_down, '最新回复', widget.onLatest),
-            const SizedBox(height: 4),
-            Text(
-              '拖动滑块选择楼层，松手后跳转',
-              style: TextStyle(
-                fontSize: 11,
-                color: scheme.onSurfaceVariant.withOpacity(0.7),
               ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _option(IconData icon, String label, VoidCallback onTap) {
-    return InkWell(
-      onTap: () {
-        Navigator.pop(context);
-        onTap();
-      },
-      borderRadius: BorderRadius.circular(8),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
-        child: Row(
-          children: [
-            Icon(icon, size: 22),
-            const SizedBox(width: 10),
-            Text(label, style: const TextStyle(fontSize: 15)),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// 单个楼层。
-class PostTile extends StatelessWidget {
-  const PostTile({
-    Key? key,
-    required this.post,
-    required this.isHighlighted,
-    required this.onImageTap,
-    required this.onFloorLink,
-    required this.onUserLink,
-    required this.onAuthorTap,
-    required this.onReply,
-    required this.onCopyLink,
-    required this.onVote,
-    required this.onReact,
-    this.currentReactionEmoji,
-    this.reactionEmojis = const {},
-    this.isOwnPost = false,
-  }) : super(key: key);
-
-  final Post post;
-  final bool isHighlighted;
-  final void Function(List<String>, int) onImageTap;
-  final void Function(String, int) onFloorLink;
-  final void Function(String) onUserLink;
-  final VoidCallback? onAuthorTap;
-  final VoidCallback onReply;
-  final VoidCallback onCopyLink;
-  final void Function(bool upvote, bool downvote) onVote;
-  final VoidCallback onReact;
-
-  /// 当前用户所选表情的 Emoji（用于在按钮上显示）。
-  final String? currentReactionEmoji;
-
-  /// reaction id -> Emoji 映射，用于展示该楼层收到的全部表情。
-  final Map<String, String> reactionEmojis;
-
-  /// 是否为当前登录用户自己的楼层（自己的回复不显示表情按钮）。
-  final bool isOwnPost;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final number = post.number ?? 0;
-
-    return Container(
-      color: isHighlighted ? scheme.primary.withOpacity(0.10) : null,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      child: post.isEvent
-          ? _buildEventTile(context, scheme, number)
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+              if (firstPost != null) ...[
+                const SizedBox(height: 14),
                 Row(
                   children: [
-                    if (post.author != null) ...[
-                      InkWell(
-                        onTap: onAuthorTap,
-                        borderRadius: BorderRadius.circular(999),
-                        child: UserAvatar(user: post.author!, radius: 16),
-                      ),
-                      const SizedBox(width: 10),
-                    ],
+                    if (firstPost.author != null)
+                      UserAvatar(user: firstPost.author!, radius: 15),
+                    const SizedBox(width: 9),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          InkWell(
-                            onTap: onAuthorTap,
-                            child: Text(
-                              post.author?.displayName ?? '未知用户',
-                              style: const TextStyle(
-                                  fontSize: 14, fontWeight: FontWeight.w600),
-                            ),
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  firstPost.author?.displayName ?? '',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: scheme.onSurface,
+                                  ),
+                                ),
+                              ),
+                              if (firstPost.author?.isAdmin ?? false) ...[
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 5, vertical: 1),
+                                  decoration: BoxDecoration(
+                                    color: AppTokens.orange.withOpacity(0.14),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: const Text('LV. ADMIN',
+                                      style: TextStyle(
+                                          fontSize: 8.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppTokens.orange)),
+                                ),
+                              ],
+                            ],
                           ),
+                          const SizedBox(height: 2),
                           Text(
-                            '${formatDateTime(post.createdAt)}${post.editedAt != null ? ' · 已编辑' : ''}',
-                            style: const TextStyle(
-                                fontSize: 12, color: Colors.grey),
+                            formatDateTime(firstPost.createdAt),
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                color:
+                                    scheme.onSurfaceVariant.withOpacity(0.75)),
                           ),
                         ],
-                      ),
-                    ),
-                    Text(
-                      '#$number',
-                      style: TextStyle(
-                          fontSize: 13, color: scheme.onSurfaceVariant),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                HtmlContent(
-                  html: post.contentHtml,
-                  onImageTap: onImageTap,
-                  onFloorLink: onFloorLink,
-                  onUserLink: onUserLink,
-                ),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 2,
-                  runSpacing: 2,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    _voteButton(context, up: true),
-                    _voteButton(context, up: false),
-                    // 自己的回复不显示表情按钮（不能给自己加表情）。
-                    if (!isOwnPost) _reactButton(context),
-                    TextButton.icon(
-                      onPressed: onReply,
-                      icon: const Icon(Icons.reply, size: 16),
-                      label: const Text('回复'),
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                      ),
-                    ),
-                    TextButton.icon(
-                      onPressed: onCopyLink,
-                      icon: const Icon(Icons.link, size: 16),
-                      label: const Text('复制'),
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
                       ),
                     ),
                   ],
                 ),
               ],
-            ),
-    );
-  }
-
-  /// 系统事件帖子（改标签 / 置顶 / 锁定 / 改标题等）的可读卡片。
-  Widget _buildEventTile(BuildContext context, ColorScheme scheme, int number) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Container(
-          width: 32,
-          height: 32,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: scheme.primary.withOpacity(0.12),
-          ),
-          child: Icon(_eventIcon(), size: 18, color: scheme.primary),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                post.eventDescription,
-                style: const TextStyle(fontSize: 14, height: 1.4),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                formatDateTime(post.createdAt),
-                style: const TextStyle(fontSize: 12, color: Colors.grey),
-              ),
             ],
           ),
         ),
-        Text(
-          '#$number',
-          style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+        // 页头和第 1 楼之间也要有分隔线：楼层之间的线从第 2 楼起，
+        // 没有这一条的话标题区会直接贴着首条回复。
+        Divider(
+          height: 1,
+          thickness: 1,
+          color: scheme.onSurface.withOpacity(0.12),
         ),
       ],
-    );
-  }
-
-  IconData _eventIcon() {
-    switch (post.contentType) {
-      case 'discussionTagged':
-        return Icons.label_outline;
-      case 'discussionStickied':
-      case 'discussionSuperStickied':
-        return Icons.push_pin_outlined;
-      case 'discussionRenamed':
-        return Icons.edit_outlined;
-      case 'discussionLocked':
-        return Icons.lock_outline;
-      default:
-        return Icons.info_outline;
-    }
-  }
-
-  Widget _voteButton(BuildContext context, {required bool up}) {
-    final scheme = Theme.of(context).colorScheme;
-    final selected = up ? post.hasUpvoted : post.hasDownvoted;
-    final color = up ? scheme.primary : Colors.redAccent;
-    final icon = up
-        ? (selected ? Icons.thumb_up_alt : Icons.thumb_up_alt_outlined)
-        : (selected ? Icons.thumb_down_alt : Icons.thumb_down_alt_outlined);
-    final label = up ? (post.votes > 0 ? '${post.votes}' : '赞') : '踩';
-    return TextButton.icon(
-      onPressed: post.canVote
-          ? () => up
-              ? onVote(!post.hasUpvoted, false)
-              : onVote(false, !post.hasDownvoted)
-          : null,
-      icon: Icon(icon, size: 16, color: selected ? color : null),
-      label: Text(label),
-      style: TextButton.styleFrom(
-        primary: selected ? color : scheme.onSurfaceVariant,
-        visualDensity: VisualDensity.compact,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-      ),
-    );
-  }
-
-  Widget _reactButton(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-
-    // 汇总该楼层收到的全部表情（含他人），按数量从多到少展示。
-    final entries = post.reactionCounts.entries
-        .where((e) => e.value > 0)
-        .toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
-    final hasAny = entries.isNotEmpty;
-
-    // 自己的楼层且没有任何表情时不显示按钮（不能给自己加表情）。
-    if (isOwnPost && !hasAny) return const SizedBox.shrink();
-
-    final ownReacted = post.userReactionIdentifier != null;
-    final preview = entries.take(3).map((e) {
-      final emoji = reactionEmojis[e.key] ?? '😀';
-      return e.value > 1 ? '$emoji ${e.value}' : emoji;
-    }).join('  ');
-
-    return TextButton.icon(
-      // 自己的楼层只读展示别人给的表情，不能继续添加。
-      onPressed: (isOwnPost || !post.canReact) ? null : onReact,
-      icon: Icon(
-        ownReacted ? Icons.emoji_emotions : Icons.emoji_emotions_outlined,
-        size: 16,
-        color: (ownReacted || hasAny) ? scheme.primary : null,
-      ),
-      label: Text(hasAny ? preview : '表情'),
-      style: TextButton.styleFrom(
-        primary: (ownReacted || hasAny) ? scheme.primary : scheme.onSurfaceVariant,
-        visualDensity: VisualDensity.compact,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-      ),
     );
   }
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import '../logger.dart';
 
 /// 通过 Android 原生 CookieManager 读取 WebView Cookie。
 ///
@@ -14,7 +15,8 @@ class CookieService {
     try {
       final result = await _channel.invokeMethod<String>('getCookies', {'url': url});
       return result ?? '';
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('cookie_service', 'unknown', e, s);
       return '';
     }
   }
@@ -23,7 +25,8 @@ class CookieService {
   static Future<void> clearCookies() async {
     try {
       await _channel.invokeMethod('clearCookies');
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('cookie_service', 'unknown', e, s);
       // 忽略
     }
   }

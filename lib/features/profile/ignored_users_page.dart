@@ -5,6 +5,7 @@ import '../../core/models.dart';
 import '../../core/services/app_state.dart';
 import '../../core/services/forum_service.dart';
 import '../../widgets/user_avatar.dart';
+import '../../core/logger.dart';
 
 /// 我的屏蔽列表：查看已屏蔽用户并取消屏蔽（fof/ignore-users）。
 class IgnoredUsersPage extends StatefulWidget {
@@ -78,7 +79,8 @@ class _IgnoredUsersPageState extends State<IgnoredUsersPage> {
         _hasMore = result.hasMore;
         _loadingMore = false;
       });
-    } catch (_) {
+    } catch (e, s) {
+      AppLogger.instance.swallow('ignored_users_page', '_loadMore', e, s);
       if (!mounted) return;
       setState(() => _loadingMore = false);
     }
