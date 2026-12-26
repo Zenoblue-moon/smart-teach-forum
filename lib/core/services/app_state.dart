@@ -38,6 +38,11 @@ class AuthState extends ChangeNotifier {
     // 「旧 Cookie + 新 Token」的错配组合，所有写操作都会 csrf_token_mismatch。
     ApiClient.instance.onSessionRefreshed = _persistRefreshedSession;
     final prefs = await SharedPreferences.getInstance();
+    // 旧版本没有记录登录来源，不能把旧域名的凭据带到新站。
+    if (prefs.getString(AppConfig.kAuthOrigin) != AppConfig.baseUrl) {
+      await _clearSavedLogin(prefs);
+      await prefs.setString(AppConfig.kAuthOrigin, AppConfig.baseUrl);
+    }
     _token = prefs.getString(AppConfig.kToken);
     _userId = prefs.getString(AppConfig.kUserId);
     _username = prefs.getString(AppConfig.kUsername);
@@ -45,8 +50,8 @@ class AuthState extends ChangeNotifier {
     _avatarUrl = prefs.getString(AppConfig.kAvatarUrl);
     _sessionCookie = prefs.getString(AppConfig.kSessionCookie);
     final csrf = prefs.getString(AppConfig.kCsrfToken);
-    _ignoredUserIds = (prefs.getStringList(AppConfig.kIgnoredUserIds) ?? [])
-        .toSet();
+    _ignoredUserIds =
+        (prefs.getStringList(AppConfig.kIgnoredUserIds) ?? []).toSet();
     ApiClient.instance.setToken(_token);
     ApiClient.instance.setSession(_sessionCookie, csrf);
     notifyListeners();
@@ -131,6 +136,16 @@ class AuthState extends ChangeNotifier {
     }
   }
 
+  Future<void> _clearSavedLogin(SharedPreferences prefs) async {
+    await prefs.remove(AppConfig.kToken);
+    await prefs.remove(AppConfig.kUserId);
+    await prefs.remove(AppConfig.kUsername);
+    await prefs.remove(AppConfig.kDisplayName);
+    await prefs.remove(AppConfig.kAvatarUrl);
+    await prefs.remove(AppConfig.kSessionCookie);
+    await prefs.remove(AppConfig.kCsrfToken);
+  }
+
   Future<void> logout() async {
     ApiClient.instance.logout();
     _token = null;
@@ -140,13 +155,7 @@ class AuthState extends ChangeNotifier {
     _avatarUrl = null;
     _sessionCookie = null;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(AppConfig.kToken);
-    await prefs.remove(AppConfig.kUserId);
-    await prefs.remove(AppConfig.kUsername);
-    await prefs.remove(AppConfig.kDisplayName);
-    await prefs.remove(AppConfig.kAvatarUrl);
-    await prefs.remove(AppConfig.kSessionCookie);
-    await prefs.remove(AppConfig.kCsrfToken);
+    await _clearSavedLogin(prefs);
     await prefs.remove(AppConfig.kIgnoredUserIds);
     _ignoredUserIds = {};
     notifyListeners();
@@ -189,6 +198,7 @@ class SettingsState extends ChangeNotifier {
   int _themePresetIndex = 0;
   bool _dynamicColor = true;
   bool _toolbarLabels = true;
+  bool _bottomNavIconOnly = false;
   PageTransitionType _pageTransition = PageTransitionType.fadeUpwards;
   bool _haptics = true;
   HapticsLevel _hapticsLevel = HapticsLevel.medium;
@@ -197,6 +207,13 @@ class SettingsState extends ChangeNotifier {
   CardTagPosition _cardTagPosition = CardTagPosition.bottomRight;
   bool _showCardExcerpt = true;
   bool _showCheckinBanner = true;
+  bool _devMode = false;
+  bool _testDataMode = false;
+  bool _onboardingComplete = false;
+  String _aiApiKey = '';
+  String _aiBaseUrl = AppConfig.defaultAiBaseUrl;
+  String _aiModel = AppConfig.defaultAiModel;
+  bool _aiStream = true;
   List<String> _recentSearches = [];
 
   ThemeMode get themeMode => _themeMode;
@@ -209,6 +226,9 @@ class SettingsState extends ChangeNotifier {
 
   /// 工具栏图标下方是否显示功能名（标题、粗体…）。
   bool get toolbarLabels => _toolbarLabels;
+
+  /// 底栏是否使用无字模式（只显示图标，不显示文字）。
+  bool get bottomNavIconOnly => _bottomNavIconOnly;
   PageTransitionType get pageTransition => _pageTransition;
   bool get hapticsEnabled => _haptics;
   HapticsLevel get hapticsLevel => _hapticsLevel;
@@ -217,6 +237,28 @@ class SettingsState extends ChangeNotifier {
   CardTagPosition get cardTagPosition => _cardTagPosition;
   bool get showCardExcerpt => _showCardExcerpt;
   bool get showCheckinBanner => _showCheckinBanner;
+  bool get onboardingComplete => _onboardingComplete;
+
+  /// 开发者模式（关于页连续点击应用图标 7 次开启）。
+  bool get devMode => _devMode;
+
+  /// 测试数据模式：使用本地测试数据，不请求论坛。
+  bool get testDataMode => _testDataMode;
+
+  /// AI 总结配置。
+  String get aiApiKey => _aiApiKey;
+  String get aiBaseUrl => _aiBaseUrl;
+  String get aiModel => _aiModel;
+
+  /// AI 总结是否以流式（逐字）方式输出。
+  bool get aiStream => _aiStream;
+
+  /// 是否已完成 AI 总结所需的最小配置。
+  bool get aiConfigured =>
+      _aiApiKey.trim().isNotEmpty &&
+      _aiBaseUrl.trim().isNotEmpty &&
+      _aiModel.trim().isNotEmpty;
+
   List<String> get recentSearches => List.unmodifiable(_recentSearches);
 
   Future<void> load() async {
@@ -232,6 +274,7 @@ class SettingsState extends ChangeNotifier {
     _themePresetIndex = prefs.getInt(AppConfig.kThemePreset) ?? 0;
     _dynamicColor = prefs.getBool(AppConfig.kDynamicColor) ?? true;
     _toolbarLabels = prefs.getBool(AppConfig.kToolbarLabels) ?? true;
+    _bottomNavIconOnly = prefs.getBool(AppConfig.kBottomNavIconOnly) ?? false;
     final pt = prefs.getString(AppConfig.kPageTransition);
     _pageTransition = PageTransitionType.values.firstWhere(
       (e) => e.name == pt,
@@ -251,8 +294,18 @@ class SettingsState extends ChangeNotifier {
       orElse: () => CardTagPosition.bottomRight,
     );
     _showCardExcerpt = prefs.getBool(AppConfig.kShowCardExcerpt) ?? true;
-    _showCheckinBanner =
-        prefs.getBool(AppConfig.kShowCheckinBanner) ?? true;
+    _showCheckinBanner = prefs.getBool(AppConfig.kShowCheckinBanner) ?? true;
+    _devMode = prefs.getBool(AppConfig.kDevMode) ?? false;
+    _testDataMode = prefs.getBool(AppConfig.kTestDataMode) ?? false;
+    _onboardingComplete = prefs.getBool(AppConfig.kOnboardingComplete) ?? false;
+    _aiApiKey = prefs.getString(AppConfig.kAiApiKey) ?? '';
+    _aiBaseUrl =
+        prefs.getString(AppConfig.kAiBaseUrl) ?? AppConfig.defaultAiBaseUrl;
+    _aiModel = prefs.getString(AppConfig.kAiModel) ?? AppConfig.defaultAiModel;
+    _aiStream = prefs.getBool(AppConfig.kAiStream) ?? true;
+    if (_aiBaseUrl.trim().isEmpty) _aiBaseUrl = AppConfig.defaultAiBaseUrl;
+    if (_aiModel.trim().isEmpty) _aiModel = AppConfig.defaultAiModel;
+    ApiClient.instance.setTestDataMode(_testDataMode);
     _recentSearches = prefs.getStringList(AppConfig.kRecentSearches) ?? [];
     notifyListeners();
   }
@@ -286,11 +339,27 @@ class SettingsState extends ChangeNotifier {
     await prefs.setBool(AppConfig.kDynamicColor, value);
   }
 
+  Future<void> completeOnboarding() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setBool(AppConfig.kOnboardingComplete, true)) {
+      throw StateError('无法保存初始化状态');
+    }
+    _onboardingComplete = true;
+    notifyListeners();
+  }
+
   Future<void> setToolbarLabels(bool value) async {
     _toolbarLabels = value;
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(AppConfig.kToolbarLabels, value);
+  }
+
+  Future<void> setBottomNavIconOnly(bool value) async {
+    _bottomNavIconOnly = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(AppConfig.kBottomNavIconOnly, value);
   }
 
   Future<void> setPageTransition(PageTransitionType type) async {
@@ -347,6 +416,47 @@ class SettingsState extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(AppConfig.kShowCheckinBanner, value);
+  }
+
+  Future<void> setDevMode(bool value) async {
+    _devMode = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(AppConfig.kDevMode, value);
+  }
+
+  Future<void> setTestDataMode(bool value) async {
+    _testDataMode = value;
+    ApiClient.instance.setTestDataMode(value);
+    ForumService.instance.resetCachesForEnvChange();
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(AppConfig.kTestDataMode, value);
+  }
+
+  /// 保存 AI 总结配置（API Key / Base URL / 模型）。
+  Future<void> setAiConfig({
+    required String apiKey,
+    required String baseUrl,
+    required String model,
+  }) async {
+    _aiApiKey = apiKey.trim();
+    _aiBaseUrl =
+        baseUrl.trim().isEmpty ? AppConfig.defaultAiBaseUrl : baseUrl.trim();
+    _aiModel = model.trim().isEmpty ? AppConfig.defaultAiModel : model.trim();
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(AppConfig.kAiApiKey, _aiApiKey);
+    await prefs.setString(AppConfig.kAiBaseUrl, _aiBaseUrl);
+    await prefs.setString(AppConfig.kAiModel, _aiModel);
+  }
+
+  /// 切换 AI 流式输出开关。
+  Future<void> setAiStream(bool value) async {
+    _aiStream = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(AppConfig.kAiStream, value);
   }
 
   Future<void> addRecentSearch(String query) async {

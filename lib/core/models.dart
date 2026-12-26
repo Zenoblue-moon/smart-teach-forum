@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:ui' show Color;
 
+import 'config.dart';
 import 'follow_level.dart';
+import 'ip_location.dart';
 import 'text_format.dart';
 import 'utils.dart';
 import './logger.dart';
@@ -112,8 +114,8 @@ class UserGroup {
     final a = (json['attributes'] ?? const {}) as Map;
     return UserGroup(
       id: id.isNotEmpty ? id : (json['id']?.toString() ?? ''),
-      name: (a['nameSingular'] ?? a['namePlural'] ?? a['name'] ?? '')
-          .toString(),
+      name:
+          (a['nameSingular'] ?? a['namePlural'] ?? a['name'] ?? '').toString(),
       icon: (a['icon'] ?? '').toString(),
       colorValue: _hexColor(a['color']),
     );
@@ -241,7 +243,9 @@ class ForumUser {
       staffBadge ||
       (attributes['isAdmin'] ?? false) == true ||
       groups.any((g) =>
-          g.name.contains('管理') || g.name.contains('版主') || g.name.contains('站长'));
+          g.name.contains('管理') ||
+          g.name.contains('版主') ||
+          g.name.contains('站长'));
 
   /// 当前登录用户对此人的关注级别（ianm/follow-users）。
   ///
@@ -273,6 +277,15 @@ class ForumUser {
 
   /// 上次签到时间。
   String? get lastCheckinTime => attributes['lastCheckinTime'] as String?;
+
+  /// IP 属地（ffans/ip-location 扩展），无数据时为 null。
+  String? get ipLocationText => formatIpLocation(attributes['ipLocation']);
+
+  /// 未读通知数（仅当前登录用户会下发，未下发时为 null）。
+  int? get unreadNotificationCount {
+    final v = attributes['unreadNotificationCount'];
+    return v is num ? v.toInt() : null;
+  }
 }
 
 /// 标签（板块）
@@ -466,12 +479,10 @@ class Discussion {
     return s;
   }
 
-  String get shareUrl =>
-      (attributes['shareUrl'] ?? '${_docUrl()}/d/$id').toString();
-
-  String _docUrl() {
-    // 从 links 或 baseUrl 推导，这里直接用站点配置。
-    return 'https://forum.smart-teach.cn';
+  String get shareUrl {
+    final url = attributes['shareUrl']?.toString() ?? '';
+    if (url.isEmpty) return '${AppConfig.baseUrl}/d/$id';
+    return AppConfig.migrateForumUrl(url);
   }
 
   ForumUser? get author {
@@ -601,6 +612,7 @@ class Post {
         .map((b) => '<p>${esc(b).replaceAll('\n', '<br>')}</p>')
         .join();
   }
+
   String get content {
     final raw = attributes['content'];
     // 系统事件帖的 content 是对象或数组（如 {"sticky": true}），
@@ -624,6 +636,15 @@ class Post {
   /// 普通用户不应看到。
   bool get isApproved => (attributes['isApproved'] ?? true) == true;
 
+  /// 是否已被隐藏（软删除）。
+  ///
+  /// 登录任意账号后，接口仍会把隐藏楼层返回（带 `isHidden` / `hiddenAt`），
+  /// 网页端会过滤掉；App 也必须过滤，否则隐藏删除后刷新又会看到。
+  bool get isHidden =>
+      (attributes['isHidden'] ?? false) == true ||
+      (attributes['hiddenAt'] != null &&
+          attributes['hiddenAt'].toString().isNotEmpty);
+
   /// 是否为空白评论（内容被清空 / 已删除后的残留）。
   ///
   /// 仅针对普通评论：正文去掉标签后为空，且不含图片/视频/iframe 等
@@ -642,15 +663,13 @@ class Post {
         lower.contains('<audio')) {
       return false;
     }
-    final text = h
-        .replaceAll(RegExp(r'<[^>]*>'), '')
-        .replaceAll('&nbsp;', ' ')
-        .trim();
+    final text =
+        h.replaceAll(RegExp(r'<[^>]*>'), '').replaceAll('&nbsp;', ' ').trim();
     return text.isEmpty;
   }
 
-  /// 是否应被列表隐藏（未批准或空白残留）。
-  bool get isHiddenPost => !isApproved || isBlankComment;
+  /// 是否应被列表隐藏（已隐藏删除、未批准或空白残留）。
+  bool get isHiddenPost => isHidden || !isApproved || isBlankComment;
 
   /// 作者用户 id（用于判断「是否为自己的帖子」）。
   String? get authorId => author?.id;
@@ -711,7 +730,6 @@ class Post {
   }
 
   String _describeEvent(dynamic decoded) {
-
     switch (contentType) {
       case 'discussionTagged':
         final names = _eventTagNames;
@@ -782,6 +800,9 @@ class Post {
   bool? get canEdit => (attributes['canEdit'] ?? false) == true;
   bool? get canDelete => (attributes['canDelete'] ?? false) == true;
 
+  /// 是否可以隐藏（软删除）这条回复，对应网页端对回复点「删除」的能力。
+  bool? get canHide => (attributes['canHide'] ?? false) == true;
+
   /// 原始内容（Markdown/BBCode），不是渲染后的 HTML。
   ///
   /// Flarum 只在当前用户「有编辑权限」时下发该字段，所以它在别人的楼层上
@@ -790,6 +811,9 @@ class Post {
 
   /// 当前用户能否举报这条回复（flarum-flags）。
   bool get canFlag => (attributes['canFlag'] ?? false) == true;
+
+  /// IP 属地（ffans/ip-location 扩展），无数据时为 null。
+  String? get ipLocationText => formatIpLocation(attributes['ipLocation']);
 
   // --- the-turk/flarum-diff：编辑历史 ---
 
@@ -924,8 +948,7 @@ class WarningItem {
   int get strikes => _int(attributes['strikes']);
 
   /// 公开说明（HTML）。
-  String get publicComment =>
-      (attributes['public_comment'] ?? '').toString();
+  String get publicComment => (attributes['public_comment'] ?? '').toString();
 
   /// 仅管理组可见的内部说明（普通用户为 null）。
   String? get privateComment => attributes['private_comment'] as String?;
@@ -980,8 +1003,7 @@ class PostRevision {
   String get combinedHtml => (attributes['combinedHtml'] ?? '').toString();
 
   /// 并排视图 diff（HTML）。
-  String get sideBySideHtml =>
-      (attributes['sideBySideHtml'] ?? '').toString();
+  String get sideBySideHtml => (attributes['sideBySideHtml'] ?? '').toString();
 
   bool get isDeleted => deletedAt != null;
   bool get isRollbacked => rollbackedAt != null;

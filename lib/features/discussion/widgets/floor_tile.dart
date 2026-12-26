@@ -82,7 +82,10 @@ class PostTile extends StatelessWidget {
                       InkWell(
                         onTap: onAuthorTap,
                         borderRadius: BorderRadius.circular(999),
-                        child: UserAvatar(user: post.author!, radius: 15, showGroupRing: true),
+                        child: UserAvatar(
+                            user: post.author!,
+                            radius: 15,
+                            showGroupRing: true),
                       ),
                       const SizedBox(width: 10),
                     ],
@@ -96,8 +99,7 @@ class PostTile extends StatelessWidget {
                               post.author?.displayName ?? '未知用户',
                               // 与楼主的作者块统一：头像 15、昵称 13.5、时间 11.5。
                               style: const TextStyle(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w600),
+                                  fontSize: 13.5, fontWeight: FontWeight.w600),
                             ),
                           ),
                           Wrap(
@@ -109,6 +111,18 @@ class PostTile extends StatelessWidget {
                                     fontSize: 11.5,
                                     color: scheme.onSurfaceVariant),
                               ),
+                              if (post.ipLocationText != null) ...[
+                                Text(' · ',
+                                    style: TextStyle(
+                                        fontSize: 11.5,
+                                        color: scheme.onSurfaceVariant)),
+                                Text(
+                                  'IP属地：${post.ipLocationText}',
+                                  style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: scheme.onSurfaceVariant),
+                                ),
+                              ],
                               if (post.editedAt != null) ...[
                                 const Text(' · ',
                                     style: TextStyle(
@@ -130,8 +144,7 @@ class PostTile extends StatelessWidget {
                                         style: TextStyle(
                                           fontSize: 11.5,
                                           color: scheme.primary,
-                                          decoration:
-                                              TextDecoration.underline,
+                                          decoration: TextDecoration.underline,
                                           decorationColor:
                                               scheme.primary.withOpacity(0.5),
                                         ),
@@ -208,7 +221,7 @@ class PostTile extends StatelessWidget {
                     if (!isOwnPost) _reactButton(context),
                     TextButton.icon(
                       onPressed: onReply,
-                      icon: const Icon(Icons.reply, size: 16),
+                      icon: const Icon(Icons.reply_rounded, size: 16),
                       label: const Text('回复'),
                       style: TextButton.styleFrom(
                         visualDensity: VisualDensity.compact,
@@ -217,7 +230,7 @@ class PostTile extends StatelessWidget {
                     ),
                     TextButton.icon(
                       onPressed: onCopyLink,
-                      icon: const Icon(Icons.link, size: 16),
+                      icon: const Icon(Icons.link_rounded, size: 16),
                       label: const Text('复制'),
                       style: TextButton.styleFrom(
                         visualDensity: VisualDensity.compact,
@@ -296,16 +309,16 @@ class PostTile extends StatelessWidget {
   IconData _eventIcon() {
     switch (post.contentType) {
       case 'discussionTagged':
-        return Icons.label_outline;
+        return Icons.label_outline_rounded;
       case 'discussionStickied':
       case 'discussionSuperStickied':
         return Icons.push_pin_outlined;
       case 'discussionRenamed':
         return Icons.edit_outlined;
       case 'discussionLocked':
-        return Icons.lock_outline;
+        return Icons.lock_outline_rounded;
       default:
-        return Icons.info_outline;
+        return Icons.info_outline_rounded;
     }
   }
 
@@ -339,7 +352,7 @@ class PostTile extends StatelessWidget {
             value: 'history',
             child: Row(
               children: const [
-                Icon(Icons.history, size: 19),
+                Icon(Icons.history_rounded, size: 19),
                 SizedBox(width: 10),
                 Text('编辑记录'),
               ],
@@ -361,9 +374,13 @@ class PostTile extends StatelessWidget {
             value: 'delete',
             child: Row(
               children: [
-                Icon(Icons.delete_outline, size: 19, color: scheme.error),
+                Icon(Icons.delete_outline_rounded,
+                    size: 19, color: scheme.error),
                 const SizedBox(width: 10),
-                Text('删除回复', style: TextStyle(color: scheme.error)),
+                Text(
+                  post.number == 1 ? '删除主题' : '删除回复',
+                  style: TextStyle(color: scheme.error),
+                ),
               ],
             ),
           ),
@@ -376,8 +393,10 @@ class PostTile extends StatelessWidget {
     final selected = up ? post.hasUpvoted : post.hasDownvoted;
     final color = up ? scheme.primary : Colors.redAccent;
     final icon = up
-        ? (selected ? Icons.thumb_up_alt : Icons.thumb_up_alt_outlined)
-        : (selected ? Icons.thumb_down_alt : Icons.thumb_down_alt_outlined);
+        ? (selected ? Icons.thumb_up_alt_rounded : Icons.thumb_up_alt_outlined)
+        : (selected
+            ? Icons.thumb_down_alt_rounded
+            : Icons.thumb_down_alt_outlined);
     final label = up ? (post.votes > 0 ? '${post.votes}' : '赞') : '踩';
     return TextButton.icon(
       onPressed: post.canVote
@@ -418,13 +437,16 @@ class PostTile extends StatelessWidget {
       // 自己的楼层只读展示别人给的表情，不能继续添加。
       onPressed: (isOwnPost || !post.canReact) ? null : onReact,
       icon: Icon(
-        ownReacted ? Icons.emoji_emotions : Icons.emoji_emotions_outlined,
+        ownReacted
+            ? Icons.emoji_emotions_rounded
+            : Icons.emoji_emotions_outlined,
         size: 16,
         color: (ownReacted || hasAny) ? scheme.primary : null,
       ),
       label: Text(hasAny ? preview : '表情'),
       style: TextButton.styleFrom(
-        primary: (ownReacted || hasAny) ? scheme.primary : scheme.onSurfaceVariant,
+        primary:
+            (ownReacted || hasAny) ? scheme.primary : scheme.onSurfaceVariant,
         visualDensity: VisualDensity.compact,
         padding: const EdgeInsets.symmetric(horizontal: 8),
       ),

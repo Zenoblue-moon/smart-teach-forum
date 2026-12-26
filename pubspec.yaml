@@ -1,5 +1,5 @@
 name: smart_teach_client
-description: 智教联盟论坛（forum.smart-teach.cn）第三方安卓客户端，基于 Flutter 原生渲染 Flarum API。
+description: 智教联盟论坛（stcn.tjhzzc.cn）第三方安卓客户端，基于 Flutter 原生渲染 Flarum API。
 
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
@@ -15,7 +15,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # In iOS, build-name is used as CFBundleShortVersionString while build-number used as CFBundleVersion.
 # Read more about iOS versioning at
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
-version: 1.8.0+48
+version: 1.9.0+49
 
 environment:
   sdk: ">=2.17.0 <3.0.0"
@@ -94,6 +94,7 @@ flutter:
   assets:
     - assets/tag_icons/
     - assets/github_mark.png
+    - assets/contributors/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

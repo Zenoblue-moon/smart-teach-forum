@@ -7,10 +7,19 @@ import '../../core/services/forum_service.dart';
 import '../../widgets/discussion_list.dart';
 import '../../widgets/tag_chip.dart';
 import '../tags/tag_discussions_page.dart';
+import 'user_search_list.dart';
 
-/// 搜索页：关键词检索 + 筛选（板块）+ 自定义排序 + 最近搜索 + 热门板块。
+/// 搜索页：关键词检索 + 最近搜索 + 热门板块。
+///
+/// 顶部固定显示人形图标和搜索图标：
+/// - 点人形图标：按当前关键词搜索用户；
+/// - 点搜索图标（或键盘回车）：按当前关键词搜索帖子。
+/// 结果区不再提供「帖子 / 用户」切换标签，由点击的按钮直接决定。
+/// 帖子搜索固定按「最近回复」排序、在「全部板块」内检索。
 class SearchPage extends StatefulWidget {
-  const SearchPage({Key? key}) : super(key: key);
+  const SearchPage({Key? key, this.onBack}) : super(key: key);
+
+  final VoidCallback? onBack;
 
   @override
   State<SearchPage> createState() => _SearchPageState();
@@ -21,11 +30,8 @@ class _SearchPageState extends State<SearchPage> {
   String _submitted = '';
   late Future<List<Tag>> _tagsFuture;
 
-  /// 排序方式（Flarum sort 参数）。
-  String _sort = '-lastPostedAt';
-
-  /// 板块筛选（null 表示全部板块）。
-  Tag? _filterTag;
+  /// 当前结果类型：true 为用户结果，false 为帖子结果。
+  bool _usersMode = false;
 
   @override
   void initState() {
@@ -39,226 +45,125 @@ class _SearchPageState extends State<SearchPage> {
     super.dispose();
   }
 
-  void _submit(String value) {
-    final q = value.trim();
+  /// 搜索帖子（点搜索图标或键盘回车）。
+  void _searchPosts() {
+    final q = _controller.text.trim();
     if (q.isEmpty) return;
-    setState(() => _submitted = q);
+    setState(() {
+      _usersMode = false;
+      _submitted = q;
+    });
     context.read<SettingsState>().addRecentSearch(q);
   }
 
-  String get _sortLabel {
-    switch (_sort) {
-      case '-createdAt':
-        return '最新发布';
-      case '-commentCount':
-        return '最多回复';
-      default:
-        return '最近回复';
+  /// 搜索用户（点人头像图标）。
+  void _searchUsers() {
+    final q = _controller.text.trim();
+    if (q.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('先输入昵称或用户名，再点头像图标搜索用户')),
+      );
+      return;
     }
-  }
-
-  Future<void> _pickSort() async {
-    final options = <String, String>{
-      '-lastPostedAt': '最近回复',
-      '-createdAt': '最新发布',
-      '-commentCount': '最多回复',
-    };
-    final picked = await showModalBottomSheet<String>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text('排序方式',
-                    style: TextStyle(fontWeight: FontWeight.bold)),
-              ),
-            ),
-            for (final e in options.entries)
-              ListTile(
-                title: Text(e.value),
-                trailing: _sort == e.key
-                    ? Icon(Icons.check,
-                        color: Theme.of(context).colorScheme.primary)
-                    : null,
-                onTap: () => Navigator.pop(ctx, e.key),
-              ),
-            const SizedBox(height: 8),
-          ],
-        ),
-      ),
-    );
-    if (picked != null && picked != _sort) {
-      setState(() => _sort = picked);
-    }
-  }
-
-  Future<void> _pickTag() async {
-    final tags = await _tagsFuture;
-    final parents = tags.where((t) => !t.isChild).toList();
-    final picked = await showModalBottomSheet<Object>(
-      context: context,
-      builder: (ctx) => ListView(
-        shrinkWrap: true,
-        children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child:
-                  Text('筛选板块', style: TextStyle(fontWeight: FontWeight.bold)),
-            ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.apps),
-            title: const Text('全部板块'),
-            trailing: _filterTag == null
-                ? Icon(Icons.check,
-                    color: Theme.of(context).colorScheme.primary)
-                : null,
-            onTap: () => Navigator.pop(ctx, 'all'),
-          ),
-          for (final p in parents)
-            ListTile(
-              leading: CircleAvatar(
-                radius: 6,
-                backgroundColor: Color(
-                    Tag.parseColor(p.color) ??
-                        Theme.of(context).colorScheme.primary.value),
-              ),
-              title: Text(p.name),
-              trailing: _filterTag?.id == p.id
-                  ? Icon(Icons.check,
-                      color: Theme.of(context).colorScheme.primary)
-                  : null,
-              onTap: () => Navigator.pop(ctx, p),
-            ),
-          const SizedBox(height: 8),
-        ],
-      ),
-    );
-    if (picked == null) return;
     setState(() {
-      _filterTag = picked is Tag ? picked : null;
+      _usersMode = true;
+      _submitted = q;
     });
+    context.read<SettingsState>().addRecentSearch(q);
   }
 
   @override
   Widget build(BuildContext context) {
     final settings = context.watch<SettingsState>();
     final recent = settings.recentSearches;
+    final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
       appBar: AppBar(
+        leading:
+            widget.onBack == null ? null : BackButton(onPressed: widget.onBack),
         title: TextField(
           controller: _controller,
           autofocus: true,
           textInputAction: TextInputAction.search,
           decoration: const InputDecoration(
-            hintText: '搜索帖子、关键词…',
+            hintText: '搜索帖子、用户…',
             border: InputBorder.none,
           ),
-          onSubmitted: _submit,
+          onSubmitted: (_) => _searchPosts(),
         ),
         actions: [
           IconButton(
+            tooltip: '搜索用户',
+            onPressed: _searchUsers,
+            icon: Icon(
+              _usersMode ? Icons.account_circle : Icons.account_circle_outlined,
+              color: _usersMode ? scheme.primary : null,
+            ),
+          ),
+          IconButton(
+            tooltip: '搜索帖子',
             icon: const Icon(Icons.search),
-            onPressed: () => _submit(_controller.text),
+            onPressed: _searchPosts,
           ),
         ],
       ),
       body: _submitted.isEmpty
           ? _buildSuggestions(context, recent)
-          : Column(
-              children: [
-                _buildFilterBar(context),
-                const Divider(height: 1),
-                Expanded(
-                  child: DiscussionList(
-                    key: ValueKey('$_submitted|$_sort|${_filterTag?.id ?? "all"}'),
-                    query: _submitted,
-                    sort: _sort,
-                    tagSlug: _filterTag?.slug,
-                  ),
-                ),
-              ],
-            ),
+          : (_usersMode
+              ? UserSearchList(
+                  key: ValueKey('users|$_submitted'),
+                  query: _submitted,
+                )
+              : Column(
+                  children: [
+                    _buildFilterBar(),
+                    const Divider(height: 1),
+                    Expanded(
+                      child: DiscussionList(
+                        key: ValueKey('posts|$_submitted'),
+                        query: _submitted,
+                        sort: '-lastPostedAt',
+                      ),
+                    ),
+                  ],
+                )),
     );
   }
 
-  Widget _buildFilterBar(BuildContext context) {
+  /// 帖子搜索固定为「最近回复」排序与「全部板块」范围。
+  Widget _buildFilterBar() {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       child: Row(
         children: [
-          _filterPill(
-            context,
-            icon: Icons.sort,
-            label: _sortLabel,
-            onTap: _pickSort,
-            active: false,
-          ),
+          _staticFilterPill(icon: Icons.sort, label: '最近回复'),
           const SizedBox(width: 8),
-          _filterPill(
-            context,
-            icon: Icons.filter_list,
-            label: _filterTag?.name ?? '全部板块',
-            onTap: _pickTag,
-            active: _filterTag != null,
-          ),
+          _staticFilterPill(icon: Icons.filter_list, label: '全部板块'),
         ],
       ),
     );
   }
 
-  Widget _filterPill(
-    BuildContext context, {
-    required IconData icon,
-    required String label,
-    required VoidCallback onTap,
-    required bool active,
-  }) {
+  Widget _staticFilterPill({required IconData icon, required String label}) {
     final scheme = Theme.of(context).colorScheme;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(999),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        decoration: BoxDecoration(
-          color: active
-              ? scheme.primary.withOpacity(0.10)
-              : scheme.onSurface.withOpacity(0.04),
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: active
-                ? scheme.primary.withOpacity(0.6)
-                : scheme.onSurface.withOpacity(0.12),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      decoration: BoxDecoration(
+        color: scheme.onSurface.withOpacity(0.04),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: scheme.onSurface.withOpacity(0.12)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 15, color: scheme.onSurfaceVariant),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: TextStyle(fontSize: 13, color: scheme.onSurface),
           ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon,
-                size: 15,
-                color: active ? scheme.primary : scheme.onSurfaceVariant),
-            const SizedBox(width: 5),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                color: active ? scheme.primary : scheme.onSurface,
-                fontWeight: active ? FontWeight.w600 : FontWeight.normal,
-              ),
-            ),
-            const SizedBox(width: 2),
-            Icon(Icons.arrow_drop_down,
-                size: 16,
-                color: active ? scheme.primary : scheme.onSurfaceVariant),
-          ],
-        ),
+        ],
       ),
     );
   }
@@ -273,7 +178,8 @@ class _SearchPageState extends State<SearchPage> {
               const Text('最近搜索', style: TextStyle(fontWeight: FontWeight.w600)),
               const Spacer(),
               TextButton(
-                onPressed: () => context.read<SettingsState>().clearRecentSearches(),
+                onPressed: () =>
+                    context.read<SettingsState>().clearRecentSearches(),
                 child: const Text('清空'),
               ),
             ],
@@ -287,7 +193,7 @@ class _SearchPageState extends State<SearchPage> {
                   label: Text(q),
                   onPressed: () {
                     _controller.text = q;
-                    _submit(q);
+                    _searchPosts();
                   },
                 ),
             ],
@@ -315,7 +221,8 @@ class _SearchPageState extends State<SearchPage> {
                   TagChip(
                     tag: p,
                     onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => TagDiscussionsPage(tag: p)),
+                      MaterialPageRoute(
+                          builder: (_) => TagDiscussionsPage(tag: p)),
                     ),
                   ),
               ],

@@ -6,7 +6,9 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/api_client.dart';
 import '../../core/config.dart';
+import '../../core/browse_history.dart';
 import '../../core/draft_store.dart';
 import '../../core/design_tokens.dart';
 import '../../core/logger.dart';
@@ -24,6 +26,7 @@ import '../profile/user_page.dart';
 import '../tags/tag_discussions_page.dart';
 import 'edit_history_page.dart';
 import 'image_viewer_page.dart';
+import 'widgets/ai_summary_sheet.dart';
 
 part 'widgets/detail_badge.dart';
 part 'widgets/floor_tile.dart';
@@ -188,8 +191,10 @@ class _DiscussionPageState extends State<DiscussionPage> {
 
   int get _totalFloors {
     final d = _discussion;
-    if (d != null && d.lastPostNumber > 0) return d.lastPostNumber;
-    return _maxNumber;
+    // 个别讨论的元数据会滞后于 /posts 列表。已加载楼层是真实可见内容，
+    // 快速跳转不能把它截断在过期的 lastPostNumber 上。
+    final metadataTotal = d?.lastPostNumber ?? 0;
+    return metadataTotal > _maxNumber ? metadataTotal : _maxNumber;
   }
 
   List<int> get _sortedNumbers {
@@ -253,6 +258,11 @@ class _DiscussionPageState extends State<DiscussionPage> {
           .getPostsNear(widget.discussionId, target, limit: 40);
       if (!mounted) return;
       _applySegment(discussion, posts, target);
+      // 记录到本地浏览历史，供「我的 → 历史记录」展示。
+      unawaited(BrowseHistoryStore.instance.record(
+        discussion.id,
+        discussion.title.isNotEmpty ? discussion.title : widget.initialTitle,
+      ));
       _anchored = true;
       if (target > 1) _highlightFloor = target;
       // 必须先结束 loading：占位状态下列表还没挂到 controller 上，
@@ -322,7 +332,52 @@ class _DiscussionPageState extends State<DiscussionPage> {
     if (!mounted) return;
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted || !_scroll.hasClients) return;
-    final pos = _scroll.position;
+    var pos = _scroll.position;
+
+    // 恢复位置落在倒数第二、第三层时，锚点后的内容可能不足一屏。
+    // 直接把锚点贴到顶部会让这几层顶在屏幕最上方，底部出现一大片空白。
+    // 只有在末尾已经全部加载且楼层实际高度可测时才处理，避免用估算高度
+    // 改变正常的中段恢复位置。
+    double? forwardExtent;
+    if (!showHeader && !_hasMoreAfter) {
+      var sum = 0.0;
+      var complete = true;
+      for (final n in _sortedNumbers) {
+        if (n < _anchor) continue;
+        final box = _keys[n]?.currentContext?.findRenderObject();
+        if (box is! RenderBox || !box.attached || !box.hasSize) {
+          complete = false;
+          break;
+        }
+        sum += box.size.height;
+        if (n > 1) sum += 1;
+      }
+      if (complete) {
+        sum += 72 + MediaQuery.of(context).padding.bottom;
+        forwardExtent = sum;
+      }
+    }
+
+    // 中心锚点的正向内容不足视口时，改用当前已加载段的第一层作为锚点。
+    // 这样滚动范围由真实内容末端决定，目标楼层仍会出现在视口中部，
+    // 也不会再露出可继续向下滑出的空白区域。
+    if (!showHeader &&
+        forwardExtent != null &&
+        forwardExtent < pos.viewportDimension &&
+        _anchor > _minNumber) {
+      setState(() => _anchor = _minNumber);
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || !_scroll.hasClients) return;
+      pos = _scroll.position;
+      final target = pos.maxScrollExtent;
+      if (pos.pixels != target) {
+        _lastPixels = target;
+        pos.jumpTo(target);
+      }
+      _lastPixels = target;
+      return;
+    }
+
     final bool atTail = !showHeader &&
         _maxNumber > 0 &&
         _anchor >= _maxNumber &&
@@ -739,7 +794,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
   }
 
   void _copyLink({int? postNumber}) {
-    const base = AppConfig.baseUrl;
+    final base = AppConfig.baseUrl;
     final url = postNumber == null
         ? '$base/d/${widget.discussionId}'
         : '$base/d/${widget.discussionId}/$postNumber';
@@ -777,13 +832,17 @@ class _DiscussionPageState extends State<DiscussionPage> {
     final initialFloor = _currentFloor > 0 ? _currentFloor.clamp(1, total) : 1;
     showModalBottomSheet<void>(
       context: context,
-      builder: (_) => _QuickJumpSheet(
-        total: total,
-        initialFloor: initialFloor,
-        yearMonthFor: (floor) => _yearMonth(_postForFloor(floor)?.createdAt),
-        onJump: (floor) => _jumpTo(floor),
-        onEarliest: () => _jumpTo(1),
-        onLatest: () => _jumpTo(total),
+      isScrollControlled: true,
+      constraints: const BoxConstraints(maxWidth: 560),
+      builder: (_) => SingleChildScrollView(
+        child: _QuickJumpSheet(
+          total: total,
+          initialFloor: initialFloor,
+          yearMonthFor: (floor) => _yearMonth(_postForFloor(floor)?.createdAt),
+          onJump: _jumpTo,
+          onEarliest: () => _jumpTo(1),
+          onLatest: () => _jumpTo(total),
+        ),
       ),
     );
   }
@@ -861,17 +920,17 @@ class _DiscussionPageState extends State<DiscussionPage> {
           : author.displayName;
       quotePostId = quote.id;
     }
-    Navigator.of(context)
-        .push(MaterialPageRoute(
-      builder: (_) => ReplyPage(
+    showReplySheet<bool>(
+      context,
+      ReplyPage(
         discussionId: widget.discussionId,
         quoteContent: quoteContent,
         quoteAuthor: quoteAuthor,
         postId: quotePostId,
       ),
-    ))
-        .then((_) {
-      _refresh();
+    ).then((sent) {
+      if (!mounted) return;
+      if (sent == true) _refresh();
       // 回来时草稿可能已经被发出去或又改过，草稿条要跟着变。
       _refreshDraftPreview();
     });
@@ -895,6 +954,44 @@ class _DiscussionPageState extends State<DiscussionPage> {
     );
   }
 
+  /// 汇总当前已加载的楼层正文，交给 AI 总结面板。
+  void _openAiSummary() {
+    final sorted = _byNumber.values.where((p) => !p.isEvent).toList()
+      ..sort((a, b) => (a.number ?? 0).compareTo(b.number ?? 0));
+    if (sorted.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('还没有可总结的内容')),
+      );
+      return;
+    }
+    final buf = StringBuffer();
+    for (final p in sorted.take(40)) {
+      final text = stripHtml(p.contentHtml).trim();
+      if (text.isEmpty) continue;
+      final author = p.author?.displayName.isNotEmpty == true
+          ? p.author!.displayName
+          : (p.author?.username.isNotEmpty == true ? p.author!.username : '匿名');
+      final numLabel = p.number == null ? '' : '${p.number}楼 ';
+      buf.writeln('【$numLabel$author】$text');
+      if (buf.length >= 16000) break;
+    }
+    var content = buf.toString().trim();
+    if (content.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('帖子正文为空，无法总结')),
+      );
+      return;
+    }
+    if (content.length > 16000) {
+      content = '${content.substring(0, 16000)}\n…（内容过长已截断）';
+    }
+    showAiSummarySheet(
+      context,
+      title: _title.isNotEmpty ? _title : (_discussion?.title ?? ''),
+      content: content,
+    );
+  }
+
   Future<void> _openEdit(Post post) async {
     if (!_loggedIn) return _requireLogin();
     if (post.rawContent == null) {
@@ -903,13 +1000,9 @@ class _DiscussionPageState extends State<DiscussionPage> {
       );
       return;
     }
-    final updated = await Navigator.of(context).push<Post>(
-      MaterialPageRoute<Post>(
-        builder: (_) => ReplyPage(
-          discussionId: widget.discussionId,
-          editingPost: post,
-        ),
-      ),
+    final updated = await showReplySheet<Post>(
+      context,
+      ReplyPage(discussionId: widget.discussionId, editingPost: post),
     );
     if (!mounted || updated == null) return;
     setState(() {
@@ -981,7 +1074,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
   Widget _subscriptionAction(ColorScheme scheme) {
     final v = _subscription;
     final icon = v == 'follow'
-        ? Icons.star
+        ? Icons.star_rounded
         : (v == 'ignore' ? Icons.visibility_off_outlined : Icons.star_border);
     return PopupMenuButton<String>(
       icon: Icon(icon),
@@ -990,7 +1083,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
           _setSubscription(choice == 'none' ? null : choice),
       itemBuilder: (_) => [
         _subscriptionItem('none', Icons.star_border, '不关注', '仅在被提及时通知我', v),
-        _subscriptionItem('follow', Icons.star, '关注', '有新回复时通知我', v),
+        _subscriptionItem('follow', Icons.star_rounded, '关注', '有新回复时通知我', v),
         _subscriptionItem(
             'ignore', Icons.visibility_off_outlined, '忽略', '不再收到该主题的通知', v),
       ],
@@ -1028,7 +1121,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
             ),
           ),
           if (selected)
-            Icon(Icons.check,
+            Icon(Icons.check_rounded,
                 size: 16, color: Theme.of(context).colorScheme.primary),
         ],
       ),
@@ -1069,7 +1162,15 @@ class _DiscussionPageState extends State<DiscussionPage> {
 
     setState(() => _pendingDelete.add(post.id));
     try {
-      await ForumService.instance.deletePost(post.id);
+      // 普通用户没有 DELETE /posts 的权限；网页端的「删除」实际是
+      // 隐藏回复（PATCH isHidden: true），作者本人在允许的时限内即可成功。
+      final own = _isOwnPost(post);
+      final useHide = post.canHide == true || (own && post.canDelete != true);
+      if (useHide) {
+        await ForumService.instance.hidePost(post.id);
+      } else {
+        await ForumService.instance.deletePost(post.id);
+      }
       if (!mounted) return;
       if (isFirst) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1092,8 +1193,12 @@ class _DiscussionPageState extends State<DiscussionPage> {
       );
     } catch (e) {
       if (!mounted) return;
+      final message = (e is ApiException &&
+              (e.statusCode == 403 || e.code == 'permission_denied'))
+          ? '删除失败：当前账号没有删除权限，或该回复已超过允许删除的时间'
+          : e.toString();
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString())),
+        SnackBar(content: Text(message)),
       );
     } finally {
       if (mounted) setState(() => _pendingDelete.remove(post.id));
@@ -1278,9 +1383,14 @@ class _DiscussionPageState extends State<DiscussionPage> {
           ),
         ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.auto_awesome_rounded),
+            tooltip: 'AI 总结',
+            onPressed: _openAiSummary,
+          ),
           if (_loggedIn) _subscriptionAction(Theme.of(context).colorScheme),
           PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert),
+            icon: const Icon(Icons.more_vert_rounded),
             tooltip: '更多',
             onSelected: (v) {
               if (v == 'copy') _copyLink();
@@ -1292,7 +1402,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
                 value: 'copy',
                 child: Row(
                   children: [
-                    Icon(Icons.link, size: 20),
+                    Icon(Icons.link_rounded, size: 20),
                     SizedBox(width: 10),
                     Text('复制链接'),
                   ],
@@ -1302,7 +1412,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
                 value: 'jump',
                 child: Row(
                   children: [
-                    Icon(Icons.swap_vert, size: 20),
+                    Icon(Icons.swap_vert_rounded, size: 20),
                     SizedBox(width: 10),
                     Text('快速跳转'),
                   ],
@@ -1312,7 +1422,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
                 value: 'browser',
                 child: Row(
                   children: [
-                    Icon(Icons.open_in_browser, size: 20),
+                    Icon(Icons.open_in_browser_rounded, size: 20),
                     SizedBox(width: 10),
                     Text('从浏览器打开'),
                   ],
@@ -1325,15 +1435,24 @@ class _DiscussionPageState extends State<DiscussionPage> {
       // 回复和草稿是同一个入口的两种状态，形变交给 DraftMorphFab。
       floatingActionButton: DraftMorphFab(
         hasDraft: _hasReplyDraft,
-        draftIcon: Icons.edit_note,
+        draftIcon: Icons.edit_note_rounded,
         draftLabel: '回复草稿',
-        normalIcon: Icons.reply,
+        normalIcon: Icons.reply_rounded,
         normalLabel: '回复',
         isExtended: true,
         onTap: () => _openReply(),
         onLongPressDraft: _confirmDeleteDraft,
       ),
-      body: _buildBody(),
+      body: SafeArea(
+        top: false,
+        bottom: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 840),
+            child: _buildBody(),
+          ),
+        ),
+      ),
     );
   }
 
@@ -1356,7 +1475,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
                 });
                 _bootstrap();
               },
-              icon: const Icon(Icons.refresh),
+              icon: const Icon(Icons.refresh_rounded),
               label: const Text('重试'),
             ),
           ],
@@ -1477,8 +1596,11 @@ class _DiscussionPageState extends State<DiscussionPage> {
                 ? () => _openEditHistory(post)
                 : null,
             onEdit: post.canEdit == true ? () => _openEdit(post) : null,
-            onDelete:
-                post.canDelete == true ? () => _confirmDelete(post) : null,
+            onDelete: (post.canDelete == true ||
+                    post.canHide == true ||
+                    _isOwnPost(post))
+                ? () => _confirmDelete(post)
+                : null,
             onReport: post.canFlag ? () => _reportPost(post) : null,
             onVote: (up, down) => _onVote(post, upvote: up, downvote: down),
             onReact: () => _showReactions(post),
@@ -1526,7 +1648,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
               : Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.keyboard_double_arrow_up,
+                    Icon(Icons.keyboard_double_arrow_up_rounded,
                         size: 18, color: Theme.of(context).colorScheme.primary),
                     const SizedBox(width: 6),
                     Text('继续上滑加载更早回复',
@@ -1668,7 +1790,10 @@ class _DiscussionPageState extends State<DiscussionPage> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            formatDateTime(firstPost.createdAt),
+                            firstPost.ipLocationText == null
+                                ? formatDateTime(firstPost.createdAt)
+                                : '${formatDateTime(firstPost.createdAt)} · '
+                                    'IP属地：${firstPost.ipLocationText}',
                             style: TextStyle(
                                 fontSize: 11.5,
                                 color:

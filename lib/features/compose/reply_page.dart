@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -14,6 +15,23 @@ import '../../widgets/markdown_preview.dart';
 import '../../widgets/compose_actions.dart';
 import '../auth/web_login_page.dart';
 import '../../core/logger.dart';
+
+/// Flutter 3.0 的底部弹窗会移除顶部安全区，展开时从外层补回。
+Future<T?> showReplySheet<T>(BuildContext context, ReplyPage editor) {
+  final top = MediaQuery.of(context).viewPadding.top;
+  return showModalBottomSheet<T>(
+    context: context,
+    isScrollControlled: true,
+    enableDrag: false,
+    backgroundColor: Colors.transparent,
+    elevation: 0,
+    shape: const RoundedRectangleBorder(),
+    builder: (_) => Padding(
+      padding: EdgeInsets.only(top: top),
+      child: editor,
+    ),
+  );
+}
 
 /// 回帖页。
 class ReplyPage extends StatefulWidget {
@@ -45,7 +63,28 @@ class ReplyPage extends StatefulWidget {
   State<ReplyPage> createState() => _ReplyPageState();
 }
 
-class _ReplyPageState extends State<ReplyPage> {
+class _ReplyPageState extends State<ReplyPage>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _panel = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 230),
+  );
+  double _dragStart = 0;
+
+  void _snap(bool expand) {
+    _panel.animateTo(expand ? 1 : 0, curve: Curves.easeOutCubic);
+  }
+
+  void _endDrag(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0;
+    final delta = _panel.value - _dragStart;
+    _snap(velocity.abs() > 300
+        ? velocity < 0
+        : delta.abs() > .09
+            ? delta > 0
+            : _panel.value >= .5);
+  }
+
   late final TextEditingController _contentCtrl;
   final GlobalKey<MarkdownEditorState> _editorKey =
       GlobalKey<MarkdownEditorState>();
@@ -82,6 +121,7 @@ class _ReplyPageState extends State<ReplyPage> {
   @override
   void dispose() {
     _draftTimer?.cancel();
+    _panel.dispose();
     _contentCtrl.dispose();
     super.dispose();
   }
@@ -120,6 +160,15 @@ class _ReplyPageState extends State<ReplyPage> {
     _contentCtrl.selection = TextSelection.collapsed(offset: text.length);
   }
 
+  Future<bool> _beforeClose() async {
+    if (_submitting) return false;
+    if (!_isEditing && _draftTimer?.isActive == true) {
+      _draftTimer?.cancel();
+      await _saveDraft();
+    }
+    return true;
+  }
+
   void _scheduleDraftSave() {
     _draftTimer?.cancel();
     _draftTimer = Timer(const Duration(milliseconds: 600), _saveDraft);
@@ -127,8 +176,8 @@ class _ReplyPageState extends State<ReplyPage> {
 
   Future<void> _saveDraft() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
       final text = _contentCtrl.text;
+      final prefs = await SharedPreferences.getInstance();
       if (text.trim().isEmpty) {
         await prefs.remove(_draftKey);
       } else {
@@ -265,10 +314,99 @@ class _ReplyPageState extends State<ReplyPage> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
 
+    final media = MediaQuery.of(context);
+    final keyboard = media.viewInsets.bottom;
+    return WillPopScope(
+      onWillPop: _beforeClose,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: keyboard),
+        child: MediaQuery.removeViewInsets(
+          context: context,
+          removeBottom: true,
+          child: LayoutBuilder(builder: (context, bounds) {
+            final full = bounds.maxHeight;
+            // 键盘出现时尽量保留原有编辑面积，不重复计算系统底部边距。
+            final half = math.min(full, math.max(220.0, (full + keyboard) / 2));
+            final travel = full - half;
+            return AnimatedBuilder(
+              animation: _panel,
+              builder: (context, _) {
+                final expanded = travel == 0 || _panel.value == 1;
+                final height = half + travel * _panel.value;
+                return SizedBox(
+                  key: const ValueKey('reply-panel'),
+                  height: height,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.vertical(
+                        top: Radius.circular(
+                            travel == 0 ? 0 : 28 * (1 - _panel.value))),
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onVerticalDragStart: (_) {
+                        _panel.stop();
+                        _dragStart = _panel.value;
+                      },
+                      onVerticalDragUpdate: (details) {
+                        if (travel > 0) {
+                          _panel.value -= details.delta.dy / travel;
+                        }
+                      },
+                      onVerticalDragEnd: _endDrag,
+                      onVerticalDragCancel: () => _snap(_panel.value >= .5),
+                      child: Material(
+                        color: scheme.surface,
+                        child: SafeArea(
+                          top: false,
+                          bottom: false,
+                          child: Column(children: [
+                            if (travel > 0)
+                              Semantics(
+                                button: true,
+                                label: expanded ? '收回半屏' : '展开全屏',
+                                child: InkWell(
+                                  onTap: () => _snap(!expanded),
+                                  child: SizedBox(
+                                    key: const ValueKey('reply-handle'),
+                                    height: 28,
+                                    width: double.infinity,
+                                    child: Center(
+                                        child: Container(
+                                      width: 36,
+                                      height: 4,
+                                      decoration: BoxDecoration(
+                                        color: scheme.onSurfaceVariant
+                                            .withOpacity(.45),
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                    )),
+                                  ),
+                                ),
+                              ),
+                            Expanded(child: _editor(scheme, expanded, height)),
+                          ]),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            );
+          }),
+        ),
+      ),
+    );
+  }
+
+  Widget _editor(ColorScheme scheme, bool expanded, double height) {
     return Scaffold(
+      backgroundColor: scheme.surface,
       appBar: AppBar(
+        primary: false,
+        backgroundColor: scheme.surface,
+        titleSpacing: 0,
+        toolbarHeight: 48,
         leading: IconButton(
-          icon: const Icon(Icons.close),
+          icon: const Icon(Icons.close_rounded),
           tooltip: '关闭',
           onPressed: () => Navigator.of(context).maybePop(),
         ),
@@ -278,7 +416,7 @@ class _ReplyPageState extends State<ReplyPage> {
           if (_hasDraft && !_isEditing) ...[
             ComposeBarButton(
               label: '删除草稿',
-              icon: Icons.delete_outline,
+              icon: Icons.delete_outline_rounded,
               danger: true,
               onPressed: _confirmClearDraft,
             ),
@@ -316,6 +454,7 @@ class _ReplyPageState extends State<ReplyPage> {
                 _editorKey.currentState?.focus();
               },
               child: SingleChildScrollView(
+                physics: expanded ? null : const NeverScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -356,28 +495,14 @@ class _ReplyPageState extends State<ReplyPage> {
           ),
         ],
       ),
-      // bottomNavigationBar 不随键盘上移：Scaffold 里 resizeToAvoidBottomInset
-      // 只压缩 body，底栏坐标始终按 size.height 算，键盘会直接盖住工具栏。
-      // 这里按键盘高度补足底部内边距，把工具栏顶到键盘上方。
-      bottomNavigationBar: AnimatedPadding(
-        duration: const Duration(milliseconds: 120),
-        curve: Curves.easeOut,
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.of(context).viewInsets.bottom,
-        ),
-        child: _buildToolbar(scheme),
-      ),
+      bottomNavigationBar:
+          _previewing || height < 160 ? null : _buildToolbar(scheme),
     );
   }
 
-  /// 底部工具栏：与发帖页保持同一套按钮和顺序。
   Widget _buildToolbar(ColorScheme scheme) {
-    // 键盘弹起时底部空间已经由外层 AnimatedPadding 让出，这里再让 SafeArea
-    // 加一遍手势区就会多出一截空白。
-    final kb = MediaQuery.of(context).viewInsets.bottom;
     return SafeArea(
       top: false,
-      bottom: kb == 0,
       child: Container(
         decoration: BoxDecoration(
           color: scheme.surface,
@@ -390,28 +515,29 @@ class _ReplyPageState extends State<ReplyPage> {
           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
           child: Row(
             children: [
-              _toolItem(Icons.title, '标题',
+              _toolItem(Icons.title_rounded, '标题',
                   () => _editorKey.currentState?.insertLinePrefix('# ')),
-              _toolItem(Icons.format_bold, '粗体', () => _wrap('**')),
-              _toolItem(Icons.format_italic, '斜体', () => _wrap('_')),
-              _toolItem(Icons.format_strikethrough, '删除线', () => _wrap('~~')),
-              _toolItem(Icons.format_quote, '引用',
+              _toolItem(Icons.format_bold_rounded, '粗体', () => _wrap('**')),
+              _toolItem(Icons.format_italic_rounded, '斜体', () => _wrap('_')),
+              _toolItem(
+                  Icons.format_strikethrough_rounded, '删除线', () => _wrap('~~')),
+              _toolItem(Icons.format_quote_rounded, '引用',
                   () => _editorKey.currentState?.insertBlockPrefix('> ')),
               _toolItem(Icons.visibility_off_outlined, '黑幕',
                   () => _editorKey.currentState?.insertSpoiler()),
-              _toolItem(Icons.code, '行内代码', () => _wrap('`')),
-              _toolItem(Icons.link, '链接',
+              _toolItem(Icons.code_rounded, '行内代码', () => _wrap('`')),
+              _toolItem(Icons.link_rounded, '链接',
                   () => _editorKey.currentState?.insertLink()),
               _toolItem(Icons.image_outlined, '图片',
                   () => _editorKey.currentState?.pickAndUploadImage()),
-              _toolItem(Icons.format_list_bulleted, '无序列表',
+              _toolItem(Icons.format_list_bulleted_rounded, '无序列表',
                   () => _editorKey.currentState?.insertBlockPrefix('- ')),
               _toolItem(
-                  Icons.format_list_numbered,
+                  Icons.format_list_numbered_rounded,
                   '有序列表',
                   () => _editorKey.currentState
                       ?.insertBlockPrefix('', numbered: true)),
-              _toolItem(Icons.alternate_email, '提及',
+              _toolItem(Icons.alternate_email_rounded, '提及',
                   () => _editorKey.currentState?.insertAtCursor('@')),
               _toolItem(Icons.emoji_emotions_outlined, '表情', _insertEmoji),
               _toolItem(Icons.more_horiz, '更多', _showMoreTools),
@@ -478,7 +604,8 @@ class _ReplyPageState extends State<ReplyPage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 21),
+              Icon(icon,
+                  size: 21, color: Theme.of(context).colorScheme.primary),
               if (showLabels) ...[
                 const SizedBox(height: 2),
                 Text(

@@ -468,7 +468,7 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
             Icon(
               selected
                   ? Icons.check_circle_rounded
-                  : Icons.radio_button_unchecked,
+                  : Icons.radio_button_unchecked_rounded,
               size: 18,
               color: selected
                   ? scheme.primary
@@ -546,7 +546,7 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
-          icon: const Icon(Icons.close),
+          icon: const Icon(Icons.close_rounded),
           tooltip: '关闭',
           onPressed: () => Navigator.of(context).maybePop(),
         ),
@@ -687,7 +687,9 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
                 child: _boardEntry(
                   scheme: scheme,
                   color: tagColor,
-                  icon: selected == null ? Icons.add : TagIcons.of(selected),
+                  icon: selected == null
+                      ? Icons.add_rounded
+                      : TagIcons.of(selected),
                   label: selected?.name ?? (_loadingTags ? '加载中…' : '点击选择分区'),
                 ),
               ),
@@ -804,29 +806,30 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
           child: Row(
             children: [
-              _toolItem(Icons.title, '标题',
+              _toolItem(Icons.title_rounded, '标题',
                   () => _editorKey.currentState?.insertLinePrefix('# ')),
-              _toolItem(Icons.format_bold, '粗体', () => _wrap('**')),
-              _toolItem(Icons.format_italic, '斜体', () => _wrap('_')),
-              _toolItem(Icons.format_strikethrough, '删除线', () => _wrap('~~')),
-              _toolItem(Icons.format_quote, '引用',
+              _toolItem(Icons.format_bold_rounded, '粗体', () => _wrap('**')),
+              _toolItem(Icons.format_italic_rounded, '斜体', () => _wrap('_')),
+              _toolItem(
+                  Icons.format_strikethrough_rounded, '删除线', () => _wrap('~~')),
+              _toolItem(Icons.format_quote_rounded, '引用',
                   () => _editorKey.currentState?.insertBlockPrefix('> ')),
               // 「黑幕」= 站点中文包里 spoiler_inline 的叫法，不是警告。
               _toolItem(Icons.visibility_off_outlined, '黑幕',
                   () => _editorKey.currentState?.insertSpoiler()),
-              _toolItem(Icons.code, '行内代码', () => _wrap('`')),
-              _toolItem(Icons.link, '链接',
+              _toolItem(Icons.code_rounded, '行内代码', () => _wrap('`')),
+              _toolItem(Icons.link_rounded, '链接',
                   () => _editorKey.currentState?.insertLink()),
               _toolItem(Icons.image_outlined, '图片',
                   () => _editorKey.currentState?.pickAndUploadImage()),
-              _toolItem(Icons.format_list_bulleted, '无序列表',
+              _toolItem(Icons.format_list_bulleted_rounded, '无序列表',
                   () => _editorKey.currentState?.insertBlockPrefix('- ')),
               _toolItem(
-                  Icons.format_list_numbered,
+                  Icons.format_list_numbered_rounded,
                   '有序列表',
                   () => _editorKey.currentState
                       ?.insertBlockPrefix('', numbered: true)),
-              _toolItem(Icons.alternate_email, '提及',
+              _toolItem(Icons.alternate_email_rounded, '提及',
                   () => _editorKey.currentState?.insertAtCursor('@')),
               _toolItem(Icons.emoji_emotions_outlined, '表情', _insertEmoji),
               _toolItem(Icons.more_horiz, '更多', _showMoreTools),
@@ -884,11 +887,11 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
   /// horizontal_rule 是「分割线」。
   static const List<_MoreTool> _moreTools = [
     // [details=标题]内容[/details]，App 的渲染层已支持这种折叠块。
-    _MoreTool('折叠文本', Icons.expand_more, 'details'),
-    _MoreTool('代码块', Icons.terminal, '```'),
-    _MoreTool('分割线', Icons.horizontal_rule, '---'),
+    _MoreTool('折叠文本', Icons.expand_more_rounded, 'details'),
+    _MoreTool('代码块', Icons.terminal_rounded, '```'),
+    _MoreTool('分割线', Icons.horizontal_rule_rounded, '---'),
     // 站点语法是 [sub]…[/sub]；`~` 在 Markdown 里是删除线，会撞车。
-    _MoreTool('下标', Icons.subscript, 'sub'),
+    _MoreTool('下标', Icons.subscript_rounded, 'sub'),
   ];
 
   /// 「＋」：网页版把它收起的那几个低频格式放这里。
@@ -1089,7 +1092,7 @@ class _ComposeDiscussionPageState extends State<ComposeDiscussionPage> {
                             fontSize: 16, fontWeight: FontWeight.w600)),
                     const Spacer(),
                     IconButton(
-                      icon: const Icon(Icons.close, size: 20),
+                      icon: const Icon(Icons.close_rounded, size: 20),
                       onPressed: () => Navigator.pop(ctx),
                     ),
                   ],

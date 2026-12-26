@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -7,13 +8,15 @@ import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:smart_teach_client/core/api_client.dart';
+import 'package:smart_teach_client/core/config.dart';
 import 'package:smart_teach_client/core/services/app_state.dart';
 import 'package:smart_teach_client/core/services/forum_service.dart';
+import 'package:smart_teach_client/core/services/daily_quote_service.dart';
 import 'package:smart_teach_client/widgets/checkin_banner.dart';
 
 /// Flarum 的 `/api` 把当前用户放在 `data.attributes.actor`，不是
-/// `data.relationships.actor`。这组测试锁住这个结构，以及横幅的两种形态。
-Map<String, dynamic> _forum({bool? canCheckin, int continuous = 0}) {
+/// `data.relationships.actor`。这组测试锁住这个结构，以及横幅的不同状态。
+Map<String, dynamic> _forum({bool? canCheckin, int continuous = 0, int unread = 0}) {
   final attrs = <String, dynamic>{
     'title': '智教联盟论坛',
     'allowCheckIn': true,
@@ -26,6 +29,7 @@ Map<String, dynamic> _forum({bool? canCheckin, int continuous = 0}) {
         'username': 'hurui',
         'displayName': 'hurui',
         'canCheckin': canCheckin,
+        'unreadNotificationCount': unread,
         'canCheckinContinuous': true,
         'totalContinuousCheckIn': continuous,
       },
@@ -51,6 +55,7 @@ http.Response _json(Map<String, dynamic> body) => http.Response.bytes(
 
 Future<AuthState> _auth({Map<String, Object> extra = const {}}) async {
   SharedPreferences.setMockInitialValues(<String, Object>{
+    AppConfig.kAuthOrigin: AppConfig.baseUrl,
     'auth_token': 't',
     'auth_user_id': '7',
     'auth_username': 'hurui',
@@ -149,7 +154,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('签到后：收缩成一行「今日已签到」，不再消失', (tester) async {
+  testWidgets('签到后：保留「今日已签到」，不再消失', (tester) async {
     ApiClient.instance.httpClient = MockClient(
       (request) async => _json(_forum(canCheckin: false, continuous: 4)),
     );
@@ -215,5 +220,70 @@ void main() {
     expect(find.text('签到领积分 +5'), findsNothing);
     expect(find.byType(CheckinBanner), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  for (final state in ['待签到', '未读通知', '已签到', '游客']) {
+    testWidgets('$state 使用统一的签到卡片和操作区', (tester) async {
+      final guest = state == '游客';
+      final pending = state == '待签到';
+      final unread = state == '未读通知';
+      final cache = <String, Object>{
+        AppConfig.kDailyQuoteText: '测试一言',
+      };
+      ApiClient.instance.httpClient = MockClient((request) async =>
+          _json(_forum(canCheckin: pending, continuous: 3, unread: unread ? 2 : 0)));
+      final AuthState auth;
+      if (guest) {
+        SharedPreferences.setMockInitialValues(cache);
+        auth = AuthState();
+        await auth.load();
+      } else {
+        auth = await _auth(extra: cache);
+      }
+      await _pumpBanner(tester, auth);
+      final label = guest ? '去登录' : pending ? '签到领积分 +5' : '签到详情';
+      final card = find.descendant(
+        of: find.byType(CheckinBanner),
+        matching: find.byType(AnimatedContainer),
+      ).first;
+      final decoration = tester.widget<AnimatedContainer>(card).decoration as BoxDecoration;
+      expect(decoration.color, Theme.of(tester.element(card)).colorScheme.primary);
+      expect(decoration.borderRadius, BorderRadius.circular(16));
+      expect(find.byIcon(Icons.close_rounded), findsOneWidget);
+      expect(find.text(label), findsOneWidget);
+      expect(find.text('有 2 条未读通知'), unread ? findsOneWidget : findsNothing);
+      expect(find.text('测试一言'), pending || unread ? findsNothing : findsOneWidget);
+      final button = find.byWidgetPredicate((w) => w is ElevatedButton);
+      expect(tester.getTopLeft(button).dx, closeTo(30, 1));
+      tester.binding.window.physicalSizeTestValue = const Size(844, 390);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(tester.getTopLeft(button).dx, closeTo(30, 1));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('再次进入首页后只展示最新请求的一言', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final auth = AuthState();
+    await auth.load();
+    final slow = Completer<DailyQuote>();
+    Future<void> show(Future<DailyQuote> quote) async {
+      await tester.pumpWidget(ChangeNotifierProvider<AuthState>.value(
+        value: auth,
+        child: MaterialApp(home: Scaffold(body: CheckinBanner(quote: quote))),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    await show(Future.value(const DailyQuote(text: '第一句')));
+    expect(find.text('第一句'), findsOneWidget);
+    await show(slow.future);
+    expect(find.text('第一句'), findsOneWidget);
+    await show(Future.value(const DailyQuote(text: '最新一句')));
+    slow.complete(const DailyQuote(text: '过期结果'));
+    await tester.pumpAndSettle();
+    expect(find.text('最新一句'), findsOneWidget);
+    expect(find.text('过期结果'), findsNothing);
   });
 }

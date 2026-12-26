@@ -1,9 +1,17 @@
-# 智教联盟论坛 · Android 第三方客户端
+# STCN Plus · 智教联盟论坛 Android 客户端
 
-基于 **Flutter** 的智教联盟论坛（[forum.smart-teach.cn](https://forum.smart-teach.cn)）第三方安卓客户端。
+基于 **Flutter** 的智教联盟论坛（[stcn.tjhzzc.cn](https://stcn.tjhzzc.cn)）第三方安卓客户端。
 论坛底层是 **Flarum**，本项目直接调用其公开的 **Flarum JSON:API**，实现**原生渲染**（非 WebView 套壳）。
 
 > 免责声明：本项目为学习与交流用途的第三方客户端，非官方应用，与智教联盟论坛官方无关。请遵守论坛社区规范使用。
+
+升级到新域名后，请重新登录一次。旧域名的登录凭据不会发送到新站，草稿和阅读进度保留。
+
+## 首次使用
+
+- 第一次启动 STCN Plus 时，可选择外观、动态取色、帖子摘要和工具栏文字，也可选配 AI 总结。点击「开始使用」后，后续启动直接进入首页。所有偏好均可在「我的 → 设置」修改。
+- 回复和编辑从半屏打开。上滑或点按顶部短条即可展开，再点按短条或向下拖动短条可收回半屏。
+- Android 12 起，应用可使用系统壁纸色板。Android 13 及以上的兼容启动器可以为桌面图标应用系统主题。桌面图标配色由系统管理，独立于应用内的取色开关。
 
 ## 功能特性
 
@@ -66,12 +74,11 @@ lib/
 
 ## 构建 APK
 
-环境要求：Flutter SDK（3.0+）、Android SDK、JDK。
+推荐使用 Flutter 3.0.5、Dart 2.17.6、Android SDK 33 和 JDK 17。当前项目使用调试签名，正式发布前请在 android/app/build.gradle 中配置自己的发布密钥。
 
 ```bash
-cd smart_teach_client
 flutter pub get
-flutter build apk --release
+flutter build apk --release --target-platform android-arm64
 ```
 
 生成的安装包位于 `build/app/outputs/flutter-apk/app-release.apk`。

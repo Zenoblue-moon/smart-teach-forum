@@ -46,6 +46,9 @@ class _PostListState extends State<PostList>
   bool _hasMore = true;
   String? _error;
 
+  /// 已从服务端拉取的楼层数（包含被过滤掉的隐藏楼层），用于分页偏移。
+  int _offset = 0;
+
   @override
   bool get wantKeepAlive => true;
 
@@ -87,10 +90,12 @@ class _PostListState extends State<PostList>
         offset: 0,
       );
       if (!mounted) return;
+      final visible = result.items.where((p) => !p.isHiddenPost).toList();
       setState(() {
         _items
           ..clear()
-          ..addAll(result.items);
+          ..addAll(visible);
+        _offset = result.items.length;
         _hasMore = result.hasMore;
         _loading = false;
       });
@@ -112,11 +117,13 @@ class _PostListState extends State<PostList>
         mentionedUserId: widget.mentionedUserId,
         votedUserId: widget.votedUserId,
         commentsOnly: widget.commentsOnly,
-        offset: _items.length,
+        offset: _offset,
       );
       if (!mounted) return;
+      final visible = result.items.where((p) => !p.isHiddenPost).toList();
       setState(() {
-        _items.addAll(result.items);
+        _items.addAll(visible);
+        _offset += result.items.length;
         _hasMore = result.hasMore;
         _loadingMore = false;
       });
@@ -263,7 +270,10 @@ class _PostTile extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        timeAgo(post.createdAt),
+                        post.ipLocationText == null
+                            ? timeAgo(post.createdAt)
+                            : '${timeAgo(post.createdAt)} · '
+                                'IP属地：${post.ipLocationText}',
                         style: TextStyle(
                             fontSize: 12, color: scheme.onSurfaceVariant),
                       ),

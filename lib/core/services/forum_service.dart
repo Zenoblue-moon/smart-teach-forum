@@ -93,6 +93,13 @@ class ForumService {
     _tagsInFlight = null;
   }
 
+  /// 切换测试数据 / API 域名后清掉本地缓存，避免串用旧环境的数据。
+  void resetCachesForEnvChange() {
+    _tagsCache = null;
+    _tagsCacheAt = null;
+    _tagsInFlight = null;
+  }
+
   /// 设置板块关注状态（fof/follow-tags）。
   ///
   /// 端点：`POST /api/tags/{id}/subscription`，请求体是
@@ -114,7 +121,8 @@ class ForumService {
     final tag = Tag.fromJson(data);
     final cached = _tagsCache;
     if (cached != null) {
-      _tagsCache = List.unmodifiable(cached.map((t) => t.id == tag.id ? tag : t));
+      _tagsCache =
+          List.unmodifiable(cached.map((t) => t.id == tag.id ? tag : t));
       _tagsCacheAt = DateTime.now();
     }
     return tag;
@@ -178,6 +186,35 @@ class ForumService {
         .toList();
     return PageResult(items,
         nextOffset: items.length >= limit ? offset + limit : null);
+  }
+
+  /// 当前用户关注的讨论（flarum-subscriptions）。
+  Future<PageResult<Discussion>> getFollowedDiscussions({
+    int offset = 0,
+    int limit = AppConfig.pageSize,
+  }) async {
+    final q = <String, String>{
+      ..._includeDiscussion,
+      'sort': '-lastPostedAt',
+      'page[offset]': '$offset',
+      'page[limit]': '$limit',
+      'filter[q]': 'is:following',
+    };
+    final doc = await _api.get('/discussions', query: q);
+    final items = doc.dataList
+        .map((e) => Discussion.fromJson(e as Map<String, dynamic>, doc))
+        .toList();
+    return PageResult(items,
+        nextOffset: items.length >= limit ? offset + limit : null);
+  }
+
+  /// 未读通知数。优先使用会话用户上的 `unreadNotificationCount`，
+  /// 取不到时退化为拉一页通知自行统计未读。
+  Future<int> getUnreadNotificationCount(ForumUser? user) async {
+    final fromUser = user?.unreadNotificationCount;
+    if (fromUser != null) return fromUser;
+    final result = await getNotifications(offset: 0, limit: 50);
+    return result.items.where((n) => !n.isRead).length;
   }
 
   /// 单个讨论详情（含首帖与标签）。
@@ -334,8 +371,8 @@ class ForumService {
       final uid = (actor is Map) ? actor['id']?.toString() : null;
       if (uid == null || uid.isEmpty) return null;
 
-      final doc = await _api
-          .get('/users/$uid', query: {'include': 'ignoredUsers'});
+      final doc =
+          await _api.get('/users/$uid', query: {'include': 'ignoredUsers'});
       final rels = doc.data?['relationships'];
       final ignoredRel = rels is Map ? rels['ignoredUsers'] : null;
       final ids = <String>{};
@@ -470,6 +507,13 @@ class ForumService {
     String filename,
     List<int> bytes,
   ) async {
+    if (_api.testDataMode) {
+      final id = path.split('/').length > 2 ? path.split('/')[2] : '';
+      return ForumUser.fromJson(<String, dynamic>{
+        'id': id,
+        'attributes': <String, dynamic>{},
+      });
+    }
     final req = http.MultipartRequest(
       'POST',
       Uri.parse('${AppConfig.apiUrl}$path'),
@@ -509,7 +553,7 @@ class ForumService {
       if (doc.data != null) return ForumUser.fromJson(doc.data!);
     } catch (e, s) {
       AppLogger.instance.swallow('forum_service', '_uploadUserMedia', e, s);
-      }
+    }
     throw ApiException('上传成功但返回数据异常');
   }
 
@@ -536,6 +580,29 @@ class ForumService {
       // ignore
     }
     return null;
+  }
+
+  /// 搜索用户（按关键词匹配用户名 / 昵称）。
+  ///
+  /// 对应 Flarum 的 `GET /users?filter[q]=关键词`，分页规则与讨论列表一致。
+  Future<PageResult<ForumUser>> searchUsers(
+    String query, {
+    int offset = 0,
+    int limit = 20,
+  }) async {
+    final kw = query.trim();
+    if (kw.isEmpty) return PageResult<ForumUser>(const []);
+    final doc = await _api.get('/users', query: {
+      'include': 'groups',
+      'filter[q]': kw,
+      'page[offset]': '$offset',
+      'page[limit]': '$limit',
+    });
+    final items = doc.dataList
+        .map((e) => ForumUser.fromJson(e as Map<String, dynamic>, doc))
+        .toList();
+    return PageResult(items,
+        nextOffset: items.length >= limit ? offset + limit : null);
   }
 
   /// 用户主页的分类帖子列表。
@@ -635,6 +702,25 @@ class ForumService {
   /// 删除帖子（软删除，服务端按 `canDelete` 校验）。
   Future<void> deletePost(String postId) async {
     await _api.delete('/posts/$postId');
+  }
+
+  /// 隐藏（软删除）回复：与网页端对回复点「删除」发出的请求一致。
+  ///
+  /// 普通用户没有 `canDelete` 权限，`DELETE /posts/{id}` 会返回
+  /// `permission_denied`；网页端实际是 `PATCH /posts/{id}` 写入
+  /// `isHidden: true`，由服务端的 `hide` 策略校验（作者本人在允许的
+  /// 删除时间范围内即可）。
+  Future<void> hidePost(String postId) async {
+    await _api.patch(
+      '/posts/$postId',
+      body: {
+        'data': {
+          'type': 'posts',
+          'id': postId,
+          'attributes': {'isHidden': true},
+        },
+      },
+    );
   }
 
   /// 用户的徽章列表（含徽章定义与佩戴信息）。
@@ -906,6 +992,9 @@ class ForumService {
     String filename,
     List<int> bytes,
   ) async {
+    if (_api.testDataMode) {
+      return 'https://stcn.tjhzzc.cn/assets/files/test-data-image.png';
+    }
     final req = http.MultipartRequest(
       'POST',
       Uri.parse('${AppConfig.apiUrl}/fof/upload'),
@@ -984,7 +1073,7 @@ class ForumService {
       url ??= json['link']?.toString();
     } catch (e, s) {
       AppLogger.instance.swallow('forum_service', 'uploadImage', e, s);
-      }
+    }
     if (url == null || url.isEmpty) {
       throw ApiException('图片上传成功但未返回地址');
     }
@@ -1000,5 +1089,4 @@ class ForumService {
     if (lower.endsWith('.bmp')) return MediaType('image', 'bmp');
     return MediaType('image', 'jpeg');
   }
-
 }

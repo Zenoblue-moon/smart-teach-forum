@@ -4,10 +4,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 
+import 'core/config.dart';
 import 'core/design_tokens.dart';
 import 'core/services/app_state.dart';
 import 'core/theme_presets.dart';
 import 'features/shell/main_shell.dart';
+import 'features/onboarding/welcome_page.dart';
 
 class SmartTeachApp extends StatelessWidget {
   const SmartTeachApp({Key? key}) : super(key: key);
@@ -19,7 +21,8 @@ class SmartTeachApp extends StatelessWidget {
     return DynamicColorBuilder(
       builder: (lightDynamic, darkDynamic) {
         return MaterialApp(
-          title: '智教联盟论坛',
+          navigatorObservers: [homeRouteObserver],
+          title: AppConfig.appName,
           debugShowCheckedModeBanner: false,
           locale: const Locale('zh', 'CN'),
           supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
@@ -31,7 +34,9 @@ class SmartTeachApp extends StatelessWidget {
           themeMode: settings.themeMode,
           theme: _buildTheme(Brightness.light, settings, lightDynamic),
           darkTheme: _buildTheme(Brightness.dark, settings, darkDynamic),
-          home: const MainShell(),
+          home: settings.onboardingComplete
+              ? MainShell(key: ValueKey<bool>(settings.testDataMode))
+              : const WelcomePage(),
         );
       },
     );
@@ -62,7 +67,8 @@ class SmartTeachApp extends StatelessWidget {
       );
     }
 
-    // 深浅色明度分级：深色不再单纯反色，而是用背景 / 卡片 / 抬升三层明度。
+    // 页面底色保持原来的中性层级。动态取色只负责控件、强调色和图标，
+    // 不再把主题色混入整页背景，避免不同页面出现色差。
     final surface = isDark ? const Color(0xFF141614) : const Color(0xFFF6F8F6);
     final cardColor = isDark ? const Color(0xFF1E211E) : Colors.white;
     final elevated = isDark ? const Color(0xFF262A26) : Colors.white;
@@ -76,6 +82,9 @@ class SmartTeachApp extends StatelessWidget {
       useMaterial3: true,
       brightness: brightness,
       colorScheme: scheme,
+      iconTheme: IconThemeData(color: scheme.onSurfaceVariant),
+      listTileTheme: ListTileThemeData(iconColor: scheme.primary),
+      toggleableActiveColor: scheme.primary,
       scaffoldBackgroundColor: surface,
       pageTransitionsTheme: _transitions(settings.pageTransition),
       tabBarTheme: TabBarTheme(
@@ -112,6 +121,7 @@ class SmartTeachApp extends StatelessWidget {
                 systemNavigationBarColor: Colors.transparent,
                 systemNavigationBarIconBrightness: Brightness.dark,
               ),
+        iconTheme: IconThemeData(color: scheme.onSurfaceVariant),
       ),
       cardTheme: CardTheme(
         color: cardColor,
@@ -132,6 +142,28 @@ class SmartTeachApp extends StatelessWidget {
         backgroundColor: elevated,
         selectedItemColor: scheme.primary,
         unselectedItemColor: scheme.onSurfaceVariant,
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: elevated,
+        indicatorColor: scheme.secondaryContainer,
+        iconTheme: MaterialStateProperty.resolveWith((states) {
+          final selected = states.contains(MaterialState.selected);
+          return IconThemeData(
+            color: selected
+                ? scheme.onSecondaryContainer
+                : scheme.onSurfaceVariant,
+          );
+        }),
+      ),
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        backgroundColor: scheme.primaryContainer,
+        foregroundColor: scheme.onPrimaryContainer,
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: cardColor,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
       ),
       // 字体恢复原版：直接用 Material 默认字族与字号，不再叠加衬线/字距。
       textTheme: baseText,

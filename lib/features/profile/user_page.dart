@@ -221,8 +221,9 @@ class _UserPageState extends State<UserPage>
     if (u.id.isEmpty) return;
 
     if (!currentlyIgnored) {
-      final name =
-          u.displayName.isNotEmpty ? u.displayName : (u.username.isNotEmpty ? u.username : '该用户');
+      final name = u.displayName.isNotEmpty
+          ? u.displayName
+          : (u.username.isNotEmpty ? u.username : '该用户');
       final ok = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -263,11 +264,9 @@ class _UserPageState extends State<UserPage>
     final title = u.displayName.isNotEmpty
         ? u.displayName
         : (username.isEmpty ? '用户' : username);
-    final scheme = Theme.of(context).colorScheme;
-    // 顶栏文字/图标：收起后顶栏是中性表面色，用中性对比色最稳。
-    final onHeader = Theme.of(context).brightness == Brightness.dark
-        ? Colors.white
-        : const Color(0xFF1A1C1A);
+    final theme = Theme.of(context);
+    final pageBackground = theme.scaffoldBackgroundColor;
+    final onHeader = theme.colorScheme.onSurface;
     final ignored = auth.isIgnored(u.id);
     final isSelf = auth.isLoggedIn &&
         auth.userId != null &&
@@ -283,10 +282,16 @@ class _UserPageState extends State<UserPage>
               sliver: SliverAppBar(
                 pinned: true,
                 expandedHeight: 440,
-                elevation: innerBoxIsScrolled ? 4 : 0,
-                // 折叠与展开都用主题色，保持视觉一致（沿用改动前的表现）。
-                backgroundColor: scheme.primary,
+                // 与展开时的页头底色一致，避免上滑后标题和标签对比度降低。
+                elevation: 0,
+                scrolledUnderElevation: 0,
+                backgroundColor: pageBackground,
                 foregroundColor: onHeader,
+                leading: _headerIconButton(
+                  icon: Icons.arrow_back_rounded,
+                  tooltip: '返回',
+                  onPressed: () => Navigator.of(context).maybePop(),
+                ),
                 title: AnimatedOpacity(
                   opacity: innerBoxIsScrolled ? 1 : 0,
                   duration: const Duration(milliseconds: 200),
@@ -302,8 +307,8 @@ class _UserPageState extends State<UserPage>
                 ),
                 actions: [
                   if (isSelf)
-                    IconButton(
-                      icon: const Icon(Icons.block),
+                    _headerIconButton(
+                      icon: Icons.block,
                       tooltip: '屏蔽列表',
                       onPressed: () => Navigator.of(context).push(
                         MaterialPageRoute(
@@ -311,46 +316,41 @@ class _UserPageState extends State<UserPage>
                       ),
                     ),
                   if (u.canBeIgnored)
-                    IconButton(
-                      icon: Icon(
-                        ignored ? Icons.person_add_alt_1 : Icons.block,
-                        color: onHeader,
-                      ),
+                    _headerIconButton(
+                      icon: ignored ? Icons.person_add_alt_1 : Icons.block,
                       tooltip: ignored ? '取消屏蔽' : '屏蔽此用户',
                       onPressed: () => _toggleIgnore(u, ignored),
                     ),
-                  IconButton(
-                    icon: const Icon(Icons.rss_feed),
+                  _headerIconButton(
+                    icon: Icons.rss_feed_rounded,
                     tooltip: 'Feed 订阅链接',
                     onPressed: _showFeedSheet,
                   ),
+                  const SizedBox(width: 4),
                 ],
-                flexibleSpace: FlexibleSpaceBar(
-                  collapseMode: CollapseMode.parallax,
-                  background: _HeaderBlur(
-                    child: _buildHeaderBackground(u),
-                  ),
+                flexibleSpace: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    FlexibleSpaceBar(
+                      collapseMode: CollapseMode.parallax,
+                      background: _HeaderBlur(
+                        child: _buildHeaderBackground(u, pageBackground),
+                      ),
+                    ),
+                    const _CoverShade(),
+                  ],
                 ),
                 bottom: TabBar(
                   controller: _tab,
                   isScrollable: true,
-                  // 展开和收起压的底色不一样，必须分开取色：
-                  // - 展开：标签栏落在头图底部的留白区，那里是
-                  //   `_buildHeaderBackground` 的 ColoredBox(surface)，
-                  //   浅色主题下接近白色，所以要用 onSurface；
-                  //   这里原来写死 Colors.white，在浅色模式就是白底白字。
-                  // - 收起：顶栏底色是 primary（见上面的 backgroundColor），
-                  //   用 onPrimary。
-                  labelColor: _tabColor(innerBoxIsScrolled, scheme),
-                  unselectedLabelColor:
-                      _tabColor(innerBoxIsScrolled, scheme).withOpacity(0.7),
-                  // 必须用 indicator 而不是 indicatorColor：主题里的
-                  // TabBarTheme.indicator 优先级更高，会把它整个盖掉
-                  // （见 tabs.dart 的 _indicator：先取 widget.indicator，
-                  // 再取 tabBarTheme.indicator，最后才用 indicatorColor）。
+                  // 所有标签与标题同色，仅用字重和下划线区分选中项。
+                  labelColor: onHeader,
+                  unselectedLabelColor: onHeader,
+                  unselectedLabelStyle:
+                      const TextStyle(fontWeight: FontWeight.w400),
                   indicator: UnderlineTabIndicator(
                     borderSide: BorderSide(
-                      color: _tabColor(innerBoxIsScrolled, scheme),
+                      color: onHeader,
                       width: 2,
                     ),
                   ),
@@ -412,8 +412,37 @@ class _UserPageState extends State<UserPage>
     );
   }
 
+  Widget _headerIconButton({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onPressed,
+  }) {
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      splashRadius: 24,
+      icon: Builder(builder: (context) {
+        final overCover = _coverOpacity(context) > .5;
+        return Icon(
+          icon,
+          color: overCover
+              ? Colors.white
+              : Theme.of(context).colorScheme.onSurface,
+          shadows: overCover
+              ? const [
+                  Shadow(
+                      color: Colors.black54,
+                      blurRadius: 3,
+                      offset: Offset(0, 1))
+                ]
+              : null,
+        );
+      }),
+    );
+  }
+
   /// 可折叠的头部背景：封面 + 简介信息（上滑时整体收起，给栏目让出空间）。
-  Widget _buildHeaderBackground(ForumUser u) {
+  Widget _buildHeaderBackground(ForumUser u, Color pageBackground) {
     final scheme = Theme.of(context).colorScheme;
     final auth = context.watch<AuthState>();
     final isSelf = auth.isLoggedIn &&
@@ -423,7 +452,7 @@ class _UserPageState extends State<UserPage>
     final cover = resolveAssetUrl(u.cover);
 
     return ColoredBox(
-      color: scheme.surface,
+      color: pageBackground,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -439,16 +468,12 @@ class _UserPageState extends State<UserPage>
                         errorWidget: (_, __, ___) => _coverPlaceholder(scheme),
                       )
                     : _coverPlaceholder(scheme),
-                DecoratedBox(
+                const DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
-                      begin: Alignment.topCenter,
+                      begin: Alignment.center,
                       end: Alignment.bottomCenter,
-                      colors: [
-                        Colors.black.withOpacity(0.40),
-                        Colors.transparent,
-                        Colors.black.withOpacity(0.50),
-                      ],
+                      colors: [Colors.transparent, Color(0x80000000)],
                     ),
                   ),
                 ),
@@ -537,6 +562,21 @@ class _UserPageState extends State<UserPage>
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 13, height: 1.4)),
                 ],
+                if (u.ipLocationText != null) ...[
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Icon(Icons.location_on_outlined,
+                          size: 13, color: scheme.onSurfaceVariant),
+                      const SizedBox(width: 4),
+                      Text(
+                        'IP属地：${u.ipLocationText}',
+                        style: TextStyle(
+                            fontSize: 12, color: scheme.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 10),
                 Row(
                   children: [
@@ -568,10 +608,6 @@ class _UserPageState extends State<UserPage>
     );
   }
 
-  /// 标签栏前景色。展开时压在头图底部的 surface 留白上，收起时压在 primary 顶栏上。
-  Color _tabColor(bool collapsed, ColorScheme scheme) =>
-      collapsed ? scheme.onPrimary : scheme.onSurface;
-
   Widget _followButton() {
     final scheme = Theme.of(context).colorScheme;
     final level = _followLevel;
@@ -593,8 +629,7 @@ class _UserPageState extends State<UserPage>
           )
         : Text(
             label,
-            style: const TextStyle(
-                fontSize: 12.5, fontWeight: FontWeight.w600),
+            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
           );
 
     // 点按钮不是直接切换，而是弹出和网页端一致的三档选择。
@@ -654,6 +689,59 @@ class _UserPageState extends State<UserPage>
 
   Widget _meta(String text) {
     return Text(text, style: const TextStyle(fontSize: 12, color: Colors.grey));
+  }
+}
+
+/// FlexibleSpaceBar 在最后一个工具栏高度内淡出封面。内层列表可能还没滚动，
+/// 因此按顶栏的实际高度决定图标颜色。
+double _coverOpacity(BuildContext context) {
+  final bar =
+      context.dependOnInheritedWidgetOfExactType<FlexibleSpaceBarSettings>()!;
+  return ((bar.currentExtent - bar.minExtent) / kToolbarHeight).clamp(0.0, 1.0);
+}
+
+/// 渐变固定在工具栏后面，不随封面视差上移，按钮本身保持透明。
+class _CoverShade extends StatelessWidget {
+  const _CoverShade();
+
+  @override
+  Widget build(BuildContext context) {
+    final opacity = _coverOpacity(context);
+    if (opacity == 0) return const SizedBox.shrink();
+
+    final theme = Theme.of(context);
+    // 前半程先把封面淡入页面底色，后半程再淡出渐变。
+    // 这样即使是纯白封面，图标换色的前后也有足够的明暗差。
+    final surface =
+        theme.scaffoldBackgroundColor.withOpacity(1 - (2 * opacity - 1).abs());
+    final strength = (opacity * 2).clamp(0.0, 1.0);
+    Color tint(double alpha) =>
+        Color.alphaBlend(Colors.black.withOpacity(alpha * strength), surface);
+    final overlay = opacity > .5 || theme.brightness == Brightness.dark
+        ? SystemUiOverlayStyle.light
+        : SystemUiOverlayStyle.dark;
+
+    final inset = MediaQuery.of(context).padding.top;
+    final height = inset + kToolbarHeight + 44;
+    return Align(
+      alignment: Alignment.topCenter,
+      child: IgnorePointer(
+        child: AnnotatedRegion<SystemUiOverlayStyle>(
+          value: overlay.copyWith(statusBarColor: Colors.transparent),
+          child: Container(
+            height: height,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: [0, (inset + 40) / height, 1],
+                colors: [tint(.56), tint(.47), Colors.transparent],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -876,8 +964,8 @@ class _HeaderBlur extends StatelessWidget {
     final range = settings.maxExtent - settings.minExtent;
     if (range <= 0) return child;
 
-    final collapsed = ((settings.maxExtent - settings.currentExtent) / range)
-        .clamp(0.0, 1.0);
+    final collapsed =
+        ((settings.maxExtent - settings.currentExtent) / range).clamp(0.0, 1.0);
 
     // 展开状态完全不糊，避免影响封面观感与首屏性能。
     if (collapsed <= 0.001) return child;

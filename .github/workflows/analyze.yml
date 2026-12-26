@@ -1,0 +1,47 @@
+name: Analyze
+
+# 只跑静态分析，几十秒出结果，用来快速迭代编译错误，
+# 不必每次都等完整的 APK 构建。
+on:
+  workflow_dispatch:
+  push:
+    branches: ['upgrade/**', 'liquid-glass', 'fix/liquid-glass']
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.0.5'
+          channel: stable
+          cache: true
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - name: 拉取依赖
+        run: flutter pub get
+
+      - name: 静态分析
+        # 不截断：按文件排序后前面的错误会被 tail 吃掉，漏看问题。
+        run: |
+          set +e
+          flutter analyze --no-fatal-infos > /tmp/analyze.log 2>&1
+          code=$?
+          grep -E " error • " /tmp/analyze.log | sed 's/^ *//' || true
+          n=$(grep -cE ' error • ' /tmp/analyze.log)
+          echo "===== 错误总数: $n ====="
+          tail -3 /tmp/analyze.log
+          grep -cE " error • " /tmp/analyze.log > /dev/null && true
+          # 有 error 就让任务失败，否则红绿颜色会骗人。
+          if [ "$n" -gt 0 ]; then exit 1; fi
+          exit 0
+
+      - name: 运行测试
+        run: flutter test --reporter expanded
